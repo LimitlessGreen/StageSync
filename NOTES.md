@@ -74,7 +74,7 @@ Rückkanal: /status, Pegel-Meter → Cue-Software
 - Abstände/Winkel der Lautsprecher im Saal (für VBAP-Kalibrierung, Delays)
 
 ## Stand
-- 2026-11-07: Workspace angelegt, Brainstorming.
+- 2026-11-07: Workspace angelegt, Brainstorming. Volles Protokoll: SESSION_2026-11-07.md
 
 ## Layout v1 (2026-11-07) – tools/sim_layout.py → renders/layout_v1.png
 - Vorschlag: Main L/C/R an Bühnenkante (geflogen/hoch), 4 Frontfills, Delay-Linie 3x bei y=20 m,
