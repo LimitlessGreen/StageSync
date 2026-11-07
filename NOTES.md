@@ -45,9 +45,22 @@ inkl. Distanz („weit weg“), volle Kontrolle pro Element.
 /room/<name>/mix  <0..1>
 Rückkanal: /status, Pegel-Meter → Cue-Software
 
+## Erweiterung: Mikroports + Tracking + Raumakustik (2026-11-07)
+- Cue-Software spricht OSC ✔ · Interface: Behringer WING (USB 48x48, ASIO; unter Linux class-compliant → JACK/PipeWire) · OS egal
+- Mikroports laufen durch die Engine → **Latenz kritisch** (Ziel: Roundtrip < ~10 ms, Puffer 64–128 @48 kHz)
+- Tracking → **quellorientierte Beschallung**: Pegel + Delay-Matrix pro Darsteller, sodass der erste Wellenfront-Eindruck
+  vom Darsteller kommt (Präzedenzeffekt), statt hartem Panning. Bühnen-Delay-Referenz beachten.
+- Raumakustik: Faltungshall mit mehrkanaligen IRs (latenzfreie, partitionierte Faltung) + algorithmischer Hall (FDN) als Ergänzung
+  - Historische Räume (Dampfer-Salon, Reform Club, Bahnhofshalle 1870) existieren kaum → IRs **simulieren**
+    (z.B. pyroomacoustics / eigene Image-Source + Ray-Tracing in Python), oder vergleichbare reale Räume messen (Sweep)
+  - Gleicher Raum für Mikros UND Atmos → Darsteller und Geräusche „stehen im selben Raum“
+- Risiko: Feedback bei Hall auf Mikros über 5 Lautsprecher → Hall eher spät/diffus, Ls/Rs vorsichtig, EQ/Gain-Struktur, Tests im Saal
+- Arbeitsteilung: WING macht Kanalzug (Gain, EQ, Dynamik) der Mikros, Engine macht Raum/Position
+
 ## Offene Fragen
-- Sprache/Plattform der Cue-Software, spricht sie OSC?
-- Audio-Interface / OS des Show-Rechners?
+- Tracking-System + Protokoll? (OSC, PSN, RTTrPM, …) Update-Rate, Koordinatensystem
+- Wie viele Mikroports gleichzeitig?
+- Saalmaße und Lautsprecherpositionen (für Delays, Kalibrierung)
 - Abstände/Winkel der Lautsprecher im Saal (für VBAP-Kalibrierung, Delays)
 
 ## Stand
