@@ -75,3 +75,11 @@ Rückkanal: /status, Pegel-Meter → Cue-Software
 
 ## Stand
 - 2026-11-07: Workspace angelegt, Brainstorming.
+
+## Layout v1 (2026-11-07) – tools/sim_layout.py → renders/layout_v1.png
+- Vorschlag: Main L/C/R an Bühnenkante (geflogen/hoch), 4 Frontfills, Delay-Linie 3x bei y=20 m,
+  Surround: Seiten SL/SR (~y=24) + hinten RL/RR, Subs mittig vor Bühne (später Cardioid/End-fire prüfen)
+- Tracking-Protokoll: PSN bevorzugt (für Bühnentracking gemacht, 3D, feste Rate), OSC als Fallback
+- Ergebnisse (grobes Freifeld-Modell, Kugelstrahler!): Front 90%-Spanne 11.5 dB (hinten zu leise),
+  Ortung <15°: 71 % (Darsteller Mitte), 51 % (Darsteller seitlich). Schwachstelle: Zone direkt um Delay-Linie.
+- Nächste Iteration: Richtcharakteristik einbauen, Delay-Linie höher/weiter, ggf. 2 Delay-Linien, Pegel optimieren
