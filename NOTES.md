@@ -83,3 +83,11 @@ Rückkanal: /status, Pegel-Meter → Cue-Software
 - Ergebnisse (grobes Freifeld-Modell, Kugelstrahler!): Front 90%-Spanne 11.5 dB (hinten zu leise),
   Ortung <15°: 71 % (Darsteller Mitte), 51 % (Darsteller seitlich). Schwachstelle: Zone direkt um Delay-Linie.
 - Nächste Iteration: Richtcharakteristik einbauen, Delay-Linie höher/weiter, ggf. 2 Delay-Linien, Pegel optimieren
+
+## Prototyp v0.1 (2026-11-08) – engine/
+- SuperCollider 3.13 installiert, headless Test mit JACK-Dummy läuft fehlerfrei, CPU ~20 % (14 Ausgänge, 8 Objekte, 1 Mikro, FDN)
+- Details/OSC-Tabelle: engine/README.md; Szene scenes/hafen.scd; Test engine/test_hafen.scd
+- Erkenntnisse: Limiter.ar hat ~10 ms Lookahead → Begrenzer ohne Lookahead; Atmos braucht feste Zeitausrichtung
+  (Delay-Linie sonst ~60 ms zu früh), Mikros haben eigene Matrix und umgehen sie
+- Kopfhörer-Vorschau: tools/binaural.py (vereinfacht, ohne HRTF) → renders/test_hafen_binaural_*.wav
+- Nächste Schritte: Anhören/Feedback, echte Samples, PSN-Eingang, Faltungshall + Raumsimulation, Latenz am WING messen
