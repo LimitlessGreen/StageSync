@@ -57,10 +57,20 @@ Rückkanal: /status, Pegel-Meter → Cue-Software
 - Risiko: Feedback bei Hall auf Mikros über 5 Lautsprecher → Hall eher spät/diffus, Ls/Rs vorsichtig, EQ/Gain-Struktur, Tests im Saal
 - Arbeitsteilung: WING macht Kanalzug (Gain, EQ, Dynamik) der Mikros, Engine macht Raum/Position
 
+## Rahmen: Outdoor Schlosspark 25x45 m (2026-11-07)
+- Tracking: OpenFollow (Ausgabeprotokoll noch klären) · 3–6 Mikroports, selten >10
+- Outdoor = kein eigener Raumhall → künstliche Raumakustik ist der EINZIGE Raum; Engine liefert komplette Räumlichkeit
+  - Vorteil: weniger Feedback-Probleme durch Raumresonanzen, Hall auf Mikros besser kontrollierbar
+  - „Weit weg“ funktioniert outdoor besonders gut (keine Wände verraten die Lautsprecher)
+- 45 m Tiefe: Schall braucht ~130 ms → Lautsprecher-Delays auf Publikum ausrichten; Präzedenz-Ortung gilt nur für Teil der Fläche
+- 5 Lautsprecher für 25x45 m sind dünn: hinten L/R ggf. weit von vorderen Reihen weg → evtl. Delay-Linie/Frontfills prüfen
+- Wetter/Wind: Höhenverluste über Distanz, Wind verweht HF; Temperatur ändert Schallgeschwindigkeit (Delays leicht nachführbar)
+- Software-Strategie: Prototyp SuperCollider; falls Grenzen (Latenz, Wartbarkeit, GUI) → Spezialsoftware (C++/JUCE oder Rust), gleiche OSC-API
+
 ## Offene Fragen
-- Tracking-System + Protokoll? (OSC, PSN, RTTrPM, …) Update-Rate, Koordinatensystem
-- Wie viele Mikroports gleichzeitig?
-- Saalmaße und Lautsprecherpositionen (für Delays, Kalibrierung)
+- OpenFollow: welches Ausgabeprotokoll/Koordinaten? Update-Rate?
+- Wo stehen Bühne, Publikum, Lautsprecher auf den 25x45 m? (Skizze)
+- Lautsprechertypen/Leistung; Erweiterung möglich?
 - Abstände/Winkel der Lautsprecher im Saal (für VBAP-Kalibrierung, Delays)
 
 ## Stand
