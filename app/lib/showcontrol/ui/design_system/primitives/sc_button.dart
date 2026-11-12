@@ -364,6 +364,9 @@ class _ScButtonState extends State<ScButton> with TickerProviderStateMixin {
 
     return Text(
       widget.label,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.fade,
       style: TextStyle(
         fontSize: fontSize,
         fontWeight: FontWeight.w900,
@@ -481,6 +484,9 @@ class _ScButtonState extends State<ScButton> with TickerProviderStateMixin {
           const SizedBox(width: 6),
           Text(
             widget.label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.fade,
             style: TextStyle(
               color: textColor,
               fontSize: widget.size == ScButtonSize.compact ? 11 : 13,
@@ -492,6 +498,9 @@ class _ScButtonState extends State<ScButton> with TickerProviderStateMixin {
     }
     return Text(
       widget.label,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.fade,
       style: TextStyle(
         color: textColor,
         fontSize: widget.size == ScButtonSize.compact ? 11 : 13,

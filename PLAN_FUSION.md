@@ -254,3 +254,9 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     `legacy/stagesync-server/`, Soundscape-Historie per Merge übernommen; Arbeit ab jetzt hier. Ungetrackte Teile als
     Hardlinks aus dem alten Repo: `samples/`, `engine/defs/out/`; `.venv` als Verweis. `cargo test -p stagecore` grün,
     `stageserver` startet hier (Hafen, Pult per HTTP). Das alte Repo `soundscape-80tage` bleibt das laufende alte Pult.
+  - **4b fertig**: Flutter 3.50 in `~/opt/flutter`, App baut für Linux.
+  - **4c erster Teil fertig** (`app/lib/stage/`): `StageLink` (WebSocket, PIN, Wiederverbinden), Verbinden-Seite,
+    GO / Inspizienz / Mischer wie `ui/remote.html`, Hinweis Haupt/Backup. Alter Einstieg in `main_legacy.dart`.
+    Tests: `flutter test test/stage` (Widget-Tests; Live-Test mit `STAGE_TEST_HOST=localhost:18080`) grün; echte
+    Linux-App am stageserver geprüft (GO startet Cue, Fader und Stumm wirken). Offen in 4c: altes gRPC/Go-Backend aus
+    der App entfernen, Show öffnen/wechseln, mDNS/QR, Handy-Build; dann 4d MA3, 4e Editor.
