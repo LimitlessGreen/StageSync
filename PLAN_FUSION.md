@@ -104,3 +104,13 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
 
 - 2026-11-12: Schritt 1 erledigt (Soundscape committet, StageSync gepusht, Website frisch in `~/Workspace/Website-Theater`).
 - 2026-11-12: Schritt 2 bestanden, mit Lücken – siehe `probe/README.md`. Nächster Schritt: 3 (Kern).
+- 2026-11-12: Schritt 3 begonnen. Kern liegt jetzt in `core/` (Cargo-Workspace im Repo-Stamm).
+  - **3a Cue-Maschine fertig** (`core/src/show.rs`, portiert aus `tools/cues.py`): Show-Format, Bearbeiten mit Rückgängig,
+    alle 15 Cue-Arten, Ketten, Gruppen, Fernsteuerung (QLab-OSC, MIDI-Auslöser, Timecode-Marken), Mitlauf. Zeitgesteuert
+    statt mit Aufgaben: der Wirt ruft `command`/`tick` mit der Zeit auf. Dateien, Netz und MIDI-Ports bleiben beim Wirt.
+    Vergleichstest `cargo test -p stagecore`: 102 Ausgaben eines Szenarios stimmen mit dem alten Pult überein
+    (Vergleichsbasis neu erzeugen: `.venv/bin/python tools/show_golden.py`).
+  - Offen in Schritt 3: 3b Klang-Ebene (Objekte, Distanzmodell, Lautsprecher-Layout, Hall aus `engine.scd`/`samples.scd`
+    samt echten Klangdefinitionen, Szenen laden/speichern, Befehle `/cue/add`, `/obj/…`, `/scene/load`, `/panic`) ·
+    3c Steuergraph und Timeline (`control.scd`) · 3d Lok und Big Ben · 3e Ton-Graph (`audiograph.scd`) ·
+    3f WebAssembly-Anbindung der Cue-Maschine.

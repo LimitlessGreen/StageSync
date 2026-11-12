@@ -3,6 +3,7 @@
 //! Alle Rechenfunktionen kommen aus `libm`, damit beide Fassungen bitgleich rechnen.
 
 pub mod osc;
+pub mod show;
 use osc::Arg::{F, I, S};
 use serde::Deserialize;
 

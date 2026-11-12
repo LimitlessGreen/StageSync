@@ -1,6 +1,6 @@
 # Machbarkeitsprobe (Schritt 2 aus PLAN_FUSION.md)
 
-Eine Szene (`scene/hafen.json`), ein Rust-Kern (`core/`), zwei Wirte: nativ gegen scsynth (`native/`) und im Browser
+Eine Szene (`scene/hafen.json`), ein Rust-Kern (`../core/`), zwei Wirte: nativ gegen scsynth (`native/`) und im Browser
 gegen SuperSonic (`web/`). Beide laden dieselben Klangdefinitionen (`defs/*.scsyndef`, gebaut aus `defs/build.scd`).
 
 ## Bauen
@@ -10,17 +10,17 @@ QT_QPA_PLATFORM=offscreen sclang defs/build.scd            # Klangdefinitionen
 mkdir -p web/samples/brandung web/samples/moewen            # Klänge mono 48 kHz
 ffmpeg -i ../samples/lib/brandung_textur/01.wav -ac 1 -ar 48000 web/samples/brandung/01.wav
 for f in ../samples/lib/moewen/*.wav; do ffmpeg -i $f -ac 1 -ar 48000 web/samples/moewen/$(basename $f); done
-cargo build --release                                       # Kern + nativer Wirt
-wasm-pack build core --release --target web --out-dir ../web/pkg -- --features wasm
+(cd .. && cargo build --release)                            # Kern + nativer Wirt, landet in ../target
+wasm-pack build ../core --release --target web --out-dir ../probe/web/pkg -- --features wasm
 (cd web && npm install && mkdir -p defs scene && cp ../defs/*.scsyndef defs/ && cp ../scene/hafen.json scene/)
 ```
 
 ## Laufen lassen
 ```
-target/release/probe-native hash  scene/hafen.json 30                       # Prüfsumme der Ereignisse
-target/release/probe-native score scene/hafen.json web/samples defs 30 /tmp/hafen.osc 15 moewen density 1.0
+../target/release/probe-native hash  scene/hafen.json 30                       # Prüfsumme der Ereignisse
+../target/release/probe-native score scene/hafen.json web/samples defs 30 /tmp/hafen.osc 15 moewen density 1.0
 scsynth -N /tmp/hafen.osc _ /tmp/hafen.wav 48000 WAV int16 -o 2              # offline rendern
-target/release/probe-native play  scene/hafen.json web/samples defs 30 57110 # live gegen laufenden scsynth (ungetestet)
+../target/release/probe-native play  scene/hafen.json web/samples defs 30 57110 # live gegen laufenden scsynth (ungetestet)
 (cd web && python3 -m http.server 8090)                                      # dann http://localhost:8090
 ../.venv/bin/python test_web.py                                              # Browser-Test ohne Bildschirm
 ```
