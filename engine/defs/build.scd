@@ -205,6 +205,58 @@ def.(\src_mic, { |out, ch = 0| Out.ar(out, SoundIn.ar(ch)) });
 def.(\src_in, { |out, ch = 0, st = 0| Out.ar(out, [SoundIn.ar(ch), SoundIn.ar(ch + 1) * st]) });
 
 
+// ---------------------------------------------------------------- Ton-Graph (aus audiograph.scd; Aufbau im Kern: stage.rs)
+def.(\agPatch, { |in, out, mono = 0, gate = 1|
+	var env = EnvGen.kr(Env.asr(0.03, 1, 0.03), gate, doneAction: 2), sig = In.ar(in, 2);
+	Out.ar(out, [sig[0], Select.ar(mono, [sig[1], sig[0]])] * env);
+});
+def.(\agPatchMono, { |in, out, mono = 0, gate = 1|   // in den (einkanaligen) Raumhall
+	var env = EnvGen.kr(Env.asr(0.03, 1, 0.03), gate, doneAction: 2), sig = In.ar(in, 2);
+	Out.ar(out, Select.ar(mono, [sig.sum * 0.5, sig[0]]) * env);
+});
+
+// Hall als Knoten: 8-Kanal-FDN wie der Raumhall, aber Stereo-Ausgang, an Ort und Stelle auf dem Knoten-Bus
+def.(\agVerb, { |bus, t60 = 2, size = 1, damp = 6000, pre = 0.02, mix = 1|
+	var n = 8, dry = In.ar(bus, 2), x, fb, dts, gs, src, wet, m = mix.clip(0, 1).lag(0.2);
+	var had = { |v|
+		var h = v;
+		[1, 2, 4].do { |st| h = h.clump(st * 2).collect { |g| (g[0..st - 1] + g[st..]) ++ (g[0..st - 1] - g[st..]) }.flatten };
+		h * 8.sqrt.reciprocal
+	};
+	src = DelayC.ar(dry.sum * 0.5, 0.25, pre.clip(0, 0.25).lag(1));
+	dts = [0.0297, 0.0371, 0.0411, 0.0437, 0.0533, 0.0617, 0.0683, 0.0739] * size.clip(0.2, 3).lag(2);
+	gs = (-60 * dts / t60.clip(0.1, 20).lag(2)).dbamp;
+	fb = LocalIn.ar(n);
+	x = had.(fb) + (src * [1, -1, 1, 1, -1, 1, -1, -1]);
+	x = DelayC.ar(x, 0.25, (dts - ControlDur.ir).max(0));
+	x = LPF.ar(x, damp.clip(200, 20000).lag(2)) * gs;
+	LocalOut.ar(x);
+	wet = [x[0] + x[2] + x[4] + x[6], x[1] + x[3] + x[5] + x[7]] * 0.2;
+	ReplaceOut.ar(bus, (dry * (1 - m)) + (wet * m));
+});
+def.(\agEcho, { |bus, time = 0.35, fb = 0.4, damp = 5000, mix = 0.5, spread = 0.5|
+	var dry = In.ar(bus, 2), loc = LocalIn.ar(2), d, m = mix.clip(0, 1).lag(0.2);
+	var dt = (time.clip(0.02, 2).lag(0.3) * [1, 1 + (spread.clip(0, 1) * 0.15)] - ControlDur.ir).max(0.001);
+	d = DelayC.ar(dry + (loc.reverse * fb.clip(0, 0.95)), 2.5, dt);   // über Kreuz zurück → Ping-Pong
+	d = LPF.ar(d, damp.clip(200, 20000).lag(0.3));
+	LocalOut.ar(d);
+	ReplaceOut.ar(bus, (dry * (1 - m)) + (d * m));
+});
+def.(\agFilter, { |bus, gain = 0, lpf = 20000, hpf = 20|
+	var sig = In.ar(bus, 2);
+	sig = HPF.ar(LPF.ar(sig, lpf.clip(100, 20000).lag(0.2)), hpf.clip(20, 8000).lag(0.2));
+	ReplaceOut.ar(bus, sig * gain.clip(-90, 24).lag(0.2).dbamp);
+});
+// diffus auf die Hall-Lautsprecher: links → linke Seite, rechts → rechte Seite
+def.(\agDiffuse, { |in, out|
+	var sig = In.ar(in, 2);
+	var nl = revSpk.count { |i| speakers[i][1] <= 0 }.max(1), nr = revSpk.count { |i| speakers[i][1] >= 0 }.max(1);
+	revSpk.do { |i|
+		var x = speakers[i][1];
+		Out.ar(out + i, (if(x <= 0) { sig[0] / nl.sqrt } { 0 }) + (if(x >= 0) { sig[1] / nr.sqrt } { 0 }));
+	};
+});
+
 // ---------------------------------------------------------------- Dampflok (aus loco.scd; Physik im Kern: core/src/props.rs)
 ~loco = (wheelD: 1.75, railLen: 9.0, vmax: 25);
 ~locoAxles = [0, 2.3, 4.6, 7.8, 10.0, 14, 19.5, 25.5, 31, 37, 42.5];   // Lok, Tender, 3 Wagen

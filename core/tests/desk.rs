@@ -48,8 +48,8 @@ fn count(ev: &[(f64, String, String)], addr: &str, first: &str) -> usize {
 fn aufbau_der_engine() {
     let mut d = desk();
     let ev = decode(&d.advance(0.0));
-    assert_eq!(count(&ev, "/g_new", ""), 4);
-    for def in ["fdn", "align", "sub", "master", "monitor"] {
+    assert_eq!(count(&ev, "/g_new", ""), 6);
+    for def in ["fdn", "align", "sub", "master", "monitor", "agDiffuse"] {
         assert_eq!(count(&ev, "/s_new", def), 1, "{def}");
     }
 }
@@ -251,4 +251,43 @@ fn big_ben_laeutet_trennt_kreist_und_daempft() {
     // Big Ben entfernen nimmt die Glocken mit
     d.command("/obj/bigben1/remove", &[Val::F(0.5)], 66.0);
     assert!(state(&d)["objects"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn ton_graph_routet_ueber_hall_und_echo() {
+    let mut d = desk();
+    d.advance(0.0);
+    let scene = json!({"objects": [{"id": "a", "src": "lib:atmo", "x": 0, "y": 0}, {"id": "b", "src": "src_bell", "x": 5, "y": 0}],
+        "graph": {"nodes": [{"id": "v", "type": "verb", "p": {"t60": 4}}, {"id": "e", "type": "echo"},
+                            {"id": "l", "type": "lfo", "p": {"min": 0.2, "max": 0.8, "period": 2}}],
+          "links": [{"from": ["obj:a", "snd"], "to": ["v", "snd"]}, {"from": ["v", "snd"], "to": ["e", "snd"]},
+                    {"from": ["e", "snd"], "to": ["obj:b", "snd"]}, {"from": ["e", "snd"], "to": ["out", "snd"]},
+                    {"from": ["obj:b", "snd"], "to": ["room", "snd"]}, {"from": ["l", "val"], "to": ["e", "mix"]}]}});
+    d.stage.set_scene("t", &scene.to_string());
+    d.command("/scene/load", &[Val::S("t".into()), Val::F(0.5)], 0.0);
+    let ev = decode(&d.advance(0.0));
+    assert_eq!(count(&ev, "/s_new", "agVerb"), 1);
+    assert_eq!(count(&ev, "/s_new", "agEcho"), 1);
+    assert_eq!(count(&ev, "/s_new", "agPatch"), 4, "a→Hall, Hall→Echo, Echo→b, Echo→diffus");
+    assert_eq!(count(&ev, "/s_new", "agPatchMono"), 1, "b → Raumhall");
+    assert_eq!(count(&ev, "/s_new", "spatSP"), 2, "b hat jetzt einen Ton-Eingang und wird zweikanalig");
+    // Hall vor Echo: Gruppen in Verarbeitungsreihenfolge
+    let tails: Vec<usize> = ev.iter().enumerate().filter(|e| e.1 .1 == "/g_tail").map(|e| e.0).collect();
+    assert_eq!(tails.len(), 2);
+    // Regler aus dem Steuergraphen: LFO → Echo-Mischung, nur Änderungen
+    let ev = decode(&d.advance(1.0));
+    let sets = count(&ev, "/n_set", "");
+    assert!((25..=40).contains(&sets), "{sets}");
+    // Struktur unverändert → kein Neuaufbau; Objekt dazu → Verbindungen neu
+    let same = d.stage.scene_data(false)["graph"].to_string();
+    d.command("/graph/set", &[Val::S(same)], 1.0);
+    assert_eq!(count(&decode(&d.advance(1.0)), "/s_new", "agPatch"), 0);
+    d.command("/obj/a/remove", &[Val::F(0.1)], 1.0);
+    let ev = decode(&d.advance(1.0));
+    assert_eq!(count(&ev, "/s_new", "agPatch"), 3, "ohne a: Hall→Echo, Echo→b, Echo→diffus");
+    // Graph leer: Knoten und Eingänge weg, b wieder einkanalig
+    d.command("/graph/set", &[Val::S("{}".into())], 2.0);
+    let ev = decode(&d.advance(2.5));
+    assert_eq!(count(&ev, "/n_free", ""), 2 + 1, "zwei Knotengruppen, Quelle von a");
+    assert_eq!(count(&ev, "/s_new", "spatMP"), 1);
 }

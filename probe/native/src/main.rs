@@ -20,6 +20,10 @@ fn main() {
             let cfg = Config { spk_bus: 0, mon_bus: 22, first_private: 36 };
             let mut desk = Desk::new(Layout::parse(&read(&a[2])).unwrap(), cfg, 1872);
             desk.set_library(&read(&a[3])).unwrap();
+            // Lok-Schläge und Glocken (Pfade relativ zum Klang-Ordner, wie in der Bibliothek)
+            if let Ok(x) = fs::read_to_string(Path::new(samples).join("../extra.json")) {
+                desk.stage.set_extra_samples(&x).unwrap();
+            }
             // Regleränderungen: <t> <adresse> <args…> ;
             let mut changes: Vec<(f64, String, String)> = Vec::new();
             for part in a[9..].split(|x| x == ";") {

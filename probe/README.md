@@ -7,7 +7,7 @@ Beide laden dieselben Klangdefinitionen (`../engine/defs/out/`, gebaut aus `../e
 ## Bauen (im Repo-Stamm)
 ```
 export PATH=$HOME/.cargo/bin:$PATH
-QT_QPA_PLATFORM=offscreen sclang engine/defs/build.scd      # 20 Klangdefinitionen → engine/defs/out
+QT_QPA_PLATFORM=offscreen sclang engine/defs/build.scd      # 30 Klangdefinitionen → engine/defs/out
 cargo build --release                                        # Kern + nativer Wirt
 (cd probe && wasm-pack build ../core --release --target web --out-dir ../probe/web/pkg -- --features wasm)
 (cd probe/web && npm install && ln -s ../../engine/defs/out defs && ln -s ../../samples/lib samples \

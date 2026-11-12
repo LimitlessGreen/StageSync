@@ -78,6 +78,18 @@ struct Target {
     input: String,
 }
 
+/// Ton-Knoten (engine/audiograph.scd): Regler mit Vorgabe – gleiche Namen wie in ui/js/nodes.js
+pub const AG_KEYS: [(&str, &[(&str, f64)]); 4] = [
+    ("verb", &[("t60", 2.0), ("size", 1.0), ("damp", 6000.0), ("pre", 0.02), ("mix", 1.0)]),
+    ("echo", &[("time", 0.35), ("fb", 0.4), ("damp", 5000.0), ("mix", 0.5), ("spread", 0.5)]),
+    ("filter", &[("gain", 0.0), ("lpf", 20000.0), ("hpf", 20.0)]),
+    ("fxchain", &[]),
+];
+
+pub fn ag_keys(ty: &str) -> Option<&'static [(&'static str, f64)]> {
+    AG_KEYS.iter().find(|k| k.0 == ty).map(|k| k.1)
+}
+
 pub struct Graph {
     pub len: f64,
     pub t: f64,
@@ -350,21 +362,37 @@ impl Graph {
             dt = 0.0;
         }
         let (t, len) = (self.t, self.len);
+        let mut ag = Vec::new();
         for i in 0..self.order.len() {
             let id = self.order[i].clone();
             let mut n = self.nodes.remove(&id).unwrap();
+            if let Some(keys) = ag_keys(&n.ty) {
+                // Ton-Knoten: Regler als Ziel „ag:<id>“; Plugin-Regler der Effektkette über Eingänge „fx.<fid>.<nr>“
+                for (k, def) in keys {
+                    ag.push((format!("ag:{id}"), k.to_string(), V::N(self.inum(&n, k, *def))));
+                }
+                let mut fx: Vec<&String> = n.ins.keys().filter(|k| k.starts_with("fx.")).collect();
+                fx.sort();
+                for k in fx {
+                    if let Some(v) = self.inp(&n, k).and_then(V::num) {
+                        ag.push((format!("ag:{id}"), k.clone(), V::N(v.clamp(0.0, 1.0))));
+                    }
+                }
+            }
             let out = self.eval(&mut n, t, dt, len, obj_pos);
             if let Some(o) = out {
                 n.out = o;
             }
             self.nodes.insert(id, n);
         }
-        self.targets
+        let mut res: Vec<(String, String, V)> = self.targets
             .iter()
             .filter_map(|l| {
                 self.nodes[&l.from].out.get(l.out.as_str()).map(|v| (l.to.clone(), l.input.clone(), *v))
             })
-            .collect()
+            .collect();
+        res.extend(ag);
+        res
     }
 
     /// Eingang: Wert vom verbundenen Knoten, sonst der Parameter des Knotens

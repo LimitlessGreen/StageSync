@@ -143,6 +143,13 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Abweichungen: kreisende Glocken im 30-Hz-Takt statt 20 Hz (gleiche Winkelgeschwindigkeit); Lok-Werte gehen nur bei
     Änderung an die Quelle; wird eine getrennte Glocke einzeln gelöscht, klingt sie wieder über Big Ben (altes Pult
     schrieb weiter in den freigegebenen Bus); Meldung `/bigben/strike` ans Pult fehlt noch (kommt mit dem Server).
-  - Offen in Schritt 3: · 3e Ton-Graph und Effekte
-    (`audiograph.scd`, `fx.scd`; VST3 nur nativ) · 3f Abläufe (`/seq/…`), Mitschnitt, automatische Sicherung ·
+  - **3e-1 Ton-Graph fertig** (aus `audiograph.scd`, in `stage.rs`): Ton-Knoten Hall/Echo/Filter (Effektkette als
+    Hülle für 3e-2), Ton-Verbindungen zwischen Objekten, Knoten, Raumhall und „out“ (diffus auf die Hall-Lautsprecher),
+    Insert über den Ton-Eingang eines Objekts, Regler aus dem Steuergraphen (nur Änderungen), Neuaufbau nur bei
+    geänderter Struktur oder wenn Objekte kommen/gehen. Neue Gruppen `G_AG`/`G_AGOUT`, deshalb neue Prüfsummen
+    (Hafen `816618a65e0e3719`, Testhafen `e4223d2a576da4a6`, nativ = WebAssembly). Offline gerendert: Echo → diffus
+    hebt nur die Hall-Lautsprecher (−43…−56 → −26 dB), Insert mit Filter −90 dB senkt das Objekt um genau 90 dB;
+    SuperSonic läuft mit allen 30 Klangdefinitionen.
+  - Offen in Schritt 3: · 3e-2 Effekte VST3
+    (`fx.scd`, `fx_vst.scd`; nur nativ) · 3f Abläufe (`/seq/…`), Mitschnitt, automatische Sicherung ·
     3g nativer Live-Wirt (bisher nur Offline-Rendern) – gehört zum Server in Schritt 4.
