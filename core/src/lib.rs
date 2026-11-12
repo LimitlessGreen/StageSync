@@ -7,6 +7,7 @@ pub mod fx;
 pub mod graph;
 pub mod osc;
 pub mod props;
+pub mod seq;
 pub mod show;
 pub mod stage;
 
@@ -143,6 +144,24 @@ mod web {
                 Out::Added { id, tag } => json!({"kind": "added", "id": id, "tag": tag}),
                 Out::Mirror { addr, args } => json!({"kind": "mirror", "addr": addr, "args": args_json(&args)}),
                 Out::Engine { addr, args } => json!({"kind": "engine", "addr": addr, "args": args_json(&args)}),
+            }).collect();
+            Value::Array(v).to_string()
+        }
+        /// Ablauf (Inhalt von seq/<name>.json) bekannt machen
+        pub fn set_seq(&mut self, name: &str, json: &str) -> Result<(), JsError> {
+            self.0.set_seq(name, json).map_err(err)
+        }
+        /// Stand von Mitschnitt und Abläufen
+        pub fn io_state(&self) -> String {
+            self.0.io_state()
+        }
+        /// JSON-Liste der Aufträge an den Wirt (Abläufe speichern/löschen, Sicherung, Neustart)
+        pub fn take_host(&mut self) -> String {
+            let v: Vec<Value> = self.0.take_host().into_iter().map(|h| match h {
+                desk::HostJob::SaveSeq { name, json } => json!({"kind": "saveSeq", "name": name, "json": json}),
+                desk::HostJob::DeleteSeq { name } => json!({"kind": "deleteSeq", "name": name}),
+                desk::HostJob::Autosave { json } => json!({"kind": "autosave", "json": json}),
+                desk::HostJob::Restart => json!({"kind": "restart"}),
             }).collect();
             Value::Array(v).to_string()
         }

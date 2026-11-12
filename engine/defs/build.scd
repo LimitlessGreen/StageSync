@@ -400,12 +400,17 @@ vdef.(\fxRoomVst, { |in, out, bypass = 0, mix = 1, gate = 1|
 });
 } { "VSTPlugin fehlt – fxVst/fxRoomVst werden nicht gebaut (tools/install_vstplugin.sh)".postln };
 
+// ---------------------------------------------------------------- Mitschnitt (aus show.scd; nur nativ, schreibt auf die Platte)
+vdef.(\recSpk, { |in, buf| DiskOut.ar(buf, In.ar(in, nSpk)) });
+vdef.(\recBin, { |in, buf| DiskOut.ar(buf, In.ar(in, 2)) });
+
 (defs ++ vdefs).do { |d| d.writeDefFile(outDir) };
 // vstIndex: Stelle der VSTPlugin-UGen in der Definition (für /u_cmd)
 File.use(outDir +/+ "defs.json", "w", { |f|
 	f.write("{\"speakers\":%,\"defs\":[%],\"native\":[%],\"vstIndex\":{%}}".format(nSpk,
 		defs.collect { |d| d.name.asString.quote }.join(","), vdefs.collect { |d| d.name.asString.quote }.join(","),
-		vdefs.collect { |d| "%:%".format(d.name.asString.quote, d.children.detectIndex { |u| u.class.name == \VSTPlugin }) }.join(",")))
+		vdefs.select { |d| d.children.any { |u| u.class.name == \VSTPlugin } }
+			.collect { |d| "%:%".format(d.name.asString.quote, d.children.detectIndex { |u| u.class.name == \VSTPlugin }) }.join(",")))
 });
 "% Klangdefinitionen (+ % nur nativ) für % Lautsprecher → %".format(defs.size, vdefs.size, nSpk, outDir).postln;
 0.exit;

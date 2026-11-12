@@ -11,7 +11,8 @@
 //! Ton-Graph (aus `audiograph.scd`): Ton-Knoten und -Verbindungen aus dem Graph-Dokument, siehe `ag_build`.
 //! Effekte (VST3, nur nativ): Ketten in `fx.rs`, hier Knoten und Befehle, siehe `fx_cmd`.
 //!
-//! Noch nicht portiert: Abläufe, Mitschnitt.
+//! Mitschnitt (aus `show.scd`, nur nativ): `/rec/start|stop [bin]` schreibt mit DiskOut in den Ordner aus `set_rec_dir`.
+//! Sicherung: `autosave_data` / `restore`; Abläufe und der Takt der Sicherung liegen in `desk.rs`.
 
 use crate::fx::{self, Chain, Fx, PluginInfo};
 use crate::graph::{ag_keys, Graph, V};
@@ -422,6 +423,14 @@ pub struct Stage {
     pub fx_dirty: bool,
     /// Effektketten der Ton-Knoten aus einer Szene, warten auf den Aufbau des Ton-Graphen
     ag_fx_pending: Option<Value>,
+    /// Ordner für Mitschnitte (vom Wirt); ohne ihn gibt es keinen Mitschnitt (Browser)
+    rec_dir: Option<String>,
+    /// laufende Mitschnitte: [Lautsprecher, Kopfhörer] → Knoten
+    rec_node: [Option<i32>; 2],
+    rec_buf: [Option<i32>; 2],
+    rec_count: u32,
+    /// Ordner für die Presets der automatischen Sicherung (vom Wirt)
+    state_fx_dir: Option<String>,
 }
 
 fn room(t60: f64, size: f64, damp: f64, pre: f64, amp: f64) -> Room {
@@ -488,6 +497,11 @@ impl Stage {
             plugin_file: None,
             fx_dirty: false,
             ag_fx_pending: None,
+            rec_dir: None,
+            rec_node: [None; 2],
+            rec_buf: [None; 2],
+            rec_count: 0,
+            state_fx_dir: None,
             layout,
             cfg,
         }
@@ -1789,6 +1803,10 @@ impl Stage {
     /// `force` = auch unveränderte
     pub fn write_presets(&mut self, force: bool, t: f64) {
         let Some(dir) = self.preset_dir.clone() else { return };
+        self.write_presets_to(&dir, force, t);
+    }
+
+    fn write_presets_to(&mut self, dir: &str, force: bool, t: f64) {
         let mut todo = Vec::new();
         let hs: Vec<Holder> = self.objects.iter().map(|o| Holder::Obj(o.id.clone()))
             .chain([Holder::Room]).chain(self.ag_nodes.keys().map(|k| Holder::Ag(k.clone()))).collect();
@@ -1798,7 +1816,7 @@ impl Stage {
             if let Some(c) = self.chain_mut(&h) {
                 for f in c.fx.iter_mut().filter(|f| f.ready && (force || f.dirty)) {
                     f.dirty = false;
-                    todo.push((f.node, ugen, fx::preset_path(&dir, &name, &f.fid)));
+                    todo.push((f.node, ugen, fx::preset_path(dir, &name, &f.fid)));
                 }
             }
         }
@@ -2027,6 +2045,10 @@ impl Stage {
     // ------------------------------------------------------------ Szenen
     /// Zustand als Daten (Szenen-Datei, automatische Sicherung)
     pub fn scene_data(&self, with_mics: bool) -> Value {
+        self.scene_data_in(with_mics, self.preset_dir.as_deref())
+    }
+
+    fn scene_data_in(&self, with_mics: bool, fx_dir: Option<&str>) -> Value {
         let mut objs: Vec<Value> = self
             .objects
             .iter()
@@ -2047,7 +2069,7 @@ impl Stage {
                     d["bigben"] = b.to_json(); // getrennte Glocken sind eigene Einträge
                 }
                 if !o.fx.fx.is_empty() {
-                    d["fx"] = o.fx.data(&format!("obj:{}", o.id), self.preset_dir.as_deref());
+                    d["fx"] = o.fx.data(&format!("obj:{}", o.id), fx_dir);
                 }
                 d
             })
@@ -2060,11 +2082,11 @@ impl Stage {
         let mut ag_fx = Map::new();
         for (id, a) in &self.ag_nodes {
             if let Some(c) = a.chain.as_ref().filter(|c| !c.fx.is_empty()) {
-                ag_fx.insert(id.clone(), c.data(&format!("ag:{id}"), self.preset_dir.as_deref()));
+                ag_fx.insert(id.clone(), c.data(&format!("ag:{id}"), fx_dir));
             }
         }
         json!({"room": self.room_name, "roomParams": rp,
-               "roomFx": self.room_fx.data("room", self.preset_dir.as_deref()),
+               "roomFx": self.room_fx.data("room", fx_dir),
                "graph": self.graph.doc(), "agFx": ag_fx, "objects": objs})
     }
 
@@ -2163,6 +2185,118 @@ impl Stage {
             }
         }
         Ok(())
+    }
+
+    // ------------------------------------------------------------ Sicherung (aus show.scd)
+    /// Ordner, in den scsynth die Presets der automatischen Sicherung schreibt
+    pub fn set_state_fx_dir(&mut self, dir: Option<&str>) {
+        self.state_fx_dir = dir.map(String::from);
+    }
+
+    /// Ganzer Zustand für die automatische Sicherung: Szene mit Mikroports, Master, Lautsprecher-Trim/Stumm.
+    /// Geänderte Plugin-Presets lässt sie dabei in den Sicherungs-Ordner schreiben.
+    pub fn autosave_data(&mut self, t: f64) -> Value {
+        let dir = self.state_fx_dir.clone();
+        if let Some(d) = &dir {
+            self.write_presets_to(d, false, t);
+        }
+        let mut d = self.scene_data_in(true, dir.as_deref());
+        d["scene"] = json!(self.current_scene);
+        d["master"] = json!(self.master_db);
+        d["spk"] = Value::Array((0..self.layout.n())
+            .map(|i| json!({"n": self.layout.speakers[i].name, "trim": self.spk_trim[i], "mute": self.spk_mute[i]}))
+            .collect());
+        d
+    }
+
+    /// Sicherung einspielen. Lautsprecher-Trim/Stumm immer; Objekte, Szene und Master nur mit `full`
+    /// (Neustart im laufenden Betrieb).
+    pub fn restore(&mut self, json: &str, full: bool, t: f64) -> Result<(), String> {
+        let j: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        for d in j.get("spk").and_then(Value::as_array).cloned().unwrap_or_default() {
+            let Some(i) = self.layout.speakers.iter().position(|s| Some(s.name.as_str()) == d["n"].as_str()) else {
+                continue;
+            };
+            let num = |v: &Value| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0.0);
+            self.spk_trim[i] = num(&d["trim"]).clamp(-40.0, 12.0);
+            self.spk_mute[i] = d["mute"].as_bool().unwrap_or(d["mute"].as_str() == Some("true"));
+        }
+        self.spk_apply(t);
+        if full {
+            self.master_db = j.get("master").and_then(Value::as_f64).unwrap_or(0.0);
+            self.set(t, N_MASTER, &[("gain", dbamp(self.master_db))]);
+            self.apply_scene(json, 1.5, t)?;
+            self.current_scene = j.get("scene").and_then(Value::as_str).map(String::from);
+            self.ag_update(t);
+        }
+        Ok(())
+    }
+
+    /// Kennungen aller Objekte außer Mikroports, sortiert (Reihenfolge der MIDI-Fader)
+    pub fn atmos_ids(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.objects.iter().filter(|o| o.kind != Kind::Mic).map(|o| o.id.clone()).collect();
+        v.sort();
+        v
+    }
+
+    // ------------------------------------------------------------ Mitschnitt (aus show.scd)
+    /// Ordner für Mitschnitte; die Dateien schreibt scsynth selbst
+    pub fn set_rec_dir(&mut self, dir: Option<&str>) {
+        self.rec_dir = dir.map(String::from);
+    }
+
+    /// Bit 0 = Mitschnitt aller Lautsprecher läuft, Bit 1 = Mitschnitt der Kopfhörer-Vorschau
+    pub fn rec_state(&self) -> i32 {
+        self.rec_node[0].is_some() as i32 + 2 * self.rec_node[1].is_some() as i32
+    }
+
+    /// `k` 0 = alle Lautsprecherkanäle, 1 = Kopfhörer-Vorschau (Stereo). `stamp`: Namensteil der Datei, sonst die Uhrzeit.
+    fn rec_cmd(&mut self, k: usize, on: bool, stamp: &str, t: f64) {
+        if !on {
+            if let Some(node) = self.rec_node[k].take() {
+                let buf = self.rec_buf[k].take().unwrap();
+                // DiskOut schreibt beim Freigeben den Rest; erst danach die Datei schließen
+                self.emit(t, osc::msg("/n_free", &[Arg::I(node)]));
+                self.later(t + 0.5, Job::Send(osc::msg("/b_close", &[Arg::I(buf)])));
+                self.later(t + 1.0, Job::Send(osc::msg("/b_free", &[Arg::I(buf)])));
+            }
+            return;
+        }
+        if self.rec_node[k].is_some() {
+            return;
+        }
+        let Some(dir) = self.rec_dir.clone() else { return self.warn("Mitschnitt gibt es nur am Show-Rechner".into()) };
+        self.rec_count += 1;
+        let ok = !stamp.is_empty() && stamp.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        let stamp = if ok {
+            stamp.to_string()
+        } else if let Some((day, at)) = self.wall {
+            let s = (day + (t - at)).rem_euclid(86400.0) as u32;
+            format!("{:02}{:02}{:02}_{}", s / 3600, s / 60 % 60, s % 60, self.rec_count)
+        } else {
+            format!("{:03}", self.rec_count)
+        };
+        let (name, def, bus, chans) = if k == 0 {
+            ("mitschnitt", "recSpk", self.cfg.spk_bus, self.layout.n() as i32)
+        } else {
+            ("binaural", "recBin", self.cfg.mon_bus, 2)
+        };
+        let path = format!("{}/{name}_{stamp}.wav", dir.trim_end_matches('/'));
+        // jedes Mal ein neuer Puffer: der vorige wird nach dem Stoppen noch geschlossen
+        let buf = self.next_buf;
+        self.next_buf += 1;
+        self.rec_buf[k] = Some(buf);
+        let node = self.node();
+        self.rec_node[k] = Some(node);
+        self.emit(t, osc::msg("/b_alloc", &[Arg::I(buf), Arg::I(65536), Arg::I(chans)]));
+        // offen lassen: DiskOut schreibt fortlaufend weiter
+        self.emit(t, osc::msg("/b_write", &[Arg::I(buf), Arg::S(&path), Arg::S("wav"), Arg::S("int24"), Arg::I(0),
+                                             Arg::I(0), Arg::I(1)]));
+        // hinter allem anderen (Ende der Wurzelgruppe), sobald der Puffer steht
+        let m = osc::msg("/s_new", &[Arg::S(def), Arg::I(node), Arg::I(1), Arg::I(0), Arg::S("in"), Arg::F(bus as f32),
+                                     Arg::S("buf"), Arg::F(buf as f32)]);
+        self.later(t + 0.2, Job::Send(m));
+        self.logs.push(("info".into(), format!("Mitschnitt → {path}")));
     }
 
     pub fn load_scene(&mut self, name: &str, fade: f64, t: f64) {
@@ -2281,6 +2415,11 @@ impl Stage {
                     self.later(now + 0.15, Job::Send(m));
                 }
             }
+            ["rec", cmd @ ("start" | "stop")] => {
+                // /rec/start [bin] [Namensteil] · /rec/stop [bin]
+                let bin = text(0) == "bin";
+                self.rec_cmd(bin as usize, *cmd == "start", &text(if bin { 1 } else { 0 }), now)
+            }
             ["panic"] => {
                 // /panic <fadeSec> [mikrosBehalten 0/1]
                 let fade = num(0).unwrap_or(2.0);
@@ -2325,7 +2464,7 @@ impl Stage {
                             "test": self.spk_test[i]}))
             .collect();
         json!({"scene": self.current_scene, "room": self.room_name, "master": self.master_db, "monitor": self.mon_db,
-               "monPos": [self.mon_pos.x, self.mon_pos.y], "tl": self.graph.tl_json(), "objects": objs,
+               "monPos": [self.mon_pos.x, self.mon_pos.y], "rec": self.rec_state(), "tl": self.graph.tl_json(), "objects": objs,
                "anlaesse": ANLAESSE.iter().map(|a| json!([a.0, a.1, a.2, a.3])).collect::<Vec<_>>(), "speakers": spk})
         .to_string()
     }

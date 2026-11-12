@@ -378,3 +378,192 @@ fn vst3_effekte_auf_objekt_raum_und_ton_knoten() {
     let raw = d.advance(7.5);
     assert!(u_cmd_node(&raw, "/close").is_some());
 }
+
+fn atmo_scene(d: &mut Desk) {
+    let scene = json!({"room": "salon", "objects": [
+        {"id": "a", "src": "lib:atmo", "x": -8, "y": 5, "gain": -6},
+        {"id": "b", "src": "lib:atmo", "x": 4, "y": 2, "gain": -3},
+        {"id": "m", "src": "src_mic", "kind": "mic", "x": 0, "y": -3, "ch": 2}]});
+    d.stage.set_scene("s", &scene.to_string());
+    d.command("/scene/load", &[Val::S("s".into()), Val::F(0.5)], 0.5);
+    d.advance(0.5);
+}
+
+#[test]
+fn ablauf_aufnehmen_abspielen_und_aus_der_cue_liste_starten() {
+    use stagecore::desk::HostJob;
+    let mut d = desk();
+    d.advance(0.0);
+    atmo_scene(&mut d);
+    // Aufnahme: nur Befehle an die Klang-Ebene zählen, die Zeit läuft ab dem ersten Schritt
+    d.command("/seq/rec", &[Val::S("fahrt".into())], 10.0);
+    d.command("/monitor/gain", &[Val::F(-3.0)], 10.5);
+    d.command("/obj/a/gain", &[Val::F(-20.0), Val::F(0.1)], 11.0);
+    d.command("/obj/a/pos", &[Val::F(3.0), Val::F(7.0)], 12.5);
+    d.command("/master/gain", &[Val::F(-10.0)], 13.0);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&d.io_state()).unwrap()["seqRec"], "fahrt");
+    d.command("/seq/rec", &[Val::S("stop".into())], 14.0);
+    let jobs = d.take_host();
+    let HostJob::SaveSeq { name, json: file } = &jobs[0] else { panic!("{jobs:?}") };
+    assert_eq!(name, "fahrt");
+    let j: serde_json::Value = serde_json::from_str(file).unwrap();
+    assert_eq!(j["steps"].as_array().unwrap().len(), 3);
+    assert_eq!(j["steps"][0], json!({"t": 0.0, "m": ["/obj/a/gain", -20.0, 0.1]}));
+    assert_eq!(j["steps"][2]["t"], 2.0);
+    // zurückstellen, dann abspielen: jeder Schritt kommt zu seiner Zeit, auch wenn der Wirt später taktet
+    d.command("/obj/a/gain", &[Val::F(-6.0)], 20.0);
+    d.command("/obj/a/pos", &[Val::F(-8.0), Val::F(5.0)], 20.0);
+    d.command("/master/gain", &[Val::F(0.0)], 20.0);
+    d.advance(20.0);
+    d.command("/seq/run", &[Val::S("fahrt".into())], 30.0);
+    d.advance(30.5);
+    let st = state(&d);
+    assert_eq!(obj(&st, "a")["gain"], -20.0);
+    assert_eq!(obj(&st, "a")["x"], -8.0, "Position folgt erst nach 1,5 s");
+    assert_eq!(d.seqs.running(), ["fahrt"]);
+    let ev = d.advance(40.0);
+    assert!(ev.iter().any(|e| (e.t - 31.5).abs() < 1e-9), "Schritt 2 zu seiner Zeit");
+    assert!(ev.iter().any(|e| (e.t - 32.0).abs() < 1e-9), "Schritt 3 zu seiner Zeit");
+    let st = state(&d);
+    assert_eq!(obj(&st, "a")["x"], 3.0);
+    assert_eq!(st["master"], -10.0);
+    assert!(d.seqs.running().is_empty(), "am Ende von selbst fertig");
+    // anhalten mitten im Ablauf
+    d.command("/master/gain", &[Val::F(0.0)], 50.0);
+    d.command("/seq/run", &[Val::S("fahrt".into())], 50.0);
+    d.advance(50.5);
+    d.command("/seq/stop", &[], 50.5);
+    d.advance(60.0);
+    assert_eq!(state(&d)["master"], 0.0, "Schritt 3 kam nicht mehr");
+    // aus einer Datei, gestartet von einem Cue; Zahlen als Text wie im alten Pult
+    let mut d = desk();
+    d.advance(0.0);
+    atmo_scene(&mut d);
+    d.set_seq("fahrt", r#"{"steps":[{"t":0,"m":["/obj/b/gain","-12","0.1"]},{"t":1.0,"m":["/room/preset","bahnhof"]}]}"#).unwrap();
+    let op = json!({"op": "add", "cue": {"type": "seq", "seq": "fahrt"}}).to_string();
+    d.command("/show/op", &[Val::S(op)], 1.0);
+    d.command("/show/go", &[], 2.0);
+    d.advance(2.5);
+    assert_eq!(obj(&state(&d), "b")["gain"], -12.0);
+    assert_eq!(state(&d)["room"], "salon");
+    d.advance(3.5);
+    assert_eq!(state(&d)["room"], "bahnhof");
+    // unbekannt → Meldung; löschen → Auftrag an den Wirt
+    d.take_ext();
+    d.command("/seq/run", &[Val::S("gibtsnicht".into())], 4.0);
+    assert!(d.take_ext().iter().any(|o| matches!(o, stagecore::show::Out::Log { level, .. } if level == "warn")));
+    d.command("/seq/delete", &[Val::S("fahrt".into())], 4.0);
+    assert_eq!(d.take_host(), [HostJob::DeleteSeq { name: "fahrt".into() }]);
+    d.command("/seq/rec", &[Val::S("../boese".into())], 4.0);
+    assert!(d.seqs.recording().is_none());
+}
+
+#[test]
+fn sicherung_nur_bei_aenderung_und_wiederherstellen() {
+    use stagecore::desk::HostJob;
+    let mut d = desk();
+    d.set_autosave(true);
+    d.advance(0.0);
+    atmo_scene(&mut d);
+    d.command("/spk/SL/trim", &[Val::F(-4.5)], 1.0);
+    d.command("/spk/R/mute", &[Val::F(1.0)], 1.0);
+    d.command("/master/gain", &[Val::F(-7.0)], 1.0);
+    d.advance(3.9);
+    assert!(d.take_host().is_empty(), "erste Sicherung nach 4 s");
+    d.advance(4.1);
+    let jobs = d.take_host();
+    let [HostJob::Autosave { json: saved }] = jobs.as_slice() else { panic!("{jobs:?}") };
+    for t in [7.2, 10.3, 13.4] {
+        d.advance(t);
+    }
+    assert!(d.take_host().is_empty(), "ohne Änderung keine neue Sicherung");
+    d.command("/obj/a/gain", &[Val::F(-9.0)], 14.0);
+    d.advance(16.5);
+    assert_eq!(d.take_host().len(), 1);
+    // Start ohne Neustart-Fall: nur Lautsprecher-Trim/Stumm
+    let mut e = desk();
+    e.advance(0.0);
+    e.restore(saved, false, 0.1).unwrap();
+    let st = state(&e);
+    assert_eq!(st["speakers"][3], json!({"name": "SL", "trim": -4.5, "mute": false, "test": 0.0}));
+    assert_eq!(st["speakers"][2]["mute"], true);
+    assert_eq!(st["objects"].as_array().unwrap().len(), 0);
+    assert_eq!(st["master"], 0.0);
+    // Neustart im Betrieb: alles zurück, auch das Mikro
+    let mut e = desk();
+    e.advance(0.0);
+    e.restore(saved, true, 0.1).unwrap();
+    let ev = decode(&e.advance(0.2));
+    assert_eq!(count(&ev, "/s_new", "smp_loop"), 2);
+    assert_eq!(count(&ev, "/s_new", "spatMic"), 1);
+    let st = state(&e);
+    assert_eq!(st["master"], -7.0);
+    assert_eq!(st["scene"], "s");
+    assert_eq!(st["room"], "salon");
+    let mut a: serde_json::Value = serde_json::from_str(saved).unwrap();
+    let mut b = e.stage.autosave_data(0.3);
+    assert_eq!(a.as_object_mut().unwrap().remove("objects"), b.as_object_mut().unwrap().remove("objects"));
+    assert_eq!(a, b, "wiederhergestellter Zustand sichert sich gleich");
+    // Neustart-Befehl: sofort sichern, dann Auftrag an den Wirt
+    e.command("/engine/restart", &[], 1.0);
+    assert!(matches!(e.take_host().as_slice(), [HostJob::Autosave { .. }, HostJob::Restart]));
+    assert!(e.restore("kein json", true, 1.0).is_err());
+}
+
+#[test]
+fn mitschnitt_lautsprecher_und_kopfhoerer() {
+    let mut d = desk();
+    d.advance(0.0);
+    d.command("/rec/start", &[], 1.0);
+    assert_eq!(state(&d)["rec"], 0, "ohne Ordner kein Mitschnitt (Browser)");
+    assert!(d.advance(2.0).is_empty());
+    d.stage.set_rec_dir(Some("/tmp/rec/"));
+    d.stage.set_wall_clock(19.0 * 3600.0 + 30.0 * 60.0, 0.0);
+    d.command("/rec/start", &[], 5.0);
+    d.command("/rec/start", &[], 5.0); // läuft schon
+    d.command("/rec/start", &[Val::S("bin".into()), Val::S("probe1".into())], 5.0);
+    assert_eq!(state(&d)["rec"], 3);
+    let raw = d.advance(6.0);
+    let ev = decode(&raw);
+    assert_eq!(count(&ev, "/b_alloc", ""), 2);
+    assert_eq!(count(&ev, "/s_new", "recSpk"), 1);
+    assert_eq!(count(&ev, "/s_new", "recBin"), 1);
+    let syn = ev.iter().find(|e| e.2 == "recSpk").unwrap();
+    assert!((syn.0 - 5.2).abs() < 1e-9, "Aufnahme-Synth erst, wenn der Puffer steht");
+    let text = |m: &[u8]| String::from_utf8_lossy(m).to_string();
+    let writes: Vec<String> = raw.iter().filter(|e| e.msg.starts_with(b"/b_write")).map(|e| text(&e.msg)).collect();
+    assert!(writes[0].contains("/tmp/rec/mitschnitt_193005_1.wav"), "{}", writes[0]);
+    assert!(writes[1].contains("/tmp/rec/binaural_probe1.wav"), "{}", writes[1]);
+    // 6 Lautsprecher im Test-Layout → 6 Kanäle; Vorschau 2 Kanäle
+    let chans: Vec<i32> = raw.iter().filter(|e| e.msg.starts_with(b"/b_alloc"))
+        .map(|e| i32::from_be_bytes(e.msg[e.msg.len() - 4..].try_into().unwrap())).collect();
+    assert_eq!(chans, [6, 2]);
+    d.command("/rec/stop", &[], 9.0);
+    assert_eq!(state(&d)["rec"], 2);
+    let ev = decode(&d.advance(10.0));
+    let order: Vec<&str> = ev.iter().map(|e| e.1.as_str()).collect();
+    assert_eq!(order, ["/n_free", "/b_close", "/b_free"]);
+    d.command("/rec/stop", &[Val::S("bin".into())], 11.0);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&d.io_state()).unwrap()["rec"], 0);
+}
+
+#[test]
+fn midi_fader_master_und_objekte() {
+    let mut d = desk();
+    d.advance(0.0);
+    atmo_scene(&mut d);
+    d.set_midi_map(r#"{"master": 7, "objects": [1, 2, 3]}"#).unwrap();
+    d.midi_cc(7, 127, 1.0);
+    assert_eq!(state(&d)["master"], 6.0);
+    d.midi_cc(7, 1, 1.0);
+    assert_eq!(state(&d)["master"], -50.0);
+    d.midi_cc(7, 0, 1.0);
+    assert_eq!(state(&d)["master"], -90.0);
+    d.midi_cc(2, 127, 1.0); // zweites Objekt ohne Mikros: b
+    d.midi_cc(1, 64, 1.0);
+    d.midi_cc(3, 100, 1.0); // kein drittes Objekt
+    let st = state(&d);
+    assert_eq!(obj(&st, "b")["gain"], 10.0);
+    assert_eq!(obj(&st, "a")["gain"], -20.0);
+    assert_eq!(obj(&st, "m")["gain"], 0.0);
+}

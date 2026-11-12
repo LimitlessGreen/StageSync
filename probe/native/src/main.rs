@@ -45,6 +45,15 @@ fn main() {
                 desk.stage.set_plugins(&read(&p));
                 desk.stage.set_fx_paths(None, Some(&p));
             }
+            // Mitschnitt: Ordner, in den scsynth schreibt (SC80_REC=<ordner>); Abläufe: SC80_SEQ=<ordner mit *.json>
+            if let Ok(p) = env::var("SC80_REC") {
+                desk.stage.set_rec_dir(Some(&p));
+            }
+            if let Ok(p) = env::var("SC80_SEQ") {
+                for f in fs::read_dir(&p).unwrap().flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "json")) {
+                    desk.set_seq(f.file_stem().unwrap().to_str().unwrap(), &read(f.to_str().unwrap())).unwrap();
+                }
+            }
             let all: Vec<&serde_json::Value> = info["defs"].as_array().unwrap().iter()
                 .chain(info["native"].as_array().map(|a| a.iter()).into_iter().flatten()).collect();
             for d in all {

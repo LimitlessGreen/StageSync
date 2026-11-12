@@ -160,5 +160,19 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Raum-Effekt hebt nur die Hall-Lautsprecher (hinten +6 dB). Offline antwortet scsynth nicht, der native Wirt meldet
     `/open` deshalb selbst als gelungen. Noch nicht geprüft: Plugin-Fenster (`/vis`), Automation im Fenster
     (`/vst_auto`) und Presets im Live-Betrieb – das geht erst mit dem Live-Wirt (3g).
-  - Offen in Schritt 3: 3f Abläufe (`/seq/…`), Mitschnitt, automatische Sicherung ·
-    3g nativer Live-Wirt (bisher nur Offline-Rendern) – gehört zum Server in Schritt 4.
+  - **3f Show-Betrieb fertig** (aus `show.scd`): Abläufe in `core/src/seq.rs` (`/seq/rec|run|stop|delete`, Dateiformat
+    wie bisher, Schritte kommen zu ihrer aufgezeichneten Zeit, auch aus Seq-Cues der Cue-Liste), automatische Sicherung
+    und Wiederherstellen (`Desk::set_autosave`, `restore`; erstmals nach 4 s, dann alle 3 s, nur bei Änderung),
+    Mitschnitt aller Lautsprecher und der Kopfhörer-Vorschau (`/rec/start|stop [bin] [Namensteil]`, neue
+    Klangdefinitionen `recSpk`/`recBin` unter „native“), MIDI-Fader (`set_midi_map`, `midi_cc`), `/engine/restart`.
+    Dateien und Neustart bleiben beim Wirt: `Desk::take_host` liefert die Aufträge (Ablauf speichern/löschen,
+    Sicherung schreiben, Neustart); Ordner für Mitschnitte und Sicherungs-Presets setzt der Wirt (`set_rec_dir`,
+    `set_state_fx_dir`). Stand für die Bedienplätze: `Desk::io_state`.
+    Geprüft: 4 neue Pult-Tests; offline gegen scsynth (Hafen, 20 s): Mitschnitt 15 Kanäle/24 Bit stimmt mit dem
+    Rendern überein (Differenz 3·10⁻⁵, 1 Sample Versatz), Vorschau-Mitschnitt Stereo, beide in voller Länge;
+    Ablauf „Master −20 dB für 4 s“ senkt den Pegel von −36 auf −58 dB und zurück. Prüfsummen unverändert.
+    Abweichungen: Mitschnitt-Datei wird erst 0,5 s nach dem Stoppen geschlossen (bei 0,05 s fehlte offline der letzte
+    Block); Ablauf-Namen mit Pfadzeichen werden abgelehnt; Dateiname des Mitschnitts aus dem Namensteil des Befehls,
+    sonst aus der Uhrzeit des Wirts (das Datum hängt der Wirt an). Der Wächter „Server weg → Neustart“ gehört zum Wirt.
+  - Offen in Schritt 3: 3g nativer Live-Wirt (bisher nur Offline-Rendern) – gehört zum Server in Schritt 4.
+    Dort erst prüfbar: Mitschnitt und Sicherung im Echtzeitbetrieb, MIDI-Fader am Gerät, Neustart mit Wiederherstellen.
