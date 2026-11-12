@@ -63,8 +63,8 @@ Grundsätze:
 - Export-Paket für Website/Handy: Show-Ausschnitt (Szenen, Regeln, freigegebene Regler) + Klänge (Opus) + Klangdefinitionen.
 
 Unterschiede im Browser: keine VST3-Plugins, keine Mikroports, kein Tracking; Ausgabe Stereo/Kopfhörer statt
-Lautsprecher-Layout. SuperSonic braucht COOP/COEP-Header (auf die Player-Route begrenzen). scsynth ist GPL-3 → für die
-im Browser ausgelieferte Engine muss das zur Website-Lizenz passen (vor Schritt 5 klären).
+Lautsprecher-Layout. SuperSonic läuft im postMessage-Modus ohne Sonder-Header (COOP/COEP nur für den schnelleren SAB-Modus). SuperSonic steht
+unter AGPL-3.0-or-later → für die im Browser ausgelieferte Engine muss das zur Website-Lizenz passen (vor Schritt 5 klären).
 
 ## Ablage
 
@@ -94,8 +94,13 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
 
 ## Offen
 
-- Lizenzfrage GPL-3 im Browser gegen die Website-Lizenz.
+- Lizenzfrage AGPL-3 (SuperSonic) im Browser gegen die Website-Lizenz.
 - Lokaler Payload-Zweig der Website: aufgegeben?
 - Handy-Player: SuperSonic in einer Webansicht oder scsynth nativ für Android/iOS.
 - Rust-Fassungen von SuperCollider (Clausters, Hadron) sind Drittprojekte ohne Bedeutung für jetzt; die OSC-Grenze
   hält den Austausch der Engine offen.
+
+## Stand
+
+- 2026-11-12: Schritt 1 erledigt (Soundscape committet, StageSync gepusht, Website frisch in `~/Workspace/Website-Theater`).
+- 2026-11-12: Schritt 2 bestanden, mit Lücken – siehe `probe/README.md`. Nächster Schritt: 3 (Kern).

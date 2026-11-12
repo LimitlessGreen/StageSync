@@ -12,3 +12,9 @@ renders/*.wav
 renders/*.mp3
 samples/bigben/*.wav
 *.bak
+probe/target/
+probe/web/node_modules/
+probe/web/pkg/
+probe/web/samples/
+probe/web/defs/
+probe/web/scene/
