@@ -1,0 +1,252 @@
+# Fusionsplan: StageSync + Soundscape-Pult + Website-Player
+
+Stand: 2026-11-12. Ziel: eine Show-Software nach QLab-Vorbild mit eingebetteter Raumklang-Engine,
+Bedienplatz und Handy-App im StageSync-Design, und abspielbaren Soundscapes im Mitgliederbereich der Website.
+
+## Ausgangslage
+
+| Projekt | Ort | Bringt ein | Problem |
+|---|---|---|---|
+| Soundscape-Pult | `BIRD-Workspace/experiments/soundscape-80tage` | Raumklang-Engine (SuperCollider), Mikro-Matrix, Tracking (PSN), Hall, VST3, Steuer- und Ton-Graph, Timeline, Lok, Big Ben, Showrunner (Cues, MA3, MIDI, MSC, MTC, Backup) | Logik in sclang + Python, läuft nicht im Browser; nie an echter Hardware gehört |
+| StageSync | `Website-Theater/Companion-App` (GitHub `LimitlessGreen/StageSync`) | Flutter-App mit Design-System, Sitzungen/Rollen, Medien-Sync, Talkback, Clip-Grid/APC Mini, Go-Server | Backend insgesamt nicht vertrauenswürdig (Ton, Synchronität, Stabilität, Codequalität) |
+| Website | GitHub `Schlossparktheater-Altrossthal/Website` | Mitgliederbereich (Next.js 16, Prisma, Socket.io), Rechte, Audio-Player für Memos | lokale Kopie auf der Windows-Partition veraltet (Payload-Zweig vom Mai, 1019 Commits zurück) |
+
+## Entscheidungen (2026-11-12)
+
+- **Website-Zweck**: zu Hause anhören/üben und Proben ohne Technik. Keine Fernbedienung der Show über die Website.
+- **Browser-Player**: echte Engine im Browser (SuperSonic = scsynth als WebAssembly), damit die Soundscapes dort genauso
+  generativ und variabel sind wie in der Show. Ausweichweg, falls die Machbarkeitsprobe scheitert: Einzelklänge + Regeln
+  mit Web Audio.
+- **Kern-Sprache**: Rust. Ein Kern für Show-Rechner (nativ), Browser (WebAssembly) und Flutter-App.
+- **Go-Server wird abgelöst**, nicht repariert. Übernommen werden Design-System, Bildschirme und Protokoll-Ideen.
+- **Verteilte, synchrone Wiedergabe entfällt.** In der Show spielt ein Rechner an der PA. Es bleiben: Backup-Rechner im
+  Mitlauf (Kabel) und eigenständige Player (Handy/Laptop spielen ein Export-Paket für sich).
+- **Bleibt aus StageSync**: Talkback, Clip-Grid/APC Mini, schlanke Sitzungen/Rollen (GO-Fernbedienung, Inspizienz, Mischer).
+- **Handy-App**: GO-Fernbedienung, Inspizienz (nur lesen), Mischer, Soundscape-Player (auch ohne Netz).
+- **Show-Rechner-OS offen** → Kern und Server für Linux und Windows bauen.
+- **Termin**: Frühjahr 2027 zuverlässig in einer Probe. Bis zur Ablösung bleibt das jetzige Pult das lauffähige System
+  und wird nicht umgebaut.
+
+## Architektur
+
+```
+                 ┌──────────────── Oberflächen ────────────────┐
+                 │ Flutter: Bedienplatz, Handy-App             │
+                 │ Website: Player im Mitgliederbereich (Next) │
+                 └──────────────┬──────────────────────────────┘
+                                │ Befehle / Zustand
+   ┌────────────────────────────┴───────────────────────────┐
+   │ Rust-Server (nur Show-Betrieb)                         │
+   │ Sitzungen/Rollen · Medien · MA3/MIDI/MSC/MTC · Backup  │
+   │ Talkback · Geräte/Verkabelung                          │
+   └────────────────────────────┬───────────────────────────┘
+   ┌────────────────────────────┴───────────────────────────┐
+   │ Rust-Kern (nativ + WebAssembly, ohne Ein-/Ausgabe)     │
+   │ Show-Format · Szenen · Zufall/Dichte · Bewegungen      │
+   │ Lok-Physik · Big-Ben-Schlagwerk · Steuergraph          │
+   │ Cue-Maschine · Clip-Grid                               │
+   └────────────────────────────┬───────────────────────────┘
+                                │ OSC (scsynth-Befehle)
+   ┌────────────────────────────┴───────────────────────────┐
+   │ scsynth: nativ (JACK/ASIO) | SuperSonic (AudioWorklet) │
+   │ dieselben .scsyndef-Dateien, zur Bauzeit erzeugt       │
+   └────────────────────────────────────────────────────────┘
+```
+
+Grundsätze:
+- Der Kern rechnet nur und gibt OSC-Pakete mit Zeitstempel aus; er kennt weder Netz noch Dateien noch Uhr. Dadurch ist er
+  im Browser lauffähig und ohne Ton testbar (gleiche Eingabe + gleicher Zufalls-Startwert = gleiche Ausgabe).
+- sclang bleibt nur als Bauwerkzeug für die Klangdefinitionen, nicht mehr zur Laufzeit.
+- Ton läuft immer in einem eigenen Prozess (scsynth); stürzt Server oder Oberfläche ab, klingt die Szene weiter.
+- Mikroports gehen nie durch Rust-Code im Netzpfad, nur durch scsynth. Spätere Module (Feedback-Unterdrücker) sind
+  Bausteine im Mikro-Kanalzug der Engine, als SuperCollider-Erweiterung oder Rust-Plugin.
+- Export-Paket für Website/Handy: Show-Ausschnitt (Szenen, Regeln, freigegebene Regler) + Klänge (Opus) + Klangdefinitionen.
+
+Unterschiede im Browser: keine VST3-Plugins, keine Mikroports, kein Tracking; Ausgabe Stereo/Kopfhörer statt
+Lautsprecher-Layout. SuperSonic läuft im postMessage-Modus ohne Sonder-Header (COOP/COEP nur für den schnelleren SAB-Modus). SuperSonic steht
+unter AGPL-3.0-or-later → für die im Browser ausgelieferte Engine muss das zur Website-Lizenz passen (vor Schritt 5 klären).
+
+## Ablage
+
+Monorepo unter StageSync:
+```
+engine/     SuperCollider-Klangdefinitionen + Bauskript  (aus soundscape-80tage/engine)
+core/       Rust-Kern (Bibliothek, nativ + wasm)
+server/     Rust-Server
+app/        Flutter-App (aus theatre_companion_app, ohne altes Backend)
+web/        Player-Paket für die Website (wasm + TypeScript), wird im Website-Repo eingebunden
+tools/      Python-Werkzeuge (Klänge holen, Analyse, KI-Geräusche) – bleiben Python
+legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
+```
+
+## Schritte
+
+1. **Sichern** – Soundscape committen (ohne Schlüssel, Samples, Renders), StageSync pushen, Website frisch klonen.
+2. **Machbarkeitsprobe** – Hafen-Szene mit Rust-Kern: einmal nativ gegen scsynth, einmal im Browser gegen SuperSonic.
+   Bestanden, wenn beide aus derselben Szenendatei und denselben .scsyndef hörbar dasselbe spielen und ein Regler
+   (z. B. Möwen-Dichte) live wirkt. Zu klären dabei: welche UGens SuperSonic kann, Samples laden, CPU im Browser.
+3. **Kern** – Show-Format (ein Schema für beide Cue-Modelle), Szenen/Generatoren aus sclang portieren (samples, control,
+   loco, bigben, audiograph), Cue-Maschine aus `tools/cues.py`; Vergleichstests gegen das alte Pult.
+4. **Server + Bedienplatz** – Rust-Server, Flutter-App daran, Show-Ein-/Ausgänge (MA3, MIDI, MSC, MTC), Backup, Editor
+   (Bühne/Graph/Timeline) zunächst als Webansicht, dann im Flutter-Design.
+5. **Website-Player + Handy-App** – Export-Paket, Player-Seite mit Rechten, Handy-Rollen.
+6. **Danach** – Talkback, Clip-Grid, Feedback-Unterdrücker, Faltungshall.
+
+## Offen
+
+- Lizenzfrage AGPL-3 (SuperSonic) im Browser gegen die Website-Lizenz.
+- Lokaler Payload-Zweig der Website: aufgegeben?
+- Handy-Player: SuperSonic in einer Webansicht oder scsynth nativ für Android/iOS.
+- Rust-Fassungen von SuperCollider (Clausters, Hadron) sind Drittprojekte ohne Bedeutung für jetzt; die OSC-Grenze
+  hält den Austausch der Engine offen.
+
+## Stand
+
+- 2026-11-12: Schritt 1 erledigt (Soundscape committet, StageSync gepusht, Website frisch in `~/Workspace/Website-Theater`).
+- 2026-11-12: Schritt 2 bestanden, mit Lücken – siehe `probe/README.md`. Nächster Schritt: 3 (Kern).
+- 2026-11-12: Schritt 3 begonnen. Kern liegt jetzt in `core/` (Cargo-Workspace im Repo-Stamm).
+  - **3a Cue-Maschine fertig** (`core/src/show.rs`, portiert aus `tools/cues.py`): Show-Format, Bearbeiten mit Rückgängig,
+    alle 15 Cue-Arten, Ketten, Gruppen, Fernsteuerung (QLab-OSC, MIDI-Auslöser, Timecode-Marken), Mitlauf. Zeitgesteuert
+    statt mit Aufgaben: der Wirt ruft `command`/`tick` mit der Zeit auf. Dateien, Netz und MIDI-Ports bleiben beim Wirt.
+    Vergleichstest `cargo test -p stagecore`: 102 Ausgaben eines Szenarios stimmen mit dem alten Pult überein
+    (Vergleichsbasis neu erzeugen: `.venv/bin/python tools/show_golden.py`).
+  - **3b Klang-Ebene fertig** (`core/src/stage.rs`, portiert aus `engine.scd`, `samples.scd` und den Pult-Befehlen aus
+    `live.scd`): Layout und Geometrie, Objekte mit allen Befehlen, Bewegungen, Klangbibliothek (Schleife, Textur, gestreut,
+    Einzelton), Mikroports, Hall-Presets, Lautsprecher-Trim/Stumm/Test, Kopfhörer-Vorschau, Szenen laden/speichern,
+    `/cue/add`, `/panic`. `core/src/desk.rs` verbindet Cue-Liste und Klang-Ebene. Klangdefinitionen als Dateien:
+    `engine/defs/build.scd`. Tests: Geometrie gegen das alte Pult (11 Positionen), Pult-Tests, Rendern nativ und im
+    Browser – Ergebnisse in `probe/README.md`. SuperSonic kann alle Klangdefinitionen der Engine.
+  - Abweichungen vom alten Pult: Lautsprecher liegen ab Bus `spk`, Vorschau auf `out` (für den Browser);
+    Szenen nur noch als JSON (`scenes/kern/hafen.json` statt `hafen.scd`; salon, seefahrt, zug fehlen noch);
+    Klänge werden erst geladen, wenn eine Szene oder Show sie braucht, nicht alle beim Start.
+  - **3c Steuergraph und Timeline fertig** (`core/src/graph.rs`, portiert aus `engine/control.scd`): alle 19 Knotentypen,
+    Ziele Objekt/Raum/Master, Timeline-Schleife mit `/tl/play|seek|len`, `/graph/set`, Graph in Szenen-Dateien.
+    Getaktet 30-mal pro Sekunde in Stage-Zeit (deterministisch, nativ und WebAssembly bitgleich: `testhafen` 20 s
+    `3a407dd2ed3541c2`). Vergleichstest: 400 Takte aller Knoten ohne Zufall gegen `control.scd` in sclang
+    (Vergleichsbasis neu erzeugen: `python3 tools/graph_golden.py`); Zufallsknoten mit eigenem Zufallsgenerator,
+    geprüft auf Grenzen und Takt.
+    Zwei Fehler im alten Pult gefunden, im Kern behoben, `control.scd` unverändert:
+    `~pathAt` nahm wegen der Links-nach-rechts-Auswertung von sclang (`x ? n - 1` = `(x ? n) - 1`) das vorherige
+    Teilstück und rechnete darüber hinaus (Sprünge an Ecken ohne Glättung); `parseJSON` liefert `true`/`false` als
+    Zeichenketten, deshalb wirkten die Schalter `closed`, `smooth`, `wrap`, `clamp` nie (Pfade nie geschlossen, immer
+    geglättet). Keine gespeicherte Szene setzt diese Schalter; sie laufen im Kern wie im alten Pult.
+    Noch nicht angebunden: Effekt-Parameter `fx.<id>.<nr>` (kommt mit 3e), `follow` auf die Lok-Spur (3d).
+  - **3d Lok und Big Ben fertig** (`core/src/props.rs`, portiert aus `loco.scd` und `bigben.scd`; Anbindung in
+    `stage.rs`): Lok-Physik mit Strecke und Spurhöhe, Pfeife, Auspuffschläge aus Aufnahmen; Big Ben mit allen
+    14 Anlässen inkl. Uhr und Totengeläut, Tempo, Dämpfung, drei Klangarten (Aufnahme/Hybrid/Synthese), Abdämpfen,
+    getrennte und kreisende Glocken, alles in Szenen gespeichert. Klangdefinitionen `src_loco`, `src_bigben`,
+    `src_bbpart`, `bb_smp` in `engine/defs/build.scd` (laufen alle in SuperSonic). Zusatzklänge (Lok-Schläge,
+    Glocken) stehen in `samples/extra.json` → `set_extra_samples`; Uhrzeit für „jetzt“ gibt der Wirt (`set_wall_clock`).
+    Vergleichstest `tools/props_golden.py`: 1240 Lok-Takte und die Schlagzeiten von 11 Anlässen stimmen mit dem
+    alten Pult überein (Läut-Routine dafür mit `.next` schrittweise weitergeschaltet, ohne Echtzeit).
+    Nativ = WebAssembly mit Lok: `testhafen` 20 s `2ba07d57a59e24d6`.
+    Abweichungen: kreisende Glocken im 30-Hz-Takt statt 20 Hz (gleiche Winkelgeschwindigkeit); Lok-Werte gehen nur bei
+    Änderung an die Quelle; wird eine getrennte Glocke einzeln gelöscht, klingt sie wieder über Big Ben (altes Pult
+    schrieb weiter in den freigegebenen Bus); Meldung `/bigben/strike` ans Pult fehlt noch (kommt mit dem Server).
+  - **3e-1 Ton-Graph fertig** (aus `audiograph.scd`, in `stage.rs`): Ton-Knoten Hall/Echo/Filter (Effektkette als
+    Hülle für 3e-2), Ton-Verbindungen zwischen Objekten, Knoten, Raumhall und „out“ (diffus auf die Hall-Lautsprecher),
+    Insert über den Ton-Eingang eines Objekts, Regler aus dem Steuergraphen (nur Änderungen), Neuaufbau nur bei
+    geänderter Struktur oder wenn Objekte kommen/gehen. Neue Gruppen `G_AG`/`G_AGOUT`, deshalb neue Prüfsummen
+    (Hafen `816618a65e0e3719`, Testhafen `e4223d2a576da4a6`, nativ = WebAssembly). Offline gerendert: Echo → diffus
+    hebt nur die Hall-Lautsprecher (−43…−56 → −26 dB), Insert mit Filter −90 dB senkt das Objekt um genau 90 dB;
+    SuperSonic läuft mit allen 30 Klangdefinitionen.
+  - **3e-2 Effekte VST3 fertig** (`core/src/fx.rs`, aus `fx.scd`/`fx_vst.scd`; nur nativ): Ketten je Objekt, im Raum
+    (hinter dem Hall, parallel) und als Ton-Knoten „fxchain“; add/remove/bypass/mix/param/editor/refresh/up, Regler aus
+    dem Steuergraphen (`fx.<fid>.<nr>`), Presets in Szenen (`/program_write`/`/program_read`), Plugin-Liste aus
+    `/vst_search` (`set_plugins`). Der Wirt reicht Antworten von scsynth mit `engine_reply` herein und liest/schreibt
+    keine Plugin-Dateien selbst – das tut scsynth. `fxVst`/`fxRoomVst` stehen in defs.json unter „native“ (der Browser
+    überspringt sie), mit Stelle der VSTPlugin-UGen („vstIndex“). Offline gegen scsynth mit Dragonfly Hall gerendert:
+    Effekt wirkt (−45,5 → −47,1 dB), „Dry Level“ 0 → nur Hall (−56,3 dB), Mischung 0 → wieder genau trocken (−45,5 dB);
+    Raum-Effekt hebt nur die Hall-Lautsprecher (hinten +6 dB). Offline antwortet scsynth nicht, der native Wirt meldet
+    `/open` deshalb selbst als gelungen. Noch nicht geprüft: Plugin-Fenster (`/vis`), Automation im Fenster
+    (`/vst_auto`) und Presets im Live-Betrieb – das geht erst mit dem Live-Wirt (3g).
+  - **3f Show-Betrieb fertig** (aus `show.scd`): Abläufe in `core/src/seq.rs` (`/seq/rec|run|stop|delete`, Dateiformat
+    wie bisher, Schritte kommen zu ihrer aufgezeichneten Zeit, auch aus Seq-Cues der Cue-Liste), automatische Sicherung
+    und Wiederherstellen (`Desk::set_autosave`, `restore`; erstmals nach 4 s, dann alle 3 s, nur bei Änderung),
+    Mitschnitt aller Lautsprecher und der Kopfhörer-Vorschau (`/rec/start|stop [bin] [Namensteil]`, neue
+    Klangdefinitionen `recSpk`/`recBin` unter „native“), MIDI-Fader (`set_midi_map`, `midi_cc`), `/engine/restart`.
+    Dateien und Neustart bleiben beim Wirt: `Desk::take_host` liefert die Aufträge (Ablauf speichern/löschen,
+    Sicherung schreiben, Neustart); Ordner für Mitschnitte und Sicherungs-Presets setzt der Wirt (`set_rec_dir`,
+    `set_state_fx_dir`). Stand für die Bedienplätze: `Desk::io_state`.
+    Geprüft: 4 neue Pult-Tests; offline gegen scsynth (Hafen, 20 s): Mitschnitt 15 Kanäle/24 Bit stimmt mit dem
+    Rendern überein (Differenz 3·10⁻⁵, 1 Sample Versatz), Vorschau-Mitschnitt Stereo, beide in voller Länge;
+    Ablauf „Master −20 dB für 4 s“ senkt den Pegel von −36 auf −58 dB und zurück. Prüfsummen unverändert.
+    Abweichungen: Mitschnitt-Datei wird erst 0,5 s nach dem Stoppen geschlossen (bei 0,05 s fehlte offline der letzte
+    Block); Ablauf-Namen mit Pfadzeichen werden abgelehnt; Dateiname des Mitschnitts aus dem Namensteil des Befehls,
+    sonst aus der Uhrzeit des Wirts (das Datum hängt der Wirt an). Der Wächter „Server weg → Neustart“ gehört zum Wirt.
+  - **Plan 3g Live-Wirt** (`server/`, Programm `stageserver`; Keim des Rust-Servers aus Schritt 4), in drei Teilen:
+    - 3g-1 Echtzeit: startet scsynth als eigenen Prozess (stirbt der Server, klingt nichts weiter unkontrolliert; stirbt
+      scsynth, startet der Server ihn neu und spielt die Sicherung ein), lädt Klangdefinitionen, Layout, Bibliothek,
+      Szenen, Abläufe, Show; taktet den Kern alle 5 ms und schickt dessen Befehle als Bündel mit Zeitstempel und festem
+      Vorlauf; lädt Klänge und wartet auf die Engine, bevor abhängige Befehle hinausgehen; reicht Antworten der Engine
+      in den Kern; erledigt die Aufträge des Kerns (Abläufe, Sicherung, Neustart, Szene speichern). Befehle kommen
+      vorerst als OSC über UDP (dieselben Adressen wie am alten Pult). Eigene Daten unter `kerndata/` (Sicherung,
+      Abläufe, Show, Mitschnitte), damit das alte Pult unberührt bleibt; Szenen in `scenes/kern/`.
+    - 3g-2 Bedienplätze: WebSocket + HTTP mit dem Nachrichtenformat der bisherigen Brücke, damit das vorhandene
+      Browser-Pult (`ui/`) direkt am Rust-Server läuft; Zustand/Pegel an die Bedienplätze; Verkabelung der Ausgänge.
+    - 3g-3 Show-Ein-/Ausgänge: MIDI (Fader, Auslöser, MSC, MTC), Tracking (PSN), Backup-Mitlauf – das ist Schritt 4.
+  - **3g-1 Live-Wirt fertig** (`server/src/main.rs`, Programm `stageserver`; neu im Kern: `osc::decode`/`unbundle`):
+    `target/release/stageserver --scene hafen` startet scsynth (über `pw-jack`, sonst `--audio jack`), Befehle als OSC
+    an UDP 57150, Zustand mit `/dump`, Szene speichern mit `/scene/save <name>`. Ohne Async-Laufzeit, nur
+    Standardbibliothek. Stumm geprüft (Ausgänge nicht verkabelt, Ergebnis über den Mitschnitt gemessen): Hafen mit
+    8 Objekten läuft; Live-Mitschnitt 15 Kanäle und Vorschau je 15,8 s ohne NaN und ohne Sprünge; Ablauf live
+    aufgenommen und abgespielt (Master −20 dB für 3 s, im Mitschnitt zweimal zu sehen); scsynth hart beendet →
+    Neustart nach rund 2 s mit allen 8 Objekten, geändertem Objektpegel und Lautsprecher-Trim; `/engine/restart`
+    ebenso; nach `/quit` und nach Abbruch des Wirts bleibt kein scsynth übrig; Plugin-Suche liefert die Liste.
+    Noch nicht geprüft: hörbare Ausgabe (keine Verkabelung), VST3-Fenster und Automation, MIDI-Fader, Dauerlauf,
+    Windows. Die Cue-Liste überlebt einen Engine-Neustart, laufende Cues werden aber nicht neu angestoßen.
+  - **3g-2 Bedienplätze fertig** (`server/src/net.rs`, `ui.rs`, `wire.rs`): `stageserver` liefert das Pult aus `ui/`
+    unter http://localhost:8080 (HTTP: `/cfg`, `/layout`, `/audio`, `/upload`, `/libdel`, `/lib/…`) und spricht WebSocket
+    auf 8765 im Format der Brücke (`{"addr", "args"}`); im Netz `PULT_HOST=0.0.0.0` + `PULT_PIN`. Meldungen wie
+    `engine/live.scd` (`/setup/…`, `/state/…` 10-mal je Sekunde, `/meters`, `/show/…`, Graph, Effekte, Hall); neue
+    Bedienplätze bekommen sofort den letzten Stand. Show-Dateien öffnen/neu/speichern unter/löschen, Hall-Presets
+    speichern (`kerndata/rooms.json`), Layout ändern (gleiche Lautsprecher live, sonst Klangdefinitionen neu bauen und
+    Engine neu starten), Klänge hochladen über `tools/soundlib.py`. Verkabelung über PipeWire wie `tools/audio_io.py`,
+    Abgleich alle 2 s (kommt nach Engine-Neustart von selbst wieder); `SC80_WIRE=0` schaltet sie ab.
+    Geprüft stumm: Pult und Fernbedienung laden ohne JS-Fehler, Master, Objektposition, Lautsprecher-Stumm, Show-GO,
+    Szene laden wirken und kommen im Zustand zurück; Pegel kommen an. Beim Start meldet scsynth einmalig ~100× „late“
+    (Ladestoß), danach nicht mehr. Noch nicht geprüft: hörbare Ausgabe über die Verkabelung, Upload, Layout-Neubau.
+  - **Plan 3g-3 Show-Ein-/Ausgänge** (portiert aus `tools/showio.py`, `tools/psn.py`, Backup-Teil von `tools/bridge.py`):
+    - `server/src/showio.rs`: OSC-Fernsteuerung auf dem Port aus den Show-Einstellungen (`oscIn`, QLab-Adressen →
+      `Runner::on_osc`); MIDI über `midir` (ALSA/Windows): alle Eingänge offen für die Fader aus `config/midi.json`,
+      der gewählte Eingang (`midiIn`) zusätzlich für GO-Belegung (`midiMap`), Cue-Auslöser, MSC und MTC; `Out::Midi`
+      an den gewählten Ausgang (`midiOut`); Anschlüsse alle 2 s neu suchen (Einstecken während der Show); `/midiports`.
+    - `server/src/psn.rs`: PosiStageNet-Empfang nach `config/tracking.json` → `/mic/<n>/pos`, gedrosselt wie bisher.
+    - `server/src/mirror.rs`: Backup wie bisher (`SHOW_ROLE=backup SHOW_PRIMARY=<host>[:8765]`, `SHOW_TAKEOVER` 2,5 s):
+      Hauptrechner schickt Show (`/mirror/doc`), Transport (`/mirror/cmd` aus `Out::Mirror`), Pult-Befehle
+      (`/mirror/eng`), Herzschlag (`/mirror/hb`) – neu: beim Anmelden den ganzen Klangzustand (`/mirror/state`, wie die
+      Sicherung). Backup übernimmt, wenn der Hauptrechner verstummt, oder von Hand; `/show/standby` zurück in den Mitlauf.
+    - `/show/state` bekommt `role`, `peers`, `out` wie beim alten Pult.
+    - Prüfung: MIDI über ein virtuelles ALSA-Gerät (`snd-virmidi` bzw. eigener Testanschluss), MSC/MTC/Noten aus einem
+      Testskript; PSN mit `tools/psn.py send --to 127.0.0.1`; Backup mit zwei Servern auf einem Rechner (andere Ports),
+      Hauptrechner hart beenden.
+  - **3g-3 Show-Ein-/Ausgänge fertig** (`server/src/showio.rs`, `psn.rs`, `mirror.rs`; im Kern `Desk::with_runner`,
+    `Stage::has_obj`). Geprüft live mit einer Testshow in eigenem Datenordner und virtuellen MIDI-Anschlüssen (mido):
+    Note 1 60 als GO-Belegung schaltet weiter; GO auf einem MIDI-Cue kommt als Note am Ausgang an; Auslöser „cc 1 20“
+    startet seinen Cue; Fader CC 7 = 64 setzt Master auf −22 dB; MSC GO 4 startet Cue 4; MTC-Viertelbilder über
+    00:00:02:00 starten den Cue mit dieser Marke; OSC `/cue/6/start` startet einen MSC-Cue, dessen SysEx richtig
+    ankommt. PSN-Testsender bewegt `mic1` auf seiner Kreisbahn (Tracker ohne Mikroport werden still übergangen).
+    Backup: meldet sich an, Hauptrechner und Backup zeigen sich gegenseitig als Gegenstelle, Master und GO laufen mit,
+    GO am Backup im Mitlauf wird abgewiesen; Hauptrechner mit `kill -9` → Backup übernimmt nach 0,5 s, GO geht dann
+    am Backup; ein belegter OSC-Port wird alle 2 s erneut versucht (nach Übernahme sofort frei).
+    Tests: `cargo test -p stageserver` (MIDI-Deutung inkl. MSC/MTC, PSN-Paket).
+    Neu: `SC80_TRACKING=<datei>` statt `config/tracking.json`. Nicht geprüft: echtes MIDI-Gerät, OpenFollow,
+    Backup über zwei Rechner im Netz mit PIN, „Übernehmen“/„Zurück in den Mitlauf“ von Hand, Windows.
+  - Schritt 3 damit vollständig. Weiter mit Schritt 4: Flutter-App am Rust-Server, MA3, Editor im Flutter-Design.
+- 2026-11-12: **Plan Schritt 4** (Entscheidungen des Nutzers: App spricht WebSocket/JSON im Brücken-Format, kein gRPC;
+  Monorepo jetzt bauen; zuerst das App-Grundgerüst am Server):
+  - **4a Monorepo**: frischer Klon von StageSync nach `~/Workspace/StageSync` (Linux-Dateisystem). Dieses Repo mit
+    ganzer Historie hineinführen (Stamm-Layout bleibt: `core/ server/ engine/ ui/ tools/ config/ scenes/ …`), App nach
+    `app/`, Go-Server nach `legacy/stagesync-server/`. Proben, Samples und `kerndata/` bleiben ungetrackt (Samples per
+    Verweis auf dieses Repo). Dieses Repo bleibt das laufende alte Pult. Die 37 uncommitteten Dateien in der
+    Windows-Kopie werden nicht übernommen (gehören zum Go-Backend bzw. dessen gRPC-Anbindung).
+  - **4b Flutter** installieren (Linux-Desktop + Web), App unverändert bauen als Ausgangspunkt.
+  - **4c App am Rust-Server**: neue Verbindungsschicht `StageLink` (WebSocket, `{"addr","args"}`, PIN, Wiederverbinden,
+    Server über Adresse/QR, später mDNS); Riverpod-Provider für Show-Zustand (`/show/state`, Cue-Liste), Klangzustand,
+    Pegel. Bildschirme: Cue-Liste mit GO/Stopp/Panik (Design-System und Cue-Liste der App weiterverwenden), Mischer
+    (Master, Objekte, Lautsprecher), Inspizienz (nur lesen), Rollen über PIN. gRPC, eingebetteter Go-Server, Knoten-
+    und Medien-Sync fliegen aus der App; BLE-Mesh und Talkback bleiben liegen (Schritt 6).
+  - **4d MA3**: OSC-Cues an einen Mitleser prüfen (Adresse/Patch wie altes Pult); Einstellungen in der App.
+  - **4e Editor** im Flutter-Design: Cue-Inspektor, dann Bühne (Objekte/Lautsprecher), Graph, Timeline; bis dahin bleibt
+    das Browser-Pult `ui/` am Server die Bearbeitungsansicht.
+  - Prüfung je Teil: App (Linux-Desktop) gegen `stageserver` auf eigenen Ports, Befehle kommen im `/dump` an.

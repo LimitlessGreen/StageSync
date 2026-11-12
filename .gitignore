@@ -45,3 +45,28 @@ app/asio_sdk/
 
 # ── Claude Code ───────────────────────────────────────────────────────
 .claude/
+
+# ── Soundscape / Rust-Kern ───────────────────────────────────────────
+renders/*_14ch.wav
+.venv/
+samples/raw/
+renders/test_lib.wav
+__pycache__/
+config/freesound.key
+config/hf_token
+state/
+renders/mitschnitt_*.wav
+samples/lib/*/
+renders/*.wav
+renders/*.mp3
+samples/bigben/*.wav
+*.bak
+target/
+probe/web/node_modules/
+probe/web/pkg/
+probe/web/samples
+probe/web/defs
+probe/web/scenes
+probe/web/layout.json
+engine/defs/out/
+kerndata/

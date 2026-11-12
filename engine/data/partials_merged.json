@@ -1,0 +1,152 @@
+{
+ "meta": [
+  {
+   "source": "https://freesound.org/people/SometimesJasmine/sounds/403131/",
+   "name": "BigBenAtMidnightt.wav",
+   "author": "SometimesJasmine",
+   "license": "CC0"
+  },
+  {
+   "source": "https://freesound.org/people/TheHymnPlayer1257609753/sounds/833107/",
+   "name": "Big Ben Strikes 11 o'clock on Remembrance Sunday - November 9th 2025",
+   "author": "TheHymnPlayer1257609753",
+   "license": "CC0"
+  },
+  {
+   "source": "https://freesound.org/people/TheHymnPlayer1257609753/sounds/710460/",
+   "name": "Big Ben Strikes 11 o'clock On Remembrance Sunday",
+   "author": "TheHymnPlayer1257609753",
+   "license": "CC0"
+  },
+  {
+   "source": "https://freesound.org/people/signtoast/sounds/259965/",
+   "name": "Big Ben chimes in new year 1988.wav",
+   "author": "signtoast",
+   "license": "CC0"
+  }
+ ],
+ "strikes": 46,
+ "nominal_hz": 335.485,
+ "strike_hz": 167.745,
+ "partials": [
+  {
+   "ratio": 0.9279,
+   "amp": 0.1269,
+   "t60": 39.37,
+   "f": 155.69,
+   "hits": 4
+  },
+  {
+   "ratio": 1.1947,
+   "amp": 0.7955,
+   "t60": 19.34,
+   "f": 200.55,
+   "hits": 4
+  },
+  {
+   "ratio": 1.7435,
+   "amp": 0.0512,
+   "t60": 7.88,
+   "f": 292.23,
+   "hits": 3
+  },
+  {
+   "ratio": 2.0,
+   "amp": 0.7087,
+   "t60": 7.91,
+   "f": 335.49,
+   "hits": 4
+  },
+  {
+   "ratio": 2.2902,
+   "amp": 0.0616,
+   "t60": 14.17,
+   "f": 383.79,
+   "hits": 4
+  },
+  {
+   "ratio": 2.5968,
+   "amp": 0.1396,
+   "t60": 9.39,
+   "f": 435.94,
+   "hits": 4
+  },
+  {
+   "ratio": 2.6983,
+   "amp": 0.0839,
+   "t60": 8.44,
+   "f": 452.88,
+   "hits": 4
+  },
+  {
+   "ratio": 2.9692,
+   "amp": 0.2606,
+   "t60": 10.64,
+   "f": 497.37,
+   "hits": 6
+  },
+  {
+   "ratio": 3.5667,
+   "amp": 0.092,
+   "t60": 6.97,
+   "f": 597.75,
+   "hits": 4
+  },
+  {
+   "ratio": 4.0758,
+   "amp": 0.1257,
+   "t60": 9.46,
+   "f": 682.56,
+   "hits": 6
+  },
+  {
+   "ratio": 6.5134,
+   "amp": 0.0591,
+   "t60": 8.13,
+   "f": 1089.67,
+   "hits": 3
+  },
+  {
+   "ratio": 7.3851,
+   "amp": 0.046,
+   "t60": 6.97,
+   "f": 1238.62,
+   "hits": 3
+  },
+  {
+   "ratio": 7.7873,
+   "amp": 0.0725,
+   "t60": 8.06,
+   "f": 1306.66,
+   "hits": 4
+  },
+  {
+   "ratio": 9.0817,
+   "amp": 0.0646,
+   "t60": 6.82,
+   "f": 1521.8,
+   "hits": 4
+  },
+  {
+   "ratio": 10.4043,
+   "amp": 0.0697,
+   "t60": 6.28,
+   "f": 1747.87,
+   "hits": 3
+  },
+  {
+   "ratio": 10.9898,
+   "amp": 0.0689,
+   "t60": 5.44,
+   "f": 1846.26,
+   "hits": 3
+  },
+  {
+   "ratio": 12.371,
+   "amp": 0.0416,
+   "t60": 5.86,
+   "f": 2071.72,
+   "hits": 6
+  }
+ ]
+}

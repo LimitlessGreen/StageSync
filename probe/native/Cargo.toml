@@ -1,0 +1,8 @@
+[package]
+name = "probe-native"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+stagecore = { path = "../../core" }
+serde_json = "1"

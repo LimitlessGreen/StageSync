@@ -1,0 +1,72 @@
+{
+ "name": "show",
+ "next": 4,
+ "settings": {
+  "panicTime": 3.0,
+  "patches": [],
+  "midiOut": "",
+  "midiIn": "",
+  "oscIn": 53000,
+  "midiMap": {
+   "go": "",
+   "stop": "",
+   "panic": "",
+   "next": "",
+   "prev": ""
+  },
+  "mscIn": true,
+  "mtcIn": false
+ },
+ "cues": [
+  {
+   "id": "c1",
+   "type": "audio",
+   "number": "1",
+   "name": "",
+   "notes": "",
+   "pre": 0.0,
+   "cont": "none",
+   "armed": true,
+   "color": "",
+   "group": "",
+   "tc": "",
+   "trig": "",
+   "src": "lib:hafen_atmo",
+   "x": 0.0,
+   "y": -4.0,
+   "gain": 0.0,
+   "fadeIn": 0.05,
+   "width": 0.0
+  },
+  {
+   "id": "c2",
+   "type": "memo",
+   "number": "2",
+   "name": "Hallobnbmnbm",
+   "notes": "",
+   "pre": 0.0,
+   "cont": "none",
+   "armed": true,
+   "color": "",
+   "group": "",
+   "tc": "",
+   "trig": ""
+  },
+  {
+   "id": "c3",
+   "type": "scene",
+   "number": "3",
+   "name": "",
+   "notes": "",
+   "pre": 0.0,
+   "cont": "none",
+   "armed": true,
+   "color": "",
+   "group": "",
+   "tc": "",
+   "trig": "",
+   "scene": "hafen",
+   "fade": 3.0
+  }
+ ]
+}

@@ -1,0 +1,127 @@
+{
+ "listener": [
+  0.0,
+  24.0
+ ],
+ "speakers": [
+  {
+   "name": "L",
+   "x": -13.5,
+   "y": -1.0,
+   "role": "main"
+  },
+  {
+   "name": "C",
+   "x": 0.0,
+   "y": -1.0,
+   "role": "main"
+  },
+  {
+   "name": "R",
+   "x": 13.5,
+   "y": -1.0,
+   "role": "main"
+  },
+  {
+   "name": "FF1",
+   "x": -9.0,
+   "y": 0.0,
+   "role": "ff"
+  },
+  {
+   "name": "FF2",
+   "x": -3.0,
+   "y": 0.0,
+   "role": "ff"
+  },
+  {
+   "name": "FF3",
+   "x": 3.0,
+   "y": 0.0,
+   "role": "ff"
+  },
+  {
+   "name": "FF4",
+   "x": 9.0,
+   "y": 0.0,
+   "role": "ff"
+  },
+  {
+   "name": "D1",
+   "x": -8.0,
+   "y": 20.0,
+   "role": "delay"
+  },
+  {
+   "name": "D2",
+   "x": 0.0,
+   "y": 20.0,
+   "role": "delay"
+  },
+  {
+   "name": "D3",
+   "x": 8.0,
+   "y": 20.0,
+   "role": "delay"
+  },
+  {
+   "name": "SL",
+   "x": -14.5,
+   "y": 24.0,
+   "role": "surr"
+  },
+  {
+   "name": "SR",
+   "x": 14.5,
+   "y": 24.0,
+   "role": "surr"
+  },
+  {
+   "name": "RL",
+   "x": -10.0,
+   "y": 47.0,
+   "role": "surr"
+  },
+  {
+   "name": "RR",
+   "x": 10.0,
+   "y": 47.0,
+   "role": "surr"
+  },
+  {
+   "name": "SUB",
+   "x": 0.0,
+   "y": 1.0,
+   "role": "sub"
+  }
+ ],
+ "zones": [
+  {
+   "id": "area",
+   "kind": "area",
+   "name": "Gelände",
+   "x": -12.5,
+   "y": -10.0,
+   "w": 25.0,
+   "h": 57.0
+  },
+  {
+   "id": "stage",
+   "kind": "stage",
+   "name": "Bühne",
+   "x": -10.0,
+   "y": -8.0,
+   "w": 20.0,
+   "h": 8.0
+  },
+  {
+   "id": "aud",
+   "kind": "audience",
+   "name": "Publikum",
+   "x": -12.0,
+   "y": 2.0,
+   "w": 24.0,
+   "h": 45.0
+  }
+ ]
+}

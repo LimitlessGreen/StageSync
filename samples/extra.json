@@ -1,0 +1,18 @@
+{
+ "_": "Zusatzklänge außerhalb der Klangbibliothek; Pfade relativ zu samples/lib (wie in index.json)",
+ "loco": [
+  "../loco/chuff/chuff_freesound_623817.wav"
+ ],
+ "bigben": [
+  "../bigben/b0.wav",
+  "../bigben/b1.wav",
+  "../bigben/b2.wav",
+  "../bigben/b3.wav",
+  "../bigben/b4.wav",
+  "../bigben/r0.wav",
+  "../bigben/r1.wav",
+  "../bigben/r2.wav",
+  "../bigben/r3.wav",
+  "../bigben/r4.wav"
+ ]
+}

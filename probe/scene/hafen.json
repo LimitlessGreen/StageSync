@@ -1,0 +1,10 @@
+{
+  "name": "hafen",
+  "seed": 1872,
+  "room": { "mix": 0.5, "size": 0.85, "damp": 0.4 },
+  "objects": [
+    { "id": "brandung", "src": "brandung", "files": 1, "mode": "loop", "x": -8.0, "y": 12.0, "gain": -8.0 },
+    { "id": "moewen", "src": "moewen", "files": 11, "mode": "scatter", "x": 3.0, "y": 14.0, "radius": 12.0,
+      "density": 0.5, "gain": -4.0 }
+  ]
+}

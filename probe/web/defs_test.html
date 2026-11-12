@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>defs</title><button id="go">go</button>
+<script type="module">
+import { SuperSonic } from "./node_modules/supersonic-scsynth/dist/supersonic.js";
+window.res = { state: "idle", msgs: [], fails: [] };
+document.getElementById("go").onclick = async () => {
+  try {
+    const sonic = new SuperSonic({ baseURL: "./node_modules/supersonic-scsynth/dist/", coreBaseURL: "./node_modules/supersonic-scsynth-core/",
+      scsynthOptions: { numOutputBusChannels: 2, numInputBusChannels: 2, maxNodes: 4096, realTimeMemorySize: 65536, maxWireBufs: 256 } });
+    for (const ev of ["message", "in", "osc", "error", "debug"]) { try { sonic.on(ev, (m) => {
+      const s = typeof m === "string" ? m : JSON.stringify(m, (k, v) => ArrayBuffer.isView(v) ? "[bytes]" : v);
+      if (/fail|error|not found|exception/i.test(s)) window.res.fails.push(ev + ": " + s.slice(0, 300));
+      if (s.includes("status.reply")) window.res.status = s; }); } catch (e) {} }
+    await sonic.init();
+    const info = await (await fetch("./defs/defs.json")).json();
+    for (const d of info.defs) { try { await sonic.loadSynthDef(`./defs/${d}.scsyndef`); } catch (e) { window.res.fails.push("load " + d + ": " + e); } }
+    let id = 5000;
+    for (const d of info.defs) sonic.send("/s_new", d, id++, 1, 0, "in", 40, "out", 60, "spk", 100, "revBus", 90, "subBus", 91, "gate", 1);
+    await new Promise((r) => setTimeout(r, 1500));
+    sonic.send("/status");
+    await new Promise((r) => setTimeout(r, 500));
+    window.res.tree = JSON.stringify(sonic.getTree()).slice(0, 3000);
+    window.res.metrics = sonic.getMetrics();
+    window.res.n = info.defs.length;
+    window.res.state = "done";
+  } catch (e) { window.res.state = "error"; window.res.error = String(e); }
+};
+</script>

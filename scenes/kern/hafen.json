@@ -1,0 +1,77 @@
+{
+ "room": "open",
+ "objects": [
+  {
+   "id": "wellenL",
+   "src": "src_waves",
+   "kind": "atmos",
+   "x": -25,
+   "y": -12,
+   "gain": 0,
+   "density": 0.5
+  },
+  {
+   "id": "wellenR",
+   "src": "src_waves",
+   "kind": "atmos",
+   "x": 25,
+   "y": -8,
+   "gain": -2,
+   "density": 0.7
+  },
+  {
+   "id": "wellenHinten",
+   "src": "src_waves",
+   "kind": "atmos",
+   "x": 5,
+   "y": 75,
+   "gain": -8,
+   "density": 0.2
+  },
+  {
+   "id": "moewen1",
+   "src": "src_gulls",
+   "kind": "atmos",
+   "x": -15,
+   "y": -30,
+   "gain": 0,
+   "density": 0.35
+  },
+  {
+   "id": "moewen2",
+   "src": "src_gulls",
+   "kind": "atmos",
+   "x": 22,
+   "y": 15,
+   "gain": -4,
+   "density": 0.2
+  },
+  {
+   "id": "glocke",
+   "src": "src_bell",
+   "kind": "atmos",
+   "x": -20,
+   "y": -40,
+   "gain": 6,
+   "density": 0.5
+  },
+  {
+   "id": "dampfer",
+   "src": "src_engine",
+   "kind": "atmos",
+   "x": 80,
+   "y": -250,
+   "gain": 14,
+   "density": 0.4
+  },
+  {
+   "id": "horn",
+   "src": "src_whistle",
+   "kind": "atmos",
+   "x": -400,
+   "y": -700,
+   "gain": 34,
+   "density": 0.5
+  }
+ ]
+}
