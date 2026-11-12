@@ -206,4 +206,30 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Geprüft stumm: Pult und Fernbedienung laden ohne JS-Fehler, Master, Objektposition, Lautsprecher-Stumm, Show-GO,
     Szene laden wirken und kommen im Zustand zurück; Pegel kommen an. Beim Start meldet scsynth einmalig ~100× „late“
     (Ladestoß), danach nicht mehr. Noch nicht geprüft: hörbare Ausgabe über die Verkabelung, Upload, Layout-Neubau.
-  - Offen in Schritt 3: 3g-3 Show-Ein-/Ausgänge (MIDI, Tracking, Backup) – Schritt 4.
+  - **Plan 3g-3 Show-Ein-/Ausgänge** (portiert aus `tools/showio.py`, `tools/psn.py`, Backup-Teil von `tools/bridge.py`):
+    - `server/src/showio.rs`: OSC-Fernsteuerung auf dem Port aus den Show-Einstellungen (`oscIn`, QLab-Adressen →
+      `Runner::on_osc`); MIDI über `midir` (ALSA/Windows): alle Eingänge offen für die Fader aus `config/midi.json`,
+      der gewählte Eingang (`midiIn`) zusätzlich für GO-Belegung (`midiMap`), Cue-Auslöser, MSC und MTC; `Out::Midi`
+      an den gewählten Ausgang (`midiOut`); Anschlüsse alle 2 s neu suchen (Einstecken während der Show); `/midiports`.
+    - `server/src/psn.rs`: PosiStageNet-Empfang nach `config/tracking.json` → `/mic/<n>/pos`, gedrosselt wie bisher.
+    - `server/src/mirror.rs`: Backup wie bisher (`SHOW_ROLE=backup SHOW_PRIMARY=<host>[:8765]`, `SHOW_TAKEOVER` 2,5 s):
+      Hauptrechner schickt Show (`/mirror/doc`), Transport (`/mirror/cmd` aus `Out::Mirror`), Pult-Befehle
+      (`/mirror/eng`), Herzschlag (`/mirror/hb`) – neu: beim Anmelden den ganzen Klangzustand (`/mirror/state`, wie die
+      Sicherung). Backup übernimmt, wenn der Hauptrechner verstummt, oder von Hand; `/show/standby` zurück in den Mitlauf.
+    - `/show/state` bekommt `role`, `peers`, `out` wie beim alten Pult.
+    - Prüfung: MIDI über ein virtuelles ALSA-Gerät (`snd-virmidi` bzw. eigener Testanschluss), MSC/MTC/Noten aus einem
+      Testskript; PSN mit `tools/psn.py send --to 127.0.0.1`; Backup mit zwei Servern auf einem Rechner (andere Ports),
+      Hauptrechner hart beenden.
+  - **3g-3 Show-Ein-/Ausgänge fertig** (`server/src/showio.rs`, `psn.rs`, `mirror.rs`; im Kern `Desk::with_runner`,
+    `Stage::has_obj`). Geprüft live mit einer Testshow in eigenem Datenordner und virtuellen MIDI-Anschlüssen (mido):
+    Note 1 60 als GO-Belegung schaltet weiter; GO auf einem MIDI-Cue kommt als Note am Ausgang an; Auslöser „cc 1 20“
+    startet seinen Cue; Fader CC 7 = 64 setzt Master auf −22 dB; MSC GO 4 startet Cue 4; MTC-Viertelbilder über
+    00:00:02:00 starten den Cue mit dieser Marke; OSC `/cue/6/start` startet einen MSC-Cue, dessen SysEx richtig
+    ankommt. PSN-Testsender bewegt `mic1` auf seiner Kreisbahn (Tracker ohne Mikroport werden still übergangen).
+    Backup: meldet sich an, Hauptrechner und Backup zeigen sich gegenseitig als Gegenstelle, Master und GO laufen mit,
+    GO am Backup im Mitlauf wird abgewiesen; Hauptrechner mit `kill -9` → Backup übernimmt nach 0,5 s, GO geht dann
+    am Backup; ein belegter OSC-Port wird alle 2 s erneut versucht (nach Übernahme sofort frei).
+    Tests: `cargo test -p stageserver` (MIDI-Deutung inkl. MSC/MTC, PSN-Paket).
+    Neu: `SC80_TRACKING=<datei>` statt `config/tracking.json`. Nicht geprüft: echtes MIDI-Gerät, OpenFollow,
+    Backup über zwei Rechner im Netz mit PIN, „Übernehmen“/„Zurück in den Mitlauf“ von Hand, Windows.
+  - Schritt 3 damit vollständig. Weiter mit Schritt 4: Flutter-App am Rust-Server, MA3, Editor im Flutter-Design.

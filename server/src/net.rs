@@ -22,7 +22,9 @@ use tungstenite::Message;
 pub enum In {
     /// neuer Bedienplatz (nach der PIN)
     Hello(u64),
-    Msg(String, Vec<Val>),
+    Msg(u64, String, Vec<Val>),
+    /// Bedienplatz getrennt
+    Bye(u64),
     /// Layout geändert, gleiche Lautsprecher: live übernehmen
     LayoutReload,
     /// andere Lautsprecher: Klangdefinitionen neu bauen, Engine neu starten
@@ -30,11 +32,20 @@ pub enum In {
     LibRescan,
 }
 
-type Clients = Arc<Mutex<HashMap<u64, Sender<String>>>>;
+/// je Bedienplatz: Ausgang, Adresse der Gegenstelle, Backup-Rechner (bekommt keine Pult-Meldungen)
+struct Client {
+    out: Sender<String>,
+    ip: String,
+    mirror: bool,
+}
+
+type Clients = Arc<Mutex<HashMap<u64, Client>>>;
 
 pub struct Net {
     pub rx: Receiver<In>,
     clients: Clients,
+    /// für GET /cfg: Rolle, Mitlauf, Gegenstellen
+    status: Arc<Mutex<Value>>,
 }
 
 pub struct NetCfg {
@@ -56,6 +67,7 @@ impl Net {
         let ws = TcpListener::bind((cfg.host.as_str(), cfg.ws_port)).map_err(|e| format!("WebSocket-Port {}: {e}", cfg.ws_port))?;
         let http = Server::http((cfg.host.as_str(), cfg.http_port)).map_err(|e| format!("HTTP-Port {}: {e}", cfg.http_port))?;
         let cfg = Arc::new(cfg);
+        let status = Arc::new(Mutex::new(json!({"role": "main", "standby": false, "peers": []})));
         {
             let (tx, clients, cfg) = (tx.clone(), clients.clone(), cfg.clone());
             thread::spawn(move || {
@@ -67,27 +79,42 @@ impl Net {
                 }
             });
         }
-        thread::spawn(move || {
-            for req in http.incoming_requests() {
-                let (tx, cfg) = (tx.clone(), cfg.clone());
-                thread::spawn(move || http_request(req, &cfg, &tx));
-            }
-        });
-        Ok(Net { rx, clients })
+        {
+            let status = status.clone();
+            thread::spawn(move || {
+                for req in http.incoming_requests() {
+                    let (tx, cfg, status) = (tx.clone(), cfg.clone(), status.clone());
+                    thread::spawn(move || http_request(req, &cfg, &tx, &status));
+                }
+            });
+        }
+        Ok(Net { rx, clients, status })
     }
 
     pub fn count(&self) -> usize {
-        self.clients.lock().unwrap().len()
+        self.clients.lock().unwrap().values().filter(|c| !c.mirror).count()
     }
 
     pub fn broadcast(&self, text: &str) {
-        self.clients.lock().unwrap().retain(|_, c| c.send(text.to_string()).is_ok());
+        self.clients.lock().unwrap().retain(|_, c| c.mirror || c.out.send(text.to_string()).is_ok());
     }
 
     pub fn send_to(&self, id: u64, text: String) {
         if let Some(c) = self.clients.lock().unwrap().get(&id) {
-            c.send(text).ok();
+            c.out.send(text).ok();
         }
+    }
+
+    /// Verbindung als Backup-Rechner markieren; gibt die Adresse der Gegenstelle zurück
+    pub fn mark_mirror(&self, id: u64) -> Option<String> {
+        self.clients.lock().unwrap().get_mut(&id).map(|c| {
+            c.mirror = true;
+            c.ip.clone()
+        })
+    }
+
+    pub fn set_status(&self, v: Value) {
+        *self.status.lock().unwrap() = v;
     }
 }
 
@@ -104,6 +131,7 @@ fn vals(args: &Value) -> Vec<Val> {
 fn ws_client(stream: TcpStream, id: u64, tx: Sender<In>, clients: Clients, pin: String) {
     stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
     stream.set_nodelay(true).ok();
+    let ip = stream.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
     let Ok(mut ws) = tungstenite::accept(stream) else { return };
     if !pin.is_empty() {
         // erste Nachricht muss die PIN sein
@@ -116,14 +144,14 @@ fn ws_client(stream: TcpStream, id: u64, tx: Sender<In>, clients: Clients, pin: 
     }
     ws.get_ref().set_read_timeout(Some(Duration::from_millis(15))).ok();
     let (out_tx, out_rx) = channel::<String>();
-    clients.lock().unwrap().insert(id, out_tx);
+    clients.lock().unwrap().insert(id, Client { out: out_tx, ip, mirror: false });
     tx.send(In::Hello(id)).ok();
     'run: loop {
         match ws.read() {
             Ok(Message::Text(t)) => {
                 if let Ok(m) = serde_json::from_str::<Value>(&t) {
                     if let Some(addr) = m["addr"].as_str() {
-                        tx.send(In::Msg(addr.to_string(), vals(&m["args"]))).ok();
+                        tx.send(In::Msg(id, addr.to_string(), vals(&m["args"]))).ok();
                     }
                 }
             }
@@ -140,6 +168,7 @@ fn ws_client(stream: TcpStream, id: u64, tx: Sender<In>, clients: Clients, pin: 
         }
     }
     clients.lock().unwrap().remove(&id);
+    tx.send(In::Bye(id)).ok();
 }
 
 // ---------------------------------------------------------------- HTTP
@@ -359,7 +388,7 @@ fn http_post(req: &mut Request, path: &str, q: &HashMap<String, String>, cfg: &N
     }
 }
 
-fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>) {
+fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<Value>) {
     let url = req.url().to_string();
     let (path, q) = url.split_once('?').unwrap_or((&url, ""));
     let path = pct_decode(&path.replace('+', "%2B"));
@@ -375,9 +404,13 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>) {
         };
     }
     match path.as_str() {
-        "/cfg" => return reply_json(req, 200, json!({"ws": cfg.ws_port, "pin": !cfg.pin.is_empty(), "role": "main",
-                                                     "standby": false, "peers": []})),
-        "/midiports" => return reply_json(req, 200, json!({"in": [], "out": []})),
+        "/cfg" => {
+            let mut v = status.lock().unwrap().clone();
+            v["ws"] = json!(cfg.ws_port);
+            v["pin"] = json!(!cfg.pin.is_empty());
+            return reply_json(req, 200, v);
+        }
+        "/midiports" => return reply_json(req, 200, crate::showio::port_names()),
         "/layout" => return reply_json(req, 200, read_layout(root)),
         "/audio" => {
             let n = read_layout(root)["speakers"].as_array().map(|a| a.len()).unwrap_or(0);

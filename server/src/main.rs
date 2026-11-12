@@ -3,6 +3,10 @@
 //!   stageserver [--root <repo>] [--data <ordner>] [--audio pw|jack] [--restore]
 //!               [--cmd-port 57150] [--synth-port 57140] [--scene <name>]
 //!   Umgebung: SC80_HTTP_PORT (8080), SC80_WS_PORT (8765), PULT_HOST (127.0.0.1), PULT_PIN
+//!             SC80_TRACKING (andere Datei statt config/tracking.json)
+//!             Backup-Rechner: SHOW_ROLE=backup SHOW_PRIMARY=<Hauptrechner>[:8765] [SHOW_TAKEOVER=2.5]
+//!
+//! Show-Ein-/Ausgänge: OSC-Fernsteuerung, MIDI, MSC, MTC (`showio.rs`), PSN-Tracking (`psn.rs`), Backup (`mirror.rs`).
 //!
 //! Bedienplätze: das Browser-Pult aus `ui/` unter http://localhost:8080 (WebSocket und HTTP wie die bisherige Brücke,
 //! siehe `net.rs`), Zustand 10-mal je Sekunde (`ui.rs`), Verkabelung der Ausgänge über PipeWire (`wire.rs`).
@@ -16,9 +20,19 @@
 //! Daten des Wirts unter `<data>` (Vorgabe `<root>/kerndata`): state/autosave.json, state/fx/, state/plugins.ini,
 //! seq/<name>.json, shows/show.json, rec/. Endet scsynth, startet der Wirt es neu und spielt die Sicherung ein.
 
+mod mirror;
 mod net;
+mod psn;
+mod showio;
 mod ui;
 mod wire;
+
+use mirror::MEv;
+use showio::{Act, Ev, ShowIo};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 
 use net::{msg, In, Net, NetCfg};
 use serde_json::{json, Value};
@@ -52,6 +66,9 @@ struct Opt {
     http_port: u16,
     ws_port: u16,
     pin: String,
+    backup: bool,
+    primary: String,
+    takeover: f64,
 }
 
 fn options() -> Opt {
@@ -69,6 +86,9 @@ fn options() -> Opt {
         http_port: env::var("SC80_HTTP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
         ws_port: env::var("SC80_WS_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8765),
         pin: env::var("PULT_PIN").unwrap_or_default(),
+        backup: env::var("SHOW_ROLE").is_ok_and(|r| r == "backup"),
+        primary: env::var("SHOW_PRIMARY").unwrap_or_default(),
+        takeover: env::var("SHOW_TAKEOVER").ok().and_then(|t| t.parse().ok()).unwrap_or(2.5),
         root,
     }
 }
@@ -244,6 +264,19 @@ struct Host {
     t_state: f64,
     t_slow: f64,
     t_show: f64,
+    io: ShowIo,
+    /// Show-Einstellungen, mit denen `io` zuletzt eingerichtet wurde
+    io_cfg: String,
+    t_scan: f64,
+    /// Hauptrechner: angemeldete Backup-Rechner (Verbindung → Adresse ihres Pults)
+    mirrors: HashMap<u64, String>,
+    t_hb: f64,
+    /// Backup: im Mitlauf
+    standby: Arc<AtomicBool>,
+    mirror_tx: Sender<MEv>,
+    mirror_rx: Receiver<MEv>,
+    /// Backup: Adresse des Hauptrechner-Pults
+    primary_url: String,
 }
 
 enum Next {
@@ -362,9 +395,27 @@ impl Host {
             desk.set_midi_map(&x).ok();
         }
         desk.set_autosave(true);
+        let io = ShowIo::new(if opt.host == "127.0.0.1" { "127.0.0.1" } else { "0.0.0.0" });
+        let tracking = env::var("SC80_TRACKING").map(PathBuf::from).unwrap_or_else(|_| opt.root.join("config/tracking.json"));
+        if let Ok(cfg) = read(&tracking).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string())) {
+            if cfg["enabled"].as_bool().unwrap_or(false) {
+                match psn::start(&cfg, io.sender()) {
+                    Ok(info) => log("info", &info),
+                    Err(e) => log("warn", &e),
+                }
+            }
+        }
+        let (mirror_tx, mirror_rx) = channel();
+        let standby = Arc::new(AtomicBool::new(opt.backup && !opt.primary.is_empty()));
+        let primary_url = if opt.primary.is_empty() { String::new() } else {
+            let host = mirror::primary_addr(&opt.primary);
+            let host = host.rsplit_once(':').map(|h| h.0).unwrap_or(&host).to_string();
+            format!("http://{host}:{}", env::var("SHOW_PRIMARY_HTTP").ok().and_then(|p| p.parse().ok()).unwrap_or(opt.http_port))
+        };
         let mut h = Host { opt, desk, engine, start, ntp0, cmd, defs, plugin_file, has_vst,
                               debug: env::var("SC80_DEBUG").is_ok(), net, sent: Vec::new(), cpu: 0.0,
-                              t_state: 0.0, t_slow: 0.0, t_show: 0.0 };
+                              t_state: 0.0, t_slow: 0.0, t_show: 0.0, io, io_cfg: String::new(), t_scan: 0.0,
+                              mirrors: HashMap::new(), t_hb: 0.0, standby, mirror_tx, mirror_rx, primary_url };
         if let Ok(x) = read(&h.opt.data.join("shows/show.json")) {
             let now = h.now();
             if let Err(e) = h.desk.open_show(&x, "show", now) {
@@ -373,6 +424,11 @@ impl Host {
         }
         let full = h.opt.restore;
         h.start_engine(full)?;
+        h.configure_io();
+        if h.standby.load(Ordering::Relaxed) {
+            h.desk.runner.standby = true;
+            h.follow();
+        }
         Ok(h)
     }
 
@@ -413,6 +469,178 @@ impl Host {
         self.desk.stage.graph.dirty = true;
         self.desk.stage.fx_dirty = true;
         Ok(())
+    }
+
+    // ------------------------------------------------------------ Show-Ein-/Ausgänge und Backup
+    fn configure_io(&mut self) {
+        let s = self.desk.runner.doc["settings"].clone();
+        let sig = s.to_string();
+        if sig != self.io_cfg {
+            self.io_cfg = sig;
+            for (level, text) in self.io.configure(&s) {
+                self.show_log(level, &text);
+            }
+        }
+    }
+
+    fn io_events(&mut self, now: f64) {
+        while let Ok(e) = self.io.rx.try_recv() {
+            match e {
+                Ev::Osc(addr) => self.desk.with_runner(now, |r| r.on_osc(&addr, now)),
+                // nur an vorhandene Mikroports (ein Tracker ohne Mikroport ist in der Probe normal)
+                Ev::Psn(mic, x, y) if self.desk.stage.has_obj(&format!("mic{mic}")) => {
+                    self.desk.command(&format!("/mic/{mic}/pos"), &[Val::F(x), Val::F(y)], now)
+                }
+                Ev::Psn(..) => {}
+                Ev::Midi { show, bytes } => {
+                    let s = self.desk.runner.doc["settings"].clone();
+                    for a in self.io.parse(show, &bytes, &s) {
+                        match a {
+                            Act::Fader(n, v) => self.desk.midi_cc(n, v, now),
+                            Act::Remote(w, arg) => self.desk.with_runner(now, |r| r.on_remote(&w, &arg, now)),
+                            Act::Trigger(k) => self.desk.with_runner(now, |r| r.on_trigger(&k, now)),
+                            Act::Tc(f, t) => self.desk.with_runner(now, |r| r.on_timecode(f, &t, now)),
+                        }
+                    }
+                }
+            }
+        }
+        if now - self.t_scan >= 2.0 {
+            self.t_scan = now;
+            for (level, text) in self.io.scan() {
+                self.show_log(level, &text);
+            }
+        }
+    }
+
+    /// Backup: Mitlauf am Hauptrechner starten
+    fn follow(&mut self) {
+        mirror::spawn(self.opt.primary.clone(), self.opt.pin.clone(), self.opt.http_port, self.opt.takeover,
+                      self.standby.clone(), self.mirror_tx.clone());
+    }
+
+    fn takeover(&mut self, why: &str) {
+        self.standby.store(false, Ordering::Relaxed);
+        self.desk.runner.standby = false;
+        self.show_log("err", &format!("BACKUP AKTIV – {why}"));
+    }
+
+    fn to_mirrors(&self, addr: &str, args: Vec<Value>) {
+        if self.mirrors.is_empty() {
+            return;
+        }
+        let m = msg(addr, args);
+        for id in self.mirrors.keys() {
+            self.net.send_to(*id, m.clone());
+        }
+    }
+
+    fn mirror_events(&mut self, now: f64) {
+        while let Ok(e) = self.mirror_rx.try_recv() {
+            let text = |a: &[Value], i: usize| a.get(i).and_then(Value::as_str).unwrap_or("").to_string();
+            match e {
+                MEv::Seen(a) => self.show_log("info", &format!("Backup im Mitlauf am Hauptrechner {a}")),
+                MEv::AuthFail => self.show_log("err", "Backup: PIN stimmt nicht mit dem Hauptrechner überein"),
+                MEv::Lost => {
+                    if self.standby.load(Ordering::Relaxed) {
+                        self.takeover("Hauptrechner antwortet nicht");
+                    }
+                }
+                MEv::Msg(_, _) if !self.standby.load(Ordering::Relaxed) => {}
+                MEv::Msg(addr, a) => match addr.as_str() {
+                    "/mirror/doc" => {
+                        if let Err(e) = self.desk.runner.load_doc(&text(&a, 0)) {
+                            log("warn", &format!("Backup: Show nicht lesbar: {e}"));
+                        }
+                    }
+                    "/mirror/state" => {
+                        if let Err(e) = self.desk.restore(&text(&a, 0), true, now) {
+                            log("warn", &format!("Backup: Zustand nicht lesbar: {e}"));
+                        }
+                    }
+                    "/mirror/cmd" => {
+                        let (c, args) = (text(&a, 0), mirror::json_val(&text(&a, 1)));
+                        self.desk.with_runner(now, |r| r.command(&c, &args, true, now));
+                    }
+                    "/mirror/eng" => {
+                        let (c, args) = (text(&a, 0), mirror::json_val(&text(&a, 1)));
+                        self.desk.command(&c, &args, now);
+                    }
+                    "/mirror/hb" => {
+                        let ph = text(&a, 0);
+                        let r = &mut self.desk.runner;
+                        if r.active_ids().is_empty() && ph != r.playhead && r.cue(&ph).is_some() {
+                            r.playhead = ph;
+                        }
+                    }
+                    _ => {}
+                },
+            }
+        }
+    }
+
+    /// Show-Zustand wie beim alten Pult: dazu Rolle, Gegenstellen, Ausgänge
+    fn show_state(&self, now: f64) -> String {
+        let mut v: Value = serde_json::from_str(&self.desk.runner.state_json(now)).unwrap_or(json!({}));
+        v["role"] = json!(if self.opt.backup { "backup" } else { "main" });
+        v["peers"] = json!(self.peers());
+        v["out"] = self.io.status();
+        v.to_string()
+    }
+
+    fn peers(&self) -> Vec<String> {
+        if self.opt.backup {
+            if self.primary_url.is_empty() { vec![] } else { vec![self.primary_url.clone()] }
+        } else {
+            let mut p: Vec<String> = self.mirrors.values().cloned().collect();
+            p.sort();
+            p.dedup();
+            p
+        }
+    }
+
+    fn net_msg(&mut self, id: u64, addr: String, args: Vec<Val>, now: f64) {
+        let standby = self.standby.load(Ordering::Relaxed);
+        match addr.as_str() {
+            "/mirror/hello" if !self.opt.backup => {
+                let ip = self.net.mark_mirror(id).unwrap_or_default();
+                let port = match args.first() { Some(Val::I(p)) => *p, Some(Val::F(p)) => *p as i64, _ => self.opt.http_port as i64 };
+                let url = format!("http://{ip}:{port}");
+                self.show_log("info", &format!("Backup-Rechner verbunden: {url}"));
+                self.mirrors.insert(id, url);
+                let state = self.desk.stage.autosave_data(now).to_string();
+                self.net.send_to(id, msg("/mirror/doc", vec![json!(self.desk.runner.doc_json())]));
+                self.net.send_to(id, msg("/mirror/state", vec![json!(state)]));
+                return;
+            }
+            "/show/takeover" => {
+                if self.opt.backup && standby {
+                    self.takeover("von Hand übernommen");
+                }
+                return;
+            }
+            "/show/standby" => {
+                if self.opt.backup && !standby && !self.opt.primary.is_empty() {
+                    self.standby.store(true, Ordering::Relaxed);
+                    self.desk.runner.standby = true;
+                    self.show_log("info", "Backup wieder im Mitlauf");
+                    self.follow();
+                }
+                return;
+            }
+            _ => {}
+        }
+        if self.host_command(&addr, &args, false, now).is_some() {
+            return;
+        }
+        if addr.starts_with("/show/") {
+            self.desk.command(&addr, &args, now); // der Kern weist im Mitlauf selbst ab
+        } else if standby && !addr.starts_with("/ui/") {
+            self.show_log("warn", "Backup im Mitlauf: Bedienung am Hauptrechner (oder „Übernehmen“)");
+        } else {
+            self.desk.command(&addr, &args, now);
+            self.to_mirrors("/mirror/eng", vec![json!(addr), json!(mirror::val_json(&args))]);
+        }
     }
 
     // ------------------------------------------------------------ Bedienplätze
@@ -472,7 +700,7 @@ impl Host {
         self.net.send_to(id, msg("/state/fx", vec![json!(self.desk.stage.fx_state()["chains"].to_string())]));
         self.net.send_to(id, msg("/show/doc", vec![json!(self.desk.runner.doc_json())]));
         self.net.send_to(id, self.show_list());
-        self.net.send_to(id, msg("/show/state", vec![json!(self.desk.runner.state_json(now))]));
+        self.net.send_to(id, msg("/show/state", vec![json!(self.show_state(now))]));
     }
 
     /// Zustand an die Bedienplätze: schnell laufender Teil alle 100 ms, Einrichtung jede Sekunde, Show alle 200 ms
@@ -482,10 +710,7 @@ impl Host {
             self.publish_setup();
             self.engine.send(&osc::msg("/status", &[]));
         }
-        if self.net.count() == 0 {
-            return;
-        }
-        if now - self.t_state >= 0.1 {
+        if now - self.t_state >= 0.1 && self.net.count() > 0 {
             self.t_state = now;
             let st: Value = serde_json::from_str(&self.desk.stage.state_json()).unwrap_or(Value::Null);
             for m in ui::state(&st, self.cpu) {
@@ -508,7 +733,14 @@ impl Host {
         }
         if now - self.t_show >= 0.2 {
             self.t_show = now;
-            self.publish("/show/state", msg("/show/state", vec![json!(self.desk.runner.state_json(now))]));
+            let st = self.show_state(now);
+            self.publish("/show/state", msg("/show/state", vec![json!(st)]));
+            self.net.set_status(json!({"role": if self.opt.backup { "backup" } else { "main" },
+                                       "standby": self.standby.load(Ordering::Relaxed), "peers": self.peers()}));
+        }
+        if now - self.t_hb >= 0.5 {
+            self.t_hb = now;
+            self.to_mirrors("/mirror/hb", vec![json!(self.desk.runner.playhead)]);
         }
     }
 
@@ -650,9 +882,10 @@ impl Host {
         while let Ok(m) = self.net.rx.try_recv() {
             match m {
                 In::Hello(id) => self.hello(id, now),
-                In::Msg(addr, args) => {
-                    if self.host_command(&addr, &args, false, now).is_none() {
-                        self.desk.command(&addr, &args, now);
+                In::Msg(id, addr, args) => self.net_msg(id, addr, args, now),
+                In::Bye(id) => {
+                    if self.mirrors.remove(&id).is_some() {
+                        self.show_log("warn", "Backup-Rechner getrennt");
                     }
                 }
                 In::LayoutReload => {
@@ -684,6 +917,8 @@ impl Host {
                 }
             }
         }
+        self.io_events(now);
+        self.mirror_events(now);
         // Antworten der Engine
         for (addr, args) in self.engine.replies() {
             if self.debug && !addr.starts_with("/n_") && addr != "/meters" {
@@ -741,7 +976,13 @@ impl Host {
                         log("warn", &format!("OSC an {host}:{port}: {e}"));
                     }
                 }
-                _ => {} // MIDI, Spiegeln an das Backup: Schritt 4
+                Out::Midi { bytes } => {
+                    if !self.io.send_midi(&bytes) {
+                        log("warn", "MIDI: kein Ausgang gewählt oder gefunden");
+                    }
+                }
+                Out::Mirror { addr, args } => self.to_mirrors("/mirror/cmd", vec![json!(addr), json!(mirror::val_json(&args))]),
+                Out::Engine { .. } => {}
             }
         }
         for j in self.desk.take_host() {
@@ -763,6 +1004,8 @@ impl Host {
             self.net.broadcast(&msg("/show/doc", vec![json!(self.desk.runner.doc_json())]));
             let l = self.show_list();
             self.net.broadcast(&l);
+            self.to_mirrors("/mirror/doc", vec![json!(self.desk.runner.doc_json())]);
+            self.configure_io();
         }
         self.publish_state(now);
         if !self.engine.alive() {

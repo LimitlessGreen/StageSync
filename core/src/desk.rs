@@ -71,6 +71,13 @@ impl Desk {
         self.pump(now);
     }
 
+    /// Eingang an die Cue-Liste (Fernsteuerung, MIDI, Timecode, Hauptrechner); danach die Ausgaben einsammeln
+    pub fn with_runner<R>(&mut self, now: f64, f: impl FnOnce(&mut Runner) -> R) -> R {
+        let r = f(&mut self.runner);
+        self.pump(now);
+        r
+    }
+
     /// Befehl an die Klang-Ebene – vom Bedienplatz, aus der Cue-Liste oder aus einem Ablauf
     fn engine_cmd(&mut self, addr: &str, args: &[Val], t: f64) {
         let name = match args.first() {

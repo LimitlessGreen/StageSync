@@ -2265,6 +2265,10 @@ impl Stage {
         Value::Object(all)
     }
 
+    pub fn has_obj(&self, id: &str) -> bool {
+        self.idx(id).is_some()
+    }
+
     /// Kennungen aller Objekte außer Mikroports, sortiert (Reihenfolge der MIDI-Fader)
     pub fn atmos_ids(&self) -> Vec<String> {
         let mut v: Vec<String> = self.objects.iter().filter(|o| o.kind != Kind::Mic).map(|o| o.id.clone()).collect();
