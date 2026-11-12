@@ -1,8 +1,9 @@
-//! Gemeinsamer Kern: Cue-Maschine (`show`), Klang-Ebene (`stage`), beides zusammen (`desk`).
+//! Gemeinsamer Kern: Cue-Maschine (`show`), Klang-Ebene (`stage`) mit Steuergraph (`graph`), beides zusammen (`desk`).
 //! Kennt weder Uhr noch Netz noch Dateien – deshalb läuft derselbe Code nativ und als WebAssembly.
 //! Alle Rechenfunktionen kommen aus `libm`, damit beide Fassungen bitgleich rechnen.
 
 pub mod desk;
+pub mod graph;
 pub mod osc;
 pub mod show;
 pub mod stage;
@@ -143,6 +144,15 @@ mod web {
         }
         pub fn stage_state(&self) -> String {
             self.0.stage.state_json()
+        }
+        /// Graph-Dokument mit Kennung des letzten Absenders, nur wenn es sich geändert hat (sonst leer)
+        pub fn take_graph(&mut self) -> String {
+            let g = &mut self.0.stage.graph;
+            if !g.dirty {
+                return String::new();
+            }
+            g.dirty = false;
+            json!({"doc": g.doc(), "tag": g.tag}).to_string()
         }
         pub fn scene_data(&self) -> String {
             self.0.stage.scene_data(false).to_string()

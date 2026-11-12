@@ -119,6 +119,18 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
   - Abweichungen vom alten Pult: Lautsprecher liegen ab Bus `spk`, Vorschau auf `out` (für den Browser);
     Szenen nur noch als JSON (`scenes/kern/hafen.json` statt `hafen.scd`; salon, seefahrt, zug fehlen noch);
     Klänge werden erst geladen, wenn eine Szene oder Show sie braucht, nicht alle beim Start.
-  - Offen in Schritt 3: 3c Steuergraph und Timeline (`control.scd`) · 3d Lok und Big Ben · 3e Ton-Graph und Effekte
+  - **3c Steuergraph und Timeline fertig** (`core/src/graph.rs`, portiert aus `engine/control.scd`): alle 19 Knotentypen,
+    Ziele Objekt/Raum/Master, Timeline-Schleife mit `/tl/play|seek|len`, `/graph/set`, Graph in Szenen-Dateien.
+    Getaktet 30-mal pro Sekunde in Stage-Zeit (deterministisch, nativ und WebAssembly bitgleich: `testhafen` 20 s
+    `3a407dd2ed3541c2`). Vergleichstest: 400 Takte aller Knoten ohne Zufall gegen `control.scd` in sclang
+    (Vergleichsbasis neu erzeugen: `python3 tools/graph_golden.py`); Zufallsknoten mit eigenem Zufallsgenerator,
+    geprüft auf Grenzen und Takt.
+    Zwei Fehler im alten Pult gefunden, im Kern behoben, `control.scd` unverändert:
+    `~pathAt` nahm wegen der Links-nach-rechts-Auswertung von sclang (`x ? n - 1` = `(x ? n) - 1`) das vorherige
+    Teilstück und rechnete darüber hinaus (Sprünge an Ecken ohne Glättung); `parseJSON` liefert `true`/`false` als
+    Zeichenketten, deshalb wirkten die Schalter `closed`, `smooth`, `wrap`, `clamp` nie (Pfade nie geschlossen, immer
+    geglättet). Keine gespeicherte Szene setzt diese Schalter; sie laufen im Kern wie im alten Pult.
+    Noch nicht angebunden: Effekt-Parameter `fx.<id>.<nr>` (kommt mit 3e), `follow` auf die Lok-Spur (3d).
+  - Offen in Schritt 3: 3d Lok und Big Ben · 3e Ton-Graph und Effekte
     (`audiograph.scd`, `fx.scd`; VST3 nur nativ) · 3f Abläufe (`/seq/…`), Mitschnitt, automatische Sicherung ·
     3g nativer Live-Wirt (bisher nur Offline-Rendern) – gehört zum Server in Schritt 4.

@@ -5,8 +5,11 @@
 //! gibt nur scsynth-Befehle mit Zeitstempel aus. Der Wirt ruft `command` und `advance` mit der aktuellen Zeit auf und
 //! schickt die Ereignisse mit einem festen Vorlauf an die Engine.
 //!
-//! Noch nicht portiert: Effekte (VST3), Steuer- und Ton-Graph, Timeline, Abläufe, Lok, Big Ben, Mitschnitt.
+//! Steuergraph und Timeline: `graph.rs`, getaktet 30-mal pro Sekunde aus `advance`.
+//!
+//! Noch nicht portiert: Effekte (VST3), Ton-Graph, Abläufe, Lok, Big Ben, Mitschnitt.
 
+use crate::graph::{Graph, V};
 use crate::osc::{self, Arg};
 use crate::show::Val;
 use crate::Event;
@@ -33,6 +36,7 @@ const N_MON: i32 = 24;
 
 const SYNTH_SOURCES: [&str; 5] = ["src_waves", "src_gulls", "src_engine", "src_whistle", "src_bell"];
 const TRIGGERABLE: [&str; 2] = ["src_bell", "src_whistle"];
+const GRAPH_DT: f64 = 1.0 / 30.0;
 const ROOM_KEYS: [(&str, f64, f64); 5] =
     [("t60", 0.1, 12.0), ("size", 0.2, 4.0), ("damp", 500.0, 16000.0), ("pre", 0.0, 0.2), ("amp", 0.0, 2.0)];
 
@@ -46,16 +50,16 @@ impl P {
     pub fn new(x: f64, y: f64) -> P {
         P { x, y }
     }
-    fn sub(self, o: P) -> P {
+    pub(crate) fn sub(self, o: P) -> P {
         P::new(self.x - o.x, self.y - o.y)
     }
-    fn add(self, o: P) -> P {
+    pub(crate) fn add(self, o: P) -> P {
         P::new(self.x + o.x, self.y + o.y)
     }
-    fn mul(self, k: f64) -> P {
+    pub(crate) fn mul(self, k: f64) -> P {
         P::new(self.x * k, self.y * k)
     }
-    fn rho(self) -> f64 {
+    pub(crate) fn rho(self) -> f64 {
         libm::hypot(self.x, self.y)
     }
 }
@@ -341,6 +345,8 @@ pub struct Stage {
     out: Vec<Event>,
     logs: Vec<(String, String)>,
     started: bool,
+    pub graph: Graph,
+    graph_next: Option<f64>,
 }
 
 fn room(t60: f64, size: f64, damp: f64, pre: f64, amp: f64) -> Room {
@@ -383,6 +389,8 @@ impl Stage {
             out: Vec::new(),
             logs: Vec::new(),
             started: false,
+            graph: Graph::new(seed),
+            graph_next: None,
             layout,
             cfg,
         }
@@ -486,12 +494,13 @@ impl Stage {
         self.room_apply(now);
         self.spk_apply(now);
         self.set_monitor(self.mon_pos, now);
+        self.graph_next = Some(now + GRAPH_DT);
     }
 
     /// Alles ausgeben, was bis `now` fällig ist (Bewegungen, gestreute Einzeltöne, verzögerte Befehle).
     pub fn advance(&mut self, now: f64) -> Vec<Event> {
         loop {
-            // 0 = Auftrag, 1 = Bewegung, 2 = Einzelton
+            // 0 = Auftrag, 1 = Bewegung, 2 = Einzelton, 3 = Takt des Steuergraphen
             let mut best: Option<(f64, u8, usize)> = None;
             let pick = |t: f64, kind: u8, i: usize, best: &mut Option<(f64, u8, usize)>| {
                 if t <= now && best.map(|b| t < b.0).unwrap_or(true) {
@@ -506,6 +515,9 @@ impl Stage {
             }
             if let Some((t, _, i)) = first_job {
                 pick(t, 0, i, &mut best);
+            }
+            if let Some(t) = self.graph_next {
+                pick(t, 3, 0, &mut best);
             }
             for (i, o) in self.objects.iter().enumerate() {
                 if let Some(m) = &o.mover {
@@ -533,6 +545,10 @@ impl Stage {
                         m.next = t + 1.0 / 30.0;
                     }
                     self.update_obj(i, t);
+                }
+                3 => {
+                    self.graph_next = Some(t + GRAPH_DT);
+                    self.graph_tick(t);
                 }
                 _ => {
                     let d = self.objects[i].density;
@@ -962,6 +978,68 @@ impl Stage {
         format!("{base}{n}")
     }
 
+    // ------------------------------------------------------------ Steuergraph
+    fn graph_tick(&mut self, t: f64) {
+        if self.graph.is_empty() && !self.graph.playing {
+            return;
+        }
+        let objs = &self.objects;
+        let pos = |id: &str| objs.iter().find(|o| o.id == id).map(|o| o.pos);
+        let vals = self.graph.tick(GRAPH_DT, &pos);
+        for (to, input, v) in vals {
+            self.graph_apply(&to, &input, v, t);
+        }
+    }
+
+    /// Wert eines Steuer-Anschlusses auf ein Ziel anwenden; gesendet wird nur, was sich ändert.
+    fn graph_apply(&mut self, to: &str, input: &str, v: V, t: f64) {
+        if let Some(id) = to.strip_prefix("obj:") {
+            let Some(i) = self.idx(id) else { return };
+            match (input, v) {
+                ("pos", V::P(p)) => {
+                    if p.sub(self.objects[i].pos).rho() > 0.005 {
+                        let o = &mut self.objects[i];
+                        o.mover = None;
+                        o.pos = p;
+                        self.update_obj(i, t);
+                    }
+                }
+                ("trigger", V::B(true)) => self.obj_cmd(id, "trigger", &[], t),
+                (k, _) if k.starts_with("fx.") => {} // Effekte sind noch nicht portiert
+                (k, V::N(x)) => {
+                    let o = &self.objects[i];
+                    let cur = match k {
+                        "gain" => o.gain_db,
+                        "density" => o.density,
+                        "width" => o.width,
+                        "rev" => o.rev,
+                        "lpf" => o.lpf,
+                        "hpf" => o.hpf,
+                        "pitch" => o.pitch,
+                        "lfe" => o.lfe,
+                        _ => return,
+                    };
+                    if (cur - x).abs() > 1e-4 {
+                        let id = id.to_string();
+                        self.obj_cmd(&id, k, &[x, 0.1], t);
+                    }
+                }
+                _ => {}
+            }
+        } else if to == "room" {
+            if let V::N(x) = v {
+                self.room_set(input, x, t);
+            }
+        } else if to == "master" && input == "gain" {
+            if let V::N(x) = v {
+                if (self.master_db - x).abs() > 0.01 {
+                    self.master_db = x.clamp(-90.0, 6.0);
+                    self.set(t, N_MASTER, &[("gain", dbamp(self.master_db))]);
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------ Szenen
     /// Zustand als Daten (Szenen-Datei, automatische Sicherung)
     pub fn scene_data(&self, with_mics: bool) -> Value {
@@ -986,7 +1064,7 @@ impl Stage {
         for (i, k) in ROOM_KEYS.iter().enumerate() {
             rp.insert(k.0.into(), json!(self.room_cur.v[i]));
         }
-        json!({"room": self.room_name, "roomParams": rp, "objects": objs})
+        json!({"room": self.room_name, "roomParams": rp, "graph": self.graph.doc(), "objects": objs})
     }
 
     pub fn apply_scene(&mut self, json: &str, fade: f64, t: f64) -> Result<(), String> {
@@ -1006,6 +1084,7 @@ impl Stage {
                 }
             }
         }
+        self.graph.set(j.get("graph").cloned(), "");
         for d in j.get("objects").and_then(Value::as_array).cloned().unwrap_or_default() {
             let id = d["id"].as_str().unwrap_or("").to_string();
             let src = d["src"].as_str().unwrap_or("").to_string();
@@ -1076,6 +1155,16 @@ impl Stage {
                 }
             }
             ["obj", id, cmd] => self.obj_cmd(id, cmd, &nums, now),
+            ["graph", "set"] => {
+                // /graph/set <JSON> [Kennung des Absenders]
+                match serde_json::from_str::<Value>(&text(0)) {
+                    Ok(doc) => self.graph.set(Some(doc), &text(1)),
+                    Err(e) => self.warn(format!("Graph nicht lesbar: {e}")),
+                }
+            }
+            ["tl", "play"] => self.graph.playing = num(0).unwrap_or(1.0) > 0.0,
+            ["tl", "seek"] => self.graph.seek(num(0).unwrap_or(0.0)),
+            ["tl", "len"] => self.graph.set_len(num(0).unwrap_or(60.0)),
             ["spk", name, cmd] => {
                 let Some(i) = self.layout.speakers.iter().position(|s| s.name == *name) else {
                     return self.warn(format!("unbekannter Lautsprecher {name}"));
@@ -1144,6 +1233,7 @@ impl Stage {
                     self.remove_obj(&id, fade, now);
                 }
                 self.current_scene = None;
+                self.graph.set(None, "");
                 self.spk_test = vec![0.0; self.layout.n()];
                 self.spk_apply(now);
             }
@@ -1172,7 +1262,7 @@ impl Stage {
                             "test": self.spk_test[i]}))
             .collect();
         json!({"scene": self.current_scene, "room": self.room_name, "master": self.master_db, "monitor": self.mon_db,
-               "monPos": [self.mon_pos.x, self.mon_pos.y], "objects": objs, "speakers": spk})
+               "monPos": [self.mon_pos.x, self.mon_pos.y], "tl": self.graph.tl_json(), "objects": objs, "speakers": spk})
         .to_string()
     }
 }

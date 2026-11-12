@@ -113,3 +113,51 @@ fn szene_gestreute_rufe_bewegung_und_panic() {
     let saved = d.stage.scene_data(true).to_string();
     d.stage.apply_scene(&saved, 0.5, 46.0).unwrap();
 }
+
+#[test]
+fn steuergraph_bewegt_objekte_und_folgt_der_timeline() {
+    let mut d = desk();
+    d.advance(0.0);
+    // Kreisbahn um (0, 10), Radius 5, 4 s je Umlauf; Raum-Hall folgt einer Kurve über die Timeline
+    let scene = json!({"objects": [{"id": "a", "src": "lib:atmo", "x": 0, "y": 0}],
+        "graph": {"len": 10, "nodes": [
+            {"id": "o", "type": "orbit", "p": {"cx": 0, "cy": 10, "rx": 5, "ry": 5, "period": 4}},
+            {"id": "k", "type": "curve", "p": {"keys": [[0, 1], [5, 3]]}}],
+          "links": [{"from": ["o", "pos"], "to": ["obj:a", "pos"]}, {"from": ["k", "val"], "to": ["room", "t60"]},
+                    {"from": ["o", "pos"], "to": ["obj:fehlt", "pos"]}]}});
+    d.stage.set_scene("g", &scene.to_string());
+    d.command("/scene/load", &[Val::S("g".into()), Val::F(0.5)], 0.0);
+    d.advance(1.0);
+    let pos = |d: &Desk| {
+        let st: serde_json::Value = serde_json::from_str(&d.stage.state_json()).unwrap();
+        (st["objects"][0]["x"].as_f64().unwrap(), st["objects"][0]["y"].as_f64().unwrap(), st["tl"]["t"].as_f64().unwrap())
+    };
+    let (x, y, t) = pos(&d);
+    assert!((t - 1.0).abs() < 0.05, "Timeline läuft: {t}");
+    assert!((x - 5.0).abs() < 0.2 && (y - 10.0).abs() < 0.2, "Viertelumlauf nach 1 s: {x} {y}");
+    // Hall-Kurve: bei t ≈ 2,5 liegt sie bei 2 → /n_set an den Hall
+    let ev = decode(&d.advance(2.5));
+    assert!(ev.iter().any(|e| e.1 == "/n_set"), "Hall folgt der Kurve");
+    // angehalten steht alles, auch der Graph
+    d.command("/tl/play", &[Val::I(0)], 2.5);
+    let before = pos(&d);
+    let ev = decode(&d.advance(5.0));
+    assert!(ev.is_empty(), "angehalten keine Befehle: {}", ev.len());
+    assert_eq!(pos(&d), before);
+    d.command("/tl/play", &[Val::I(1)], 5.0);
+    d.command("/tl/seek", &[Val::F(9.0)], 5.0);
+    d.advance(6.5);
+    assert!(pos(&d).2 < 1.0, "Schleife über das Ende");
+    // neues Dokument vom Bedienplatz; der Stand der Bahn bleibt erhalten, weil Kennung und Typ gleich sind
+    let doc = json!({"len": 20, "nodes": [{"id": "o", "type": "orbit", "p": {"cx": 0, "cy": 10, "rx": 1, "ry": 1, "period": 4}}],
+                     "links": [{"from": ["o", "pos"], "to": ["obj:a", "pos"]}]});
+    d.command("/graph/set", &[Val::S(doc.to_string()), Val::S("ui1".into())], 6.5);
+    d.advance(7.0);
+    let (x, y, _) = pos(&d);
+    assert!(((x * x) + (y - 10.0) * (y - 10.0)).sqrt() - 1.0 < 0.05, "kleiner Kreis: {x} {y}");
+    assert!(d.stage.graph.dirty && d.stage.graph.tag == "ui1");
+    assert_eq!(d.stage.scene_data(false)["graph"]["len"], 20.0);
+    // Alles aus leert den Graphen
+    d.command("/panic", &[Val::F(0.1)], 7.0);
+    assert!(d.stage.graph.is_empty());
+}
