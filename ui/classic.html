@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soundscape-Pult · 80 Tage</title>
+<style>
+:root{--bg:#14161a;--panel:#1d2026;--line:#2c313a;--txt:#e6e6e6;--dim:#8b93a1;--acc:#e0a63a;--sel:#4fb3ff;--red:#e2574c;--grn:#5cc46a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.3 system-ui,sans-serif;height:100vh;display:grid;grid-template-rows:auto 1fr;overflow:hidden}
+header{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+header .grp{display:flex;gap:6px;align-items:center}
+header .lbl{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+button{background:#2a2f38;color:var(--txt);border:1px solid #3a404b;border-radius:5px;padding:5px 9px;cursor:pointer;font:inherit}
+button:hover{background:#343a45}
+button.on{background:var(--acc);color:#111;border-color:var(--acc)}
+button.red{background:var(--red);border-color:var(--red);color:#fff}
+button.trig{background:#3b3220;border-color:var(--acc);color:var(--acc);font-weight:600}
+button.trig:active{background:var(--acc);color:#111}
+input[type=range]{accent-color:var(--acc)}
+input[type=number]{width:52px;background:#111;color:var(--txt);border:1px solid var(--line);border-radius:4px;padding:3px}
+main{display:grid;grid-template-columns:1fr 430px;min-height:0}
+#mapwrap{position:relative;min-height:0}
+svg{width:100%;height:100%;display:block;background:#101215;touch-action:none}
+#hint{position:absolute;left:10px;bottom:8px;color:var(--dim);font-size:11px;pointer-events:none}
+#zoom{position:absolute;right:10px;top:10px;display:flex;gap:4px}
+aside{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:8px}
+.strip{display:grid;grid-template-columns:1fr auto;gap:4px 8px;padding:7px 8px;border:1px solid var(--line);border-radius:6px;margin-bottom:6px;background:#191c21}
+.strip.sel{border-color:var(--sel)}
+.strip.mic{border-left:3px solid var(--grn)}
+.strip .name{font-weight:600;cursor:pointer}
+.strip .src{color:var(--dim);font-size:11px;font-weight:400}
+.strip .row{grid-column:1/3;display:grid;grid-template-columns:52px 1fr 48px;align-items:center;gap:6px}
+.strip .row span{color:var(--dim);font-size:11px}
+.strip .row output{font-variant-numeric:tabular-nums;text-align:right;font-size:11px}
+.strip .btns{display:flex;gap:4px}
+.strip .btns button{padding:3px 7px}
+h3{margin:10px 2px 6px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim)}
+#status{margin-left:auto;color:var(--dim);font-size:12px}
+#status b.ok{color:var(--grn)} #status b.bad{color:var(--red)}
+.loco{grid-column:1/3;border-top:1px solid var(--line);margin-top:4px;padding-top:6px}
+.loco .tacho{display:flex;align-items:baseline;gap:6px;margin-bottom:4px}
+.loco .tacho b{font-size:26px;font-variant-numeric:tabular-nums;color:var(--acc)}
+.loco .tg{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.loco .tg button{padding:4px 8px}
+.loco .wh{background:#3b2030;border-color:#d85a9a;color:#f0a0c8;font-weight:600;user-select:none;touch-action:none}
+.loco .wh.on{background:#d85a9a;color:#111}
+.palette{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
+.palette .lib{display:inline-flex;border:1px solid #3a404b;border-radius:5px;overflow:hidden}
+.palette .lib button{border:0;border-radius:0}
+.palette .lib .pre{padding:5px 6px;background:#22262d;color:var(--dim)}
+.palette .lib .pre.on{color:var(--acc)}
+.palette .mode{color:var(--dim);font-size:10px;margin-left:4px}
+#drop{border:1px dashed #3a404b;border-radius:6px;padding:8px;margin-bottom:6px;color:var(--dim);font-size:12px}
+#drop.over{border-color:var(--acc);color:var(--txt)}
+#drop .frm{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:6px}
+#drop input[type=text],#drop select,#sname{background:#111;color:var(--txt);border:1px solid var(--line);border-radius:4px;padding:4px;font:inherit;min-width:0}
+#drop label{display:flex;align-items:center;gap:4px}
+#upmsg{margin-top:5px;min-height:1.2em}
+#upmsg.err{color:var(--red)} #upmsg.ok{color:var(--grn)}
+#sname,#qname{width:110px}
+#qname{background:#111;color:var(--txt);border:1px solid var(--line);border-radius:4px;padding:4px;font:inherit}
+button.rec.on{background:var(--red);border-color:var(--red);color:#fff}
+.seq{display:inline-flex;border:1px solid #3a404b;border-radius:5px;overflow:hidden;margin-right:3px}
+.seq button{border:0;border-radius:0}
+.seq .del{padding:5px 5px;background:#22262d;color:var(--dim)}
+body.locked main, body.locked header .grp:not(.keep){pointer-events:none;opacity:.55}
+#layoutpanel{display:none;padding:7px 8px;border:1px solid var(--acc);border-radius:6px;margin-bottom:6px;background:#191c21}
+#layoutpanel table{width:100%;border-collapse:collapse;margin:6px 0}
+#layoutpanel td{padding:1px 2px}
+#layoutpanel input,#layoutpanel select{width:100%;background:#111;color:var(--txt);border:1px solid var(--line);border-radius:3px;padding:2px 3px;font:inherit}
+#layoutpanel .msg{color:var(--red);min-height:1.2em}
+.extra{grid-column:1/3;display:none;border-top:1px solid var(--line);margin-top:4px;padding-top:5px}
+.strip.sel .extra{display:block}
+.extra .row{margin-bottom:2px}
+#spkpanel{display:none;padding:7px 8px;border:1px solid var(--sel);border-radius:6px;margin-bottom:6px;background:#191c21}
+#spkpanel .row{display:grid;grid-template-columns:52px 1fr 48px;align-items:center;gap:6px;margin-top:5px}
+#spkpanel .row span{color:var(--dim);font-size:11px}
+</style>
+</head>
+<body>
+<header>
+  <div class="grp"><span class="lbl">Szene</span><span id="scenes"></span>
+    <span class="lbl">Fade</span><input id="sfade" type="number" value="3" min="0" step="0.5">s
+    <input id="sname" type="text" placeholder="Szenenname" title="Aktuellen Zustand unter diesem Namen speichern (scenes/NAME.json)"><button id="ssave">Speichern</button></div>
+  <div class="grp"><span class="lbl">Raum</span><span id="rooms"></span></div>
+  <div class="grp"><span class="lbl">Master</span><input id="master" type="range" min="-60" max="6" step="0.5" value="0"><output id="masterv">0</output></div>
+  <div class="grp"><span class="lbl">🎧 Vorschau</span><input id="mon" type="range" min="-60" max="12" step="0.5" value="-6"><output id="monv">-6</output></div>
+  <div class="grp"><span class="lbl">Fahrzeit</span><input id="glide" type="number" value="0" min="0" step="1">s</div>
+  <div class="grp"><span class="lbl">Ablauf</span><span id="seqs"></span>
+    <input id="qname" type="text" placeholder="Name" title="Name für einen neuen Ablauf"><button id="qrec" class="rec" title="Zeichnet alle Bewegungen/Regler/Szenenwechsel mit Zeit auf – später per Klick oder OSC /seq/run NAME abspielbar">● Aufnehmen</button></div>
+  <div class="grp"><button id="recb" class="rec" title="Alle Lautsprecherkanäle nach renders/mitschnitt_DATUM.wav">● Mitschnitt</button>
+    <button id="layoutb" title="Lautsprecher verschieben, anlegen, löschen">Layout</button>
+    <button id="restartb" title="Engine neu starten, Zustand bleibt erhalten">⟳</button></div>
+  <div class="grp keep"><button id="lockb" title="Bedienung sperren (gegen versehentliches Verstellen) – „Alles aus“ bleibt aktiv">🔓 Sperre</button>
+  <button class="red" id="panic" title="Alles ausblenden (2 s)">Alles aus</button></div>
+  <div id="status"><b class="bad">●</b> getrennt</div>
+</header>
+<main>
+  <div id="mapwrap">
+    <svg id="map"></svg>
+    <div id="zoom"><button data-z="70">Park</button><button data-z="300">Umgebung</button><button data-z="1600">Fern</button></div>
+    <div id="hint">Objekte ziehen = Position · Namen anklicken = Breite/Hall/Filter · Lautsprecher anklicken = Test/Trim · Hintergrund ziehen = verschieben · Mausrad = Zoom · 🎧 ziehen = Abhörplatz · Fahrzeit &gt; 0: Objekt fährt beim Loslassen hin</div>
+  </div>
+  <aside>
+    <div id="spkpanel"></div>
+    <div id="layoutpanel"></div>
+    <h3>Neues Objekt (Mitte der Ansicht)</h3>
+    <div class="palette" id="palette"></div>
+    <div id="drop">
+      <b>Aufnahme importieren</b> – Datei hierher ziehen oder <input id="upfile" type="file" accept="audio/*,video/*" multiple style="width:190px">
+      <div class="frm">
+        <input id="upname" type="text" placeholder="Name (sonst Dateiname)">
+        <select id="upmode" title="Wie die Aufnahme gespielt wird">
+          <option value="loop">Schleife (Atmo)</option>
+          <option value="textur">Textur (Granular-Teppich)</option>
+          <option value="scatter">Streuung (Einzelereignisse)</option>
+          <option value="oneshot">Einzelton (auf Auslösen)</option>
+        </select>
+        <label title="Eine lange Aufnahme automatisch in Einzelereignisse zerlegen (Streuung/Einzelton)"><input id="upslice" type="checkbox"> zerlegen</label>
+        <input id="uplic" type="text" placeholder="Lizenz / Urheber (optional)">
+      </div>
+      <div id="upmsg"></div>
+    </div>
+    <h3>Objekte</h3>
+    <div id="strips"></div>
+  </aside>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const svg = $('#map'), NS = 'http://www.w3.org/2000/svg';
+let ws, speakers = [], sources = [], objs = new Map(), meta = {}, meters = [];
+let view = {cx: 0, cy: 18, span: 70}; // Meter, die in die kürzere Seite passen
+let show = {rec: 0, seqRec: '', running: []}, layoutMode = false, editSpk = [], pin = '';
+try{ pin = localStorage.getItem('pult_pin') || ''; }catch(e){}
+let selected = null, drag = null, locos = new Map(), spk = {trim: [], mute: [], test: []}, selSpk = null;
+
+// ---------- Verbindung
+function connect(){
+  ws = new WebSocket(`ws://${location.hostname || 'localhost'}:8765`);
+  ws.onopen = () => { if(pin) ws.send(JSON.stringify({pin})); status(true); };
+  ws.onclose = () => { status(false); setTimeout(connect, 1000); };
+  ws.onmessage = e => handle(JSON.parse(e.data));
+}
+function status(ok){ $('#status').innerHTML = ok ? '<b class="ok">●</b> verbunden' : '<b class="bad">●</b> getrennt – startet die Engine?'; }
+function send(addr, ...args){ if(ws && ws.readyState === 1) ws.send(JSON.stringify({addr, args})); }
+
+const withPin = url => pin ? url + (url.includes('?') ? '&' : '?') + 'pin=' + encodeURIComponent(pin) : url;
+function handle({addr, args}){
+  if(addr === '/auth/fail'){
+    const p = prompt('PIN für das Pult:'); if(p === null) return;
+    pin = p; try{ localStorage.setItem('pult_pin', pin); }catch(e){}
+    return;   // Verbindung wurde geschlossen, connect() meldet sich mit der neuen PIN
+  }
+  if(addr === '/setup/seqs'){ renderSeqs(args); return; }
+  if(addr === '/state/show'){
+    show = {rec: args[0], seqRec: args[1] || '', running: args.slice(2)};
+    $('#recb').classList.toggle('on', !!show.rec); $('#qrec').classList.toggle('on', !!show.seqRec);
+    $('#qrec').textContent = show.seqRec ? '■ Stopp (' + show.seqRec + ')' : '● Aufnehmen';
+    document.querySelectorAll('#seqs .run').forEach(b => b.classList.toggle('on', show.running.includes(b.dataset.n)));
+    return;
+  }
+  if(addr === '/setup/speakers'){ speakers = chunk(args, 4).map(([n,x,y,r]) => ({n,x,y,r})); }
+  else if(addr === '/setup/sources'){ sources = chunk(args, 3); renderPalette(); }
+  else if(addr === '/setup/scenes'){ buttons('#scenes', args, n => send('/scene/load', n, +$('#sfade').value), 'scene'); }
+  else if(addr === '/setup/rooms'){ buttons('#rooms', args, n => send('/room/preset', n), 'room'); }
+  else if(addr === '/state/objs'){
+    const seen = new Set();
+    for(const [id,src,kind,x,y,gain,dens,mute,trig,width,rev,lpf,hpf,pitch,lfe,smode,doppler] of chunk(args, 17)){
+      seen.add(id);
+      const o = objs.get(id) || {};
+      Object.assign(o, {id,src,kind,gain,dens,mute:!!mute,trig:!!trig,width,rev,lpf,hpf,pitch,lfe,smode,doppler});
+      if(!(drag && drag.id === id)){ o.x = x; o.y = y; }
+      objs.set(id, o);
+    }
+    for(const id of [...objs.keys()]) if(!seen.has(id)) objs.delete(id);
+    renderStrips();
+  }
+  else if(addr === '/state/meta'){
+    const [scene, room, mdb, mon, mx, my, cpu] = args;
+    meta = {scene, room, mx, my};
+    mark('#scenes', scene); mark('#rooms', room);
+    setIfIdle('#master', mdb); setIfIdle('#mon', mon);
+    $('#status').innerHTML = `<b class="ok">●</b> verbunden · CPU ${(+cpu).toFixed(0)} %`;
+  }
+  else if(addr === '/meters'){ meters = args; }
+  else if(addr === '/state/spk'){ const n = args.length / 3; spk = {trim: args.slice(0, n), mute: args.slice(n, 2*n), test: args.slice(2*n)}; renderSpk(); }
+  else if(addr === '/state/loco'){
+    const [id, speed, reg, cutoff, brake, cocks, safety, injector, physics, track, dir, target, sampleMix, nbufs] = args;
+    locos.set(id, {speed, reg, cutoff, brake, cocks, safety, injector, physics, track, dir, target, sampleMix, nbufs});
+    updateLoco(id);
+  }
+}
+const chunk = (a, n) => Array.from({length: Math.floor(a.length / n)}, (_, i) => a.slice(i*n, i*n+n));
+function buttons(sel, names, fn, cls){ const el = $(sel); el.innerHTML = ''; names.forEach(n => { const b = document.createElement('button'); b.textContent = n; b.dataset.n = n; b.onclick = () => fn(n); el.appendChild(b); el.append(' '); }); }
+function mark(sel, n){ document.querySelectorAll(sel + ' button').forEach(b => b.classList.toggle('on', b.dataset.n === n)); }
+function setIfIdle(sel, v){ const el = $(sel); if(document.activeElement !== el){ el.value = v; $(sel + 'v').textContent = (+v).toFixed(1); } }
+
+$('#master').oninput = e => { send('/master/gain', +e.target.value); $('#masterv').textContent = (+e.target.value).toFixed(1); };
+$('#mon').oninput = e => { send('/monitor/gain', +e.target.value); $('#monv').textContent = (+e.target.value).toFixed(1); };
+$('#panic').onclick = () => send('/panic', 2);
+const clean = v => v.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+function renderSeqs(names){
+  const box = $('#seqs'); box.innerHTML = '';
+  for(const n of names){
+    const w = document.createElement('span'); w.className = 'seq';
+    const run = document.createElement('button'); run.className = 'run'; run.dataset.n = n; run.textContent = '▶ ' + n; run.title = 'Abspielen / stoppen';
+    run.onclick = () => send(show.running.includes(n) ? '/seq/stop' : '/seq/run', n);
+    const del = document.createElement('button'); del.className = 'del'; del.textContent = '✕'; del.title = 'Ablauf löschen';
+    del.onclick = () => { if(confirm(`Ablauf „${n}“ löschen?`)) send('/seq/delete', n); };
+    w.append(run, del); box.appendChild(w);
+  }
+}
+$('#qrec').onclick = () => {
+  if(show.seqRec){ send('/seq/rec', 'stop'); return; }
+  const n = clean($('#qname').value); if(!n){ $('#qname').focus(); return; }
+  if(document.querySelector(`#seqs .run[data-n="${n}"]`) && !confirm(`Ablauf „${n}“ überschreiben?`)) return;
+  send('/seq/rec', n);
+};
+$('#recb').onclick = () => send(show.rec ? '/rec/stop' : '/rec/start');
+$('#restartb').onclick = () => { if(confirm('Engine neu starten? Der Ton setzt ca. 10 s aus, der Zustand wird wiederhergestellt.')) send('/engine/restart'); };
+$('#lockb').onclick = () => { const on = document.body.classList.toggle('locked'); $('#lockb').textContent = on ? '🔒 Gesperrt' : '🔓 Sperre'; $('#lockb').classList.toggle('on', on); };
+
+// ---------- Layout-Editor
+const ROLES = {main: 'Front', ff: 'Frontfill', delay: 'Delay-Linie', surr: 'Surround', sub: 'Sub'};
+$('#layoutb').onclick = () => { layoutMode = !layoutMode; $('#layoutb').classList.toggle('on', layoutMode);
+  if(layoutMode){ editSpk = speakers.map(sp => ({...sp})); selSpk = null; renderSpk(); } renderLayout(); };
+function renderLayout(msg){
+  const box = $('#layoutpanel'); box.style.display = layoutMode ? 'block' : 'none'; if(!layoutMode) return;
+  box.innerHTML = `<div class="name">Lautsprecher-Layout <span class="src">Reihenfolge = Ausgangskanal · auf der Karte ziehbar</span></div>
+    <table>${editSpk.map((sp, i) => `<tr><td style="color:var(--dim);width:18px">${i + 1}</td>
+      <td><input data-i="${i}" data-k="n" value="${esc(sp.n)}" maxlength="8"></td>
+      <td><select data-i="${i}" data-k="r">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === sp.r ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
+      <td><input data-i="${i}" data-k="x" type="number" step="0.1" value="${sp.x}"></td><td><input data-i="${i}" data-k="y" type="number" step="0.1" value="${sp.y}"></td>
+      <td style="width:22px"><button data-del="${i}" style="padding:1px 5px">✕</button></td></tr>`).join('')}</table>
+    <div class="btns"><button class="add">+ Lautsprecher</button><button class="ok trig">Übernehmen &amp; Neustart</button><button class="no">Abbrechen</button></div>
+    <div class="msg">${esc(msg || '')}</div>`;
+  box.querySelectorAll('[data-k]').forEach(inp => inp.onchange = () => { const sp = editSpk[+inp.dataset.i], k = inp.dataset.k; sp[k] = (k === 'x' || k === 'y') ? +inp.value : inp.value; });
+  box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { editSpk.splice(+b.dataset.del, 1); renderLayout(); });
+  box.querySelector('.add').onclick = () => { editSpk.push({n: 'LS' + (editSpk.length + 1), x: +view.cx.toFixed(1), y: +view.cy.toFixed(1), r: 'surr'}); renderLayout(); };
+  box.querySelector('.no').onclick = () => $('#layoutb').onclick();
+  box.querySelector('.ok').onclick = async () => {
+    if(!confirm('Layout speichern und Engine neu starten?')) return;
+    const r = await fetch(withPin('/layout'), {method: 'POST', body: JSON.stringify({speakers: editSpk.map(sp => ({name: sp.n, x: sp.x, y: sp.y, role: sp.r}))})});
+    const j = await r.json(); if(!r.ok){ renderLayout(j.error); return; }
+    $('#layoutb').onclick();
+  };
+}
+
+$('#ssave').onclick = () => {
+  const n = $('#sname').value.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+  if(!n){ $('#sname').focus(); return; }
+  if(document.querySelector(`#scenes button[data-n="${n}"]`) && !confirm(`Szene „${n}“ überschreiben?`)) return;
+  send('/scene/save', n); $('#sname').value = n;
+};
+document.querySelectorAll('#zoom button').forEach(b => b.onclick = () => { view.span = +b.dataset.z; view.cx = 0; view.cy = b.dataset.z > 100 ? 0 : 18; });
+
+const MODES = {loop:'Schleife', textur:'Textur', scatter:'Streuung', oneshot:'Einzelton', synth:''};
+let preAudio = null, preId = null;
+function preview(id, btn){
+  if(preAudio){ preAudio.pause(); preAudio = null; document.querySelectorAll('.pre.on').forEach(b => b.classList.remove('on')); if(preId === id){ preId = null; return; } }
+  preId = id; preAudio = new Audio(`/lib/${id}/01.wav`); preAudio.volume = 0.6; btn.classList.add('on');
+  preAudio.onended = () => { btn.classList.remove('on'); preAudio = null; preId = null; };
+  preAudio.play().catch(() => btn.classList.remove('on'));
+}
+function renderPalette(){
+  const box = $('#palette'); box.innerHTML = '';
+  for(const [def, name, mode] of sources){
+    const add = document.createElement('button'); add.textContent = '+ ' + name;
+    add.onclick = () => send('/add', def, +(view.cx + (Math.random() - 0.5) * view.span * 0.12).toFixed(1), +(view.cy + (Math.random() - 0.5) * view.span * 0.12).toFixed(1), 0);   // leicht versetzt, damit sich neue Objekte nicht stapeln
+    if(!def.startsWith('lib:')){ box.appendChild(add); continue; }
+    const id = def.slice(4), w = document.createElement('span'); w.className = 'lib';
+    add.innerHTML = '+ ' + esc(name) + `<span class="mode">${MODES[mode] || mode}</span>`;
+    const pre = document.createElement('button'); pre.className = 'pre'; pre.textContent = '♪'; pre.title = 'Vorhören (über den Browser, nicht über die Anlage)';
+    pre.onclick = () => preview(id, pre);
+    const del = document.createElement('button'); del.className = 'pre'; del.textContent = '✕'; del.title = 'Aus der Bibliothek löschen';
+    del.onclick = async () => { if(confirm(`„${name}“ aus der Bibliothek löschen?`)) await fetch(withPin('/libdel?id=' + encodeURIComponent(id)), {method: 'POST'}); };
+    w.append(add, pre, del); box.appendChild(w);
+  }
+}
+const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const srcName = def => (sources.find(s => s[0] === def) || [def, def.replace('src_', '').replace('lib:', '')])[1];
+
+// ---------- Import
+async function upload(files){
+  const msg = $('#upmsg'); let n = 0;
+  for(const f of files){
+    msg.className = ''; msg.textContent = `Importiere ${f.name} …`;
+    const q = new URLSearchParams({file: f.name, name: files.length === 1 ? $('#upname').value.trim() : '', mode: $('#upmode').value,
+      slice: $('#upslice').checked ? '1' : '0', license: $('#uplic').value.trim()});
+    try{
+      const r = await fetch(withPin('/upload?' + q), {method: 'POST', body: f}); const j = await r.json();
+      if(!r.ok) throw new Error(j.error || r.statusText);
+      n++; msg.className = 'ok'; msg.textContent = `„${j.name}“ importiert: ${j.files.length} Datei(en), ${j.seconds} s, ${j.channels > 1 ? 'stereo' : 'mono'}`;
+    }catch(e){ msg.className = 'err'; msg.textContent = `${f.name}: ${e.message}`; return; }
+  }
+  if(n > 1){ msg.textContent = `${n} Aufnahmen importiert`; }
+  $('#upname').value = ''; $('#upfile').value = '';
+}
+$('#upfile').onchange = e => { if(e.target.files.length) upload([...e.target.files]); };
+const dropEl = $('#drop');
+['dragenter', 'dragover'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); dropEl.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); dropEl.classList.remove('over'); }));
+document.addEventListener('drop', e => { if(e.dataTransfer.files.length) upload([...e.dataTransfer.files]); });
+
+// ---------- Lautsprecher (Einmessen)
+function renderSpk(){
+  const box = $('#spkpanel'), i = speakers.findIndex(sp => sp.n === selSpk);
+  if(i < 0){ box.style.display = 'none'; box.dataset.n = ''; return; }
+  const sp = speakers[i];
+  if(box.dataset.n !== sp.n){
+    box.dataset.n = sp.n; box.style.display = 'block';
+    box.innerHTML = `<div class="name">Lautsprecher ${esc(sp.n)} <span class="src">Ausgang ${i + 1} · ${esc(sp.r)} · ${sp.x} / ${sp.y} m</span></div>
+      <div class="btns" style="margin-top:5px"><button class="t" title="Rosa Rauschen (gepulst) nur auf diesem Lautsprecher">Testrauschen</button><button class="m">Stumm</button><button class="c">Schließen</button></div>
+      <div class="row"><span>Trim</span><input class="tr" type="range" min="-24" max="12" step="0.5"><output></output></div>`;
+    box.querySelector('.t').onclick = () => send(`/spk/${sp.n}/test`, spk.test[i] ? 0 : 1);
+    box.querySelector('.m').onclick = () => send(`/spk/${sp.n}/mute`, spk.mute[i] ? 0 : 1);
+    box.querySelector('.c').onclick = () => { if(spk.test[i]) send(`/spk/${sp.n}/test`, 0); selSpk = null; renderSpk(); };
+    box.querySelector('.tr').oninput = e => send(`/spk/${sp.n}/trim`, +e.target.value);
+  }
+  box.querySelector('.t').classList.toggle('on', !!spk.test[i]);
+  box.querySelector('.m').classList.toggle('on', !!spk.mute[i]);
+  const tr = box.querySelector('.tr'); if(document.activeElement !== tr) tr.value = spk.trim[i] || 0;
+  tr.nextElementSibling.textContent = (+(spk.trim[i] || 0)).toFixed(1) + ' dB';
+}
+
+// ---------- Kanalzüge
+let stripKeys = '';
+function renderStrips(){
+  const ids = [...objs.keys()];
+  const key = ids.join('|');
+  if(key !== stripKeys){ stripKeys = key; buildStrips(ids); }
+  for(const o of objs.values()){
+    const el = document.getElementById('st-' + o.id); if(!el) continue;
+    el.classList.toggle('sel', selected === o.id);
+    const g = el.querySelector('.g'), d = el.querySelector('.d');
+    for(const [k,,, , , fmt, toS] of EXTRA){ const inp = el.querySelector('.x-' + k); if(!inp) continue;
+      if(document.activeElement !== inp) inp.value = toS(o[k]); inp.nextElementSibling.textContent = fmt(o[k]); }
+    if(document.activeElement !== g){ g.value = o.gain; }
+    if(d && document.activeElement !== d){ d.value = o.dens; }
+    el.querySelector('.gv').textContent = (+o.gain).toFixed(1) + ' dB';
+    if(d) el.querySelector('.dv').textContent = Math.round(o.dens * 100) + ' %';
+    el.querySelector('.m').classList.toggle('on', o.mute);
+    el.querySelector('.pos').textContent = `${o.x.toFixed(0)} / ${o.y.toFixed(0)} m`;
+  }
+}
+// [Feld, Name, min, max, Schritt, Anzeige, Wert->Regler, Regler->Wert, Tooltip]  (Filter logarithmisch)
+const lg = v => Math.log10(v), ex = v => Math.pow(10, v), hz = v => v >= 1000 ? (v / 1000).toFixed(1) + ' k' : Math.round(v) + ' Hz', id1 = v => v;
+const EXTRA = [
+  ['width', 'Breite', 0, 80, 0.5, v => (+v).toFixed(1) + ' m', id1, id1, 'Radius der Klangfläche: 0 = Punkt, groß = umhüllend'],
+  ['rev', 'Hall', 0, 3, 0.05, v => Math.round(v * 100) + ' %', id1, id1, 'Anteil im Raumhall (100 % = normal, wächst zusätzlich mit der Entfernung)'],
+  ['lpf', 'Höhen', lg(200), lg(20000), 0.01, hz, lg, ex, 'Tiefpass: dumpfer = weiter weg / hinter einer Wand'],
+  ['hpf', 'Tiefen', lg(20), lg(4000), 0.01, hz, lg, ex, 'Hochpass: dünner'],
+  ['pitch', 'Tonhöhe', 0.5, 2, 0.01, v => '×' + (+v).toFixed(2), id1, id1, 'Abspieltempo/Tonhöhe (nur Aufnahmen)'],
+  ['lfe', 'Sub', 0, 2, 0.05, v => Math.round(v * 100) + ' %', id1, id1, 'Anteil auf dem Subwoofer'],
+];
+function buildStrips(ids){
+  const box = $('#strips'); box.innerHTML = '';
+  for(const id of ids){
+    const o = objs.get(id), mic = o.kind === 'mic';
+    const el = document.createElement('div'); el.className = 'strip' + (mic ? ' mic' : ''); el.id = 'st-' + id;
+    el.innerHTML = `
+      <div class="name">${id} <span class="src">${mic ? 'Mikroport' : esc(srcName(o.src))} · <span class="pos"></span></span></div>
+      <div class="btns">${o.trig ? '<button class="trig t">▶ Auslösen</button>' : ''}<button class="m" title="Stumm">M</button><button class="x" title="Entfernen (Fade 2 s)">✕</button></div>
+      <div class="row"><span>Pegel</span><input class="g" type="range" min="-60" max="40" step="0.5"><output class="gv"></output></div>
+      ${mic || o.src === 'src_loco' || o.smode === 'loop' || o.smode === 'oneshot' || (o.smode === 'synth' && o.trig) ? '' : '<div class="row"><span>Dichte</span><input class="d" type="range" min="0" max="1" step="0.01"><output class="dv"></output></div>'}
+      ${mic ? '' : '<div class="extra">' + EXTRA.filter(e => e[0] !== 'pitch' || o.smode !== 'synth').map(([k, n, a, b, st, , , , tip]) =>
+        `<div class="row" title="${tip}"><span>${n}</span><input class="x-${k}" type="range" min="${a}" max="${b}" step="${st}"><output></output></div>`).join('') + '</div>'}`;
+    for(const [k, , , , , , , fromS] of EXTRA){ const inp = el.querySelector('.x-' + k); if(inp) inp.oninput = () => send(`/obj/${id}/${k}`, +fromS(+inp.value).toFixed(3)); }
+    if(o.src === 'src_loco') addLocoPanel(el, id);
+    el.querySelector('.name').onclick = () => { selected = id; renderStrips(); };
+    el.querySelector('.g').oninput = e => send(`/${mic ? 'mic/' + id.slice(3) : 'obj/' + id}/gain`, +e.target.value, 0.1);
+    const d = el.querySelector('.d'); if(d) d.oninput = e => send(`/obj/${id}/density`, +e.target.value);
+    const t = el.querySelector('.t'); if(t) t.onclick = () => send(`/obj/${id}/trigger`);
+    el.querySelector('.m').onclick = () => send(`/obj/${id}/mute`, objs.get(id).mute ? 0 : 1);
+    el.querySelector('.x').onclick = () => send(`/obj/${id}/remove`, 2);
+    box.appendChild(el);
+  }
+}
+
+// ---------- Dampflok
+const LOCO_SLIDERS = [['reg','Regler',0,1,0.01], ['cutoff','Füllung',0.1,1,0.01], ['brake','Bremse',0,1,0.01], ['target','Soll km/h',0,90,1], ['sampleMix','Sample',0,1,0.01]];
+const LOCO_TOGGLES = [['physics','Physik'], ['track','Strecke'], ['cocks','Zyl.-Hähne'], ['safety','Sich.-Ventil'], ['injector','Injektor']];
+function addLocoPanel(el, id){
+  const d = document.createElement('div'); d.className = 'loco';
+  d.innerHTML = `<div class="tacho"><b class="kmh">0</b> km/h <span class="src mode"></span></div>` +
+    LOCO_SLIDERS.map(([k, n, a, b, st]) => `<div class="row lr-${k}"><span>${n}</span><input data-k="${k}" type="range" min="${a}" max="${b}" step="${st}"><output></output></div>`).join('') +
+    `<div class="tg">${LOCO_TOGGLES.map(([k, n]) => `<button data-t="${k}">${n}</button>`).join('')}<button class="dir" title="Fahrtrichtung auf der Strecke">⇄</button><button class="wh">Pfeife (halten · Leertaste)</button></div>`;
+  d.querySelectorAll('input[data-k]').forEach(inp => inp.oninput = () => {
+    const k = inp.dataset.k, v = +inp.value;
+    send(`/obj/${id}/loco`, k, k === 'target' ? v / 3.6 : v);
+    inp.nextElementSibling.textContent = k === 'target' ? v : Math.round(v * 100) + ' %';
+  });
+  d.querySelectorAll('button[data-t]').forEach(b => b.onclick = () => { const L = locos.get(id); if(L) send(`/obj/${id}/loco`, b.dataset.t, L[b.dataset.t] ? 0 : 1); });
+  d.querySelector('.dir').onclick = () => { const L = locos.get(id); if(L) send(`/obj/${id}/loco`, 'dir', -L.dir); };
+  const wh = d.querySelector('.wh');
+  wh.onpointerdown = e => { e.preventDefault(); whistle(id, 1); };
+  wh.onpointerup = wh.onpointerleave = () => whistle(id, 0);
+  el.appendChild(d);
+}
+const whistling = new Set();
+function whistle(id, on){
+  if(on ? whistling.has(id) : !whistling.has(id)) return;
+  on ? whistling.add(id) : whistling.delete(id);
+  send(`/obj/${id}/whistle`, on);
+  const b = document.querySelector(`#st-${id} .wh`); if(b) b.classList.toggle('on', !!on);
+}
+function updateLoco(id){
+  const el = document.getElementById('st-' + id), L = locos.get(id); if(!el || !L) return;
+  const q = s => el.querySelector(s); if(!q('.loco')) return;
+  q('.kmh').textContent = (L.speed * 3.6).toFixed(0);
+  q('.mode').textContent = L.physics ? 'Physik: Regler/Bremse bestimmen das Tempo' : 'Tempo von Hand (Soll)';
+  for(const [k] of LOCO_SLIDERS){
+    const inp = q(`input[data-k=${k}]`); const v = k === 'target' ? Math.round(L.target * 3.6) : L[k];
+    if(document.activeElement !== inp){ inp.value = v; inp.nextElementSibling.textContent = k === 'target' ? v : Math.round(v * 100) + ' %'; }
+  }
+  q('.lr-sampleMix').style.display = L.nbufs > 0 ? '' : 'none';
+  q('.lr-target').style.opacity = L.physics ? 0.45 : 1;
+  for(const [k] of LOCO_TOGGLES) q(`button[data-t=${k}]`).classList.toggle('on', !!L[k]);
+  q('.dir').textContent = L.dir > 0 ? '→' : '←';
+}
+document.addEventListener('keydown', e => { if(e.code === 'Space' && !e.repeat && selected && locos.has(selected) && e.target.tagName !== 'INPUT'){ e.preventDefault(); whistle(selected, 1); } });
+document.addEventListener('keyup', e => { if(e.code === 'Space' && selected) whistle(selected, 0); });
+
+// ---------- Karte
+function geom(){ const r = svg.getBoundingClientRect(); const s = Math.min(r.width, r.height) / view.span; return {w: r.width, h: r.height, s}; }
+function toPx(x, y, g){ return [g.w/2 + (x - view.cx) * g.s, g.h/2 + (y - view.cy) * g.s]; }
+function toM(px, py, g){ return [view.cx + (px - g.w/2) / g.s, view.cy + (py - g.h/2) / g.s]; }
+function el(tag, attrs, parent){ const e = document.createElementNS(NS, tag); for(const k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).appendChild(e); return e; }
+const colors = {src_loco:'#ff7b3a', src_waves:'#4f8fd8', src_gulls:'#e8e8e8', src_engine:'#c9733b', src_bell:'#e0c03a', src_whistle:'#d85a9a', src_mic:'#5cc46a'};
+
+const modeColors = {loop:'#4f8fd8', textur:'#3fb0a0', scatter:'#e8e8e8', oneshot:'#e0c03a'};
+function draw(){
+  const g = geom(); svg.innerHTML = '';
+  // Rasterlinien
+  const step = [5,10,25,50,100,250,500,1000].find(st => st * g.s > 50) || 1000;
+  const [x0, y0] = toM(0, 0, g), [x1, y1] = toM(g.w, g.h, g);
+  for(let x = Math.ceil(x0/step)*step; x < x1; x += step){ const [px] = toPx(x, 0, g); el('line', {x1:px, y1:0, x2:px, y2:g.h, stroke:'#1b1e23'}); }
+  for(let y = Math.ceil(y0/step)*step; y < y1; y += step){ const [, py] = toPx(0, y, g); el('line', {x1:0, y1:py, x2:g.w, y2:py, stroke:'#1b1e23'}); }
+  el('text', {x: 10, y: 18, fill:'#555', 'font-size': 11}).textContent = `Raster ${step} m`;
+  // Park, Bühne, Publikum
+  let [a, b] = toPx(-12.5, -10, g); el('rect', {x:a, y:b, width:25*g.s, height:57*g.s, fill:'#17241a', stroke:'#2d4a33'});
+  [a, b] = toPx(-10, -8, g); el('rect', {x:a, y:b, width:20*g.s, height:8*g.s, fill:'#2a2418', stroke:'#5a4a2a'});
+  el('text', {x: a + 4, y: b + 14, fill:'#8a7a55', 'font-size': 11}).textContent = 'Bühne';
+  [a, b] = toPx(-12, 2, g); el('rect', {x:a, y:b, width:24*g.s, height:45*g.s, fill:'none', stroke:'#2d4a33', 'stroke-dasharray':'4 4'});
+  el('text', {x: a + 4, y: b + 14, fill:'#3e6b48', 'font-size': 11}).textContent = 'Publikum';
+  // Lautsprecher mit Pegel
+  (layoutMode ? editSpk : speakers).forEach((sp, i) => {
+    const [px, py] = toPx(sp.x, sp.y, g);
+    const lv = meters[i] || 0, db = lv > 0 ? 20 * Math.log10(lv) : -99;
+    const t = Math.max(0, Math.min(1, (db + 50) / 50));
+    el('circle', {cx:px, cy:py, r: 5 + t * 9, fill: db > -3 ? '#e2574c' : '#e0a63a', opacity: t * 0.5});
+    const box = el('rect', {x:px-5, y:py-5, width:10, height:10, rx:1, style:'cursor:pointer',
+      fill: spk.mute[i] ? '#5a2a2a' : spk.test[i] ? '#e0a63a' : sp.r === 'sub' ? '#6d7fa8' : '#9aa3b0',
+      stroke: selSpk === sp.n ? '#4fb3ff' : 'none', 'stroke-width': 2});
+    box.onpointerdown = e => { if(layoutMode){ startDrag(e, '__spk', sp.x, sp.y); drag.spk = i; drag.target = false; return; }
+      e.stopPropagation(); selSpk = selSpk === sp.n ? null : sp.n; renderSpk(); };
+    el('text', {x:px+7, y:py-7, fill:'#6d7480', 'font-size': 10}).textContent = sp.n + (spk.mute[i] ? ' (stumm)' : '');
+  });
+  // Abhörplatz
+  if(meta.mx !== undefined){
+    const [px, py] = drag && drag.id === '__mon' ? toPx(drag.x, drag.y, g) : toPx(meta.mx, meta.my, g);
+    const m = el('text', {x:px, y:py+6, 'text-anchor':'middle', 'font-size': 18, style:'cursor:grab'}); m.textContent = '🎧';
+    m.onpointerdown = e => startDrag(e, '__mon', meta.mx, meta.my);
+  }
+  // Gleise der Loks (wenn "Strecke" an)
+  for(const [id, L] of locos){ const o = objs.get(id); if(o && L.track){ const [, py] = toPx(0, o.y, g); el('line', {x1:0, y1:py, x2:g.w, y2:py, stroke:'#6b4a35', 'stroke-width':3, 'stroke-dasharray':'2 6'}); } }
+  // Objekte
+  for(const o of objs.values()){
+    let [px, py] = toPx(o.x, o.y, g); let off = false;
+    const pad = 14;
+    if(px < pad || py < pad || px > g.w - pad || py > g.h - pad){ off = true; px = Math.max(pad, Math.min(g.w - pad, px)); py = Math.max(pad, Math.min(g.h - pad, py)); }
+    const c = colors[o.src] || modeColors[o.smode] || '#aaa';
+    if(o.width > 0 && !off) el('circle', {cx:px, cy:py, r: o.width * g.s, fill: c, 'fill-opacity': 0.07, stroke: c, 'stroke-opacity': 0.35, 'stroke-dasharray':'3 4', 'pointer-events':'none'});
+    const grp = el('g', {style:'cursor:grab', opacity: o.mute ? 0.35 : 1});
+    el('circle', {cx:px, cy:py, r: 9, fill: off ? 'none' : c, stroke: selected === o.id ? '#4fb3ff' : c, 'stroke-width': selected === o.id ? 3 : 2, 'stroke-dasharray': off ? '3 2' : ''}, grp);
+    el('text', {x:px+12, y:py+4, fill:'#cfd5de', 'font-size': 11}, grp).textContent = o.id + (off ? ` (${Math.round(Math.hypot(o.x, o.y - 24))} m)` : '');
+    grp.onpointerdown = e => { selected = o.id; renderStrips(); startDrag(e, o.id, o.x, o.y); };
+  }
+  if(drag && drag.target && +$('#glide').value > 0){
+    const [a1, b1] = toPx(drag.x, drag.y, g);
+    el('circle', {cx:a1, cy:b1, r: 9, fill:'none', stroke:'#4fb3ff', 'stroke-dasharray':'2 2'});
+  }
+  requestAnimationFrame(draw);
+}
+
+let lastSend = 0;
+function startDrag(e, id, x, y){ e.stopPropagation(); svg.setPointerCapture(e.pointerId); drag = {id, x, y, target: id !== '__mon'}; }
+svg.onpointerdown = e => { svg.setPointerCapture(e.pointerId); drag = {pan: true, px: e.clientX, py: e.clientY, cx: view.cx, cy: view.cy}; };
+svg.onpointermove = e => {
+  if(!drag) return; const g = geom();
+  if(drag.pan){ view.cx = drag.cx - (e.clientX - drag.px) / g.s; view.cy = drag.cy - (e.clientY - drag.py) / g.s; return; }
+  const r = svg.getBoundingClientRect(); [drag.x, drag.y] = toM(e.clientX - r.left, e.clientY - r.top, g);
+  const glide = +$('#glide').value;
+  if(drag.id === '__spk'){ const sp = editSpk[drag.spk]; if(sp){ sp.x = +drag.x.toFixed(1); sp.y = +drag.y.toFixed(1); } return; }
+  if(drag.id === '__mon' || glide > 0) return;
+  const o = objs.get(drag.id); if(o){ o.x = drag.x; o.y = drag.y; }
+  const now = performance.now(); if(now - lastSend > 33){ lastSend = now; sendPos(drag.id, drag.x, drag.y); }
+};
+svg.onpointerup = () => {
+  if(drag && !drag.pan){
+    const glide = +$('#glide').value;
+    if(drag.id === '__spk') renderLayout();
+    else if(drag.id === '__mon') send('/monitor/pos', +drag.x.toFixed(2), +drag.y.toFixed(2));
+    else if(glide > 0) send(`${path(drag.id)}/move`, +drag.x.toFixed(2), +drag.y.toFixed(2), glide);
+    else sendPos(drag.id, drag.x, drag.y);
+  }
+  drag = null;
+};
+const path = id => { const o = objs.get(id); return o && o.kind === 'mic' ? '/mic/' + id.slice(3) : '/obj/' + id; };
+function sendPos(id, x, y){ send(`${path(id)}/pos`, +x.toFixed(2), +y.toFixed(2)); }
+svg.onwheel = e => { e.preventDefault(); const f = Math.exp(e.deltaY * 0.0015); view.span = Math.max(15, Math.min(4000, view.span * f)); };
+
+connect(); requestAnimationFrame(draw);
+</script>
+</body>
+</html>

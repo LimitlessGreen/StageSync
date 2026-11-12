@@ -1,17 +1,18 @@
-"""Vereinfachte Kopfhörer-Vorschau: 14-Kanal-Aufnahme -> Stereo für eine Hörposition im Publikum.
+"""Vereinfachte Kopfhörer-Vorschau: Mehrkanal-Aufnahme (Kanäle = config/layout.json) -> Stereo für eine Hörposition im Publikum.
 
 Modell (ohne HRTF-Datensatz): Laufzeit + 1/r vom Lautsprecher zum Ohr,
 ITD nach Woodworth, Kopfschatten als Tiefpass am abgewandten Ohr,
 leichte Höhendämpfung für Lautsprecher hinter dem Hörer.
-Aufruf: python3 tools/binaural.py in_14ch.wav out.wav [x y]   (Standard: 0 24 = Publikumsmitte)
+Aufruf: python3 tools/binaural.py in_mehrkanal.wav out.wav [x y]   (Standard: 0 24 = Publikumsmitte)
 """
 import sys
 import numpy as np
 from scipy.io import wavfile
 from scipy.signal import lfilter
 
-SPK = [(-13.5, -1), (0, -1), (13.5, -1), (-9, 0), (-3, 0), (3, 0), (9, 0),
-       (-8, 20), (0, 20), (8, 20), (-14.5, 24), (14.5, 24), (-10, 47), (10, 47)]
+import json, pathlib
+_LAYOUT = json.loads((pathlib.Path(__file__).resolve().parent.parent / "config" / "layout.json").read_text())
+SPK = [(s["x"], s["y"]) for s in _LAYOUT["speakers"]]
 C, HEAD_R = 343.0, 0.0875
 
 

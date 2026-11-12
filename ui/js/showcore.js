@@ -1,0 +1,89 @@
+// Showrunner – gemeinsamer Kern für das Pult (cues.js) und die Rollen-Ansichten (remote.js):
+// Stand der Cue-Liste, Befehle, Anzeige-Texte, Wechsel zum anderen Rechner (Haupt/Backup).
+import { S, on, emit, send, handle, srcName } from './core.js';
+
+export const Q = {
+  doc: null,                                                        // {name, settings, cues}
+  state: {playhead: '', active: [], standby: false, role: 'main', peers: [], tc: '', undo: 0, out: {}},
+  at: 0, shows: [],
+};
+
+handle('/show/doc', a => { try { Q.doc = JSON.parse(a[0]); } catch (e) { return; } emit('qdoc'); });
+handle('/show/state', a => { try { Q.state = JSON.parse(a[0]); } catch (e) { return; } Q.at = performance.now(); emit('qstate'); });
+handle('/show/list', a => { Q.shows = a; emit('qlist'); });
+handle('/show/log', a => emit('qlog', {level: a[0], text: a[1]}));
+handle('/show/added', a => emit('qadded', {id: a[0], tag: a[1]}));
+
+export const op = o => send('/show/op', JSON.stringify(o));
+export const cues = () => (Q.doc ? Q.doc.cues : []);
+export const cue = id => cues().find(c => c.id === id);
+export const activeOf = id => Q.state.active.find(a => a.id === id);
+
+export const TYPES = {
+  audio: {name: 'Audio', ico: '♪', col: '#4f8fd8', tip: 'Klang aus der Bibliothek als Objekt im Raum'},
+  scene: {name: 'Szene', ico: '◎', col: '#3fb0a0', tip: 'Soundscape-Szene laden'},
+  fade: {name: 'Fade', ico: '◢', col: '#b98cf0', tip: 'Pegel eines Cues, Objekts oder des Masters fahren'},
+  stop: {name: 'Stopp', ico: '■', col: '#e2574c', tip: 'Cue anhalten (ohne Ziel: alle)'},
+  engine: {name: 'Engine', ico: '⚙', col: '#c9733b', tip: 'Beliebiger Befehl an die Soundscape-Engine'},
+  seq: {name: 'Ablauf', ico: '≋', col: '#c9733b', tip: 'Aufgezeichneten Ablauf starten'},
+  ma3: {name: 'MA3', ico: '☀', col: '#e0c03a', tip: 'Befehl an die grandMA3 (Kommandozeile über OSC)'},
+  osc: {name: 'OSC', ico: '⇢', col: '#5cc46a', tip: 'OSC-Nachricht an ein fremdes Gerät'},
+  midi: {name: 'MIDI', ico: '♬', col: '#d85a9a', tip: 'Note, Controller oder Programmwechsel'},
+  msc: {name: 'MSC', ico: '⌁', col: '#d85a9a', tip: 'MIDI Show Control'},
+  wait: {name: 'Warten', ico: '◷', col: '#8a93a2', tip: 'Pause in einer Kette'},
+  memo: {name: 'Notiz', ico: '✎', col: '#8a93a2', tip: 'Hinweis ohne Wirkung'},
+  group: {name: 'Gruppe', ico: '▤', col: '#8fa3c8', tip: 'Mehrere Cues zusammenfassen'},
+  start: {name: 'Start', ico: '▶', col: '#5cc46a', tip: 'Einen anderen Cue starten'},
+  goto: {name: 'Gehe zu', ico: '↪', col: '#8fa3c8', tip: 'Playhead auf einen anderen Cue setzen'},
+};
+export const CONT = {none: '', continue: '↓', follow: '⤓'};
+export const CONT_NAME = {none: 'wartet auf GO', continue: 'nächster startet mit', follow: 'nächster folgt danach'};
+
+const ref = id => { const c = cue(id); return c ? `${c.number} ${c.name || TYPES[c.type].name}`.trim() : '–'; };
+export const cueName = c => c.name || ({audio: c.src ? srcName(c.src) : '', scene: c.scene, seq: c.seq, ma3: c.cmd, osc: c.addr, engine: c.addr}[c.type]) || TYPES[c.type].name;
+// Kurzbeschreibung für die Liste: was der Cue tut
+export function cueInfo(c) {
+  const patch = id => { const p = Q.doc.settings.patches.find(x => x.id === id); return p ? p.name : (id || 'kein Ziel'); };
+  switch (c.type) {
+    case 'audio': return c.src ? `${srcName(c.src)} · ${(+c.gain).toFixed(0)} dB` : 'kein Klang gewählt';
+    case 'scene': return c.scene ? `${c.scene} · ${c.fade} s` : 'keine Szene gewählt';
+    case 'fade': return `${c.obj || ref(c.target)} → ${c.gain} dB in ${c.time} s${c.stop ? ', dann Stopp' : ''}`;
+    case 'stop': return c.target ? `${ref(c.target)} · ${c.time} s` : `alle Cues · ${c.time} s`;
+    case 'engine': return `${c.addr} ${c.args}`;
+    case 'seq': return c.seq || 'kein Ablauf gewählt';
+    case 'ma3': return `${patch(c.patch)}: ${c.cmd}`;
+    case 'osc': return `${patch(c.patch)}: ${c.addr} ${c.args}`;
+    case 'midi': return `${{note_on: 'Note an', note_off: 'Note aus', cc: 'Controller', pc: 'Programm'}[c.kind]} Kanal ${c.ch} · ${c.d1}${c.kind === 'pc' ? '' : ' / ' + c.d2}`;
+    case 'msc': return `${c.cmd.toUpperCase()}${c.cue ? ' Cue ' + c.cue : ''}${c.list ? ' Liste ' + c.list : ''} · Gerät ${c.dev}`;
+    case 'wait': return `${c.time} s`;
+    case 'group': return c.mode === 'all' ? 'alle zugleich' : 'der Reihe nach';
+    case 'start': case 'goto': return ref(c.target);
+    default: return '';
+  }
+}
+export const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(1).padStart(4, '0')}`; };
+// Fortschritt eines laufenden Cues, zwischen zwei Meldungen hochgerechnet
+export function progress(a) {
+  const el = a.el + (performance.now() - Q.at) / 1000;
+  if (a.state === 'pre') return {pre: true, el, total: a.pre, frac: a.pre > 0 ? Math.min(1, el / a.pre) : 1};
+  return {pre: false, el, total: a.dur, frac: a.dur > 0 ? Math.min(1, el / a.dur) : 0, open: a.dur < 0};
+}
+
+// ---------- Haupt- und Backup-Rechner: Bedienplätze wechseln von selbst zum Rechner, der die Show fährt
+let lostAt = 0, probing = false;
+const hop = base => { location.href = base + location.pathname + location.search + (S.pin ? '#pin=' + encodeURIComponent(S.pin) : ''); };
+async function probe() {
+  if (S.connected || probing || !Q.state.peers.length) return;
+  if (performance.now() - lostAt < 3000) return;
+  probing = true;
+  for (const base of Q.state.peers) {
+    try {
+      const c = await (await fetch(base + '/cfg', {signal: AbortSignal.timeout(1500)})).json();
+      if (!c.standby && !S.connected) return hop(base);
+    } catch (e) {}
+  }
+  probing = false;
+}
+on('conn', () => { if (!S.connected && !lostAt) lostAt = performance.now(); if (S.connected) lostAt = 0; });
+setInterval(probe, 1000);
+export const otherMachine = () => Q.state.peers[0] && hop(Q.state.peers[0]);

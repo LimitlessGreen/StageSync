@@ -1,0 +1,10 @@
+{
+  "enabled": false,
+  "group": "236.10.10.10",
+  "port": 56565,
+  "rate": 30,
+  "trackers": {"1": 1, "2": 2, "3": 3},
+  "origin": [0, 0],
+  "scale": [1, 1],
+  "rotate_deg": 0
+}

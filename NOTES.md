@@ -91,3 +91,85 @@ Rückkanal: /status, Pegel-Meter → Cue-Software
   (Delay-Linie sonst ~60 ms zu früh), Mikros haben eigene Matrix und umgehen sie
 - Kopfhörer-Vorschau: tools/binaural.py (vereinfacht, ohne HRTF) → renders/test_hafen_binaural_*.wav
 - Nächste Schritte: Anhören/Feedback, echte Samples, PSN-Eingang, Faltungshall + Raumsimulation, Latenz am WING messen
+
+## Live-Pult v0.2 (2026-11-08)
+- Wunsch: volle Live-Kontrolle per UI, Test-Stimme raus (klang furchtbar) → src_voice gelöscht
+- ./start.sh startet JACK (Dummy-Takt) + Engine + Brücke; Pult http://localhost:8080 (Details engine/README.md)
+- WSL: JACK kann nicht direkt auf WSLg-Pulse (kein mmap, alsa_out crasht) → eigene Brücke tools/jack2pulse.py (pacat, ~60 ms, nur Vorschau)
+- Neue Szenen: seefahrt, salon (scenes/)
+- Getestet: Headless-Browser (Szene laden, Trigger, Fader, Ziehen, Objekt anlegen), Pegel kommen an
+- Offen: Klangqualität der Synth-Platzhalter → echte Samples; Pult-Szenen speichern; MIDI-Fader; WING statt Dummy
+
+## Dampflok v0.3 (2026-11-08)
+- Synthetische Lok mit Bedienung im Pult (Regler, Füllung, Bremse, Soll-Tempo, Physik, Strecke, Hähne, Ventil, Injektor, Pfeife/Leertaste)
+- Vorgehen wie Spiele (Open Rails/TSW): schlaggenau pro Radumdrehung, Schichten nach Zustand; Samples austauschbar (samples/loco/chuff/)
+- Test: 0 → 23,5 km/h in 26 s (danach Zugkraft erhöht), Bremsen ok, CPU ~6 %, keine NaN/Übersteuerung; Spektrogramm plausibel
+- Nächster Qualitätssprung: echte Einzelschläge (Freesound schneiden / Museumsbahn-Aufnahmetag); Anfahrt-Schläge gesondert
+
+## v0.4 (2026-11-10): Aufnahmen statt Synthese, Breite, Szenen-Dateien
+- Rechner ist jetzt natives Ubuntu (PipeWire): start.sh nutzt pw-jack, keine WSL-Brücke mehr (tools/jack2pulse.py ist überflüssig)
+- Klangbibliothek + Import (tools/soundlib.py, Upload im Pult), Modi loop/textur/scatter/oneshot; tools/fetch_commons.py für freie Aufnahmen
+- Engine: Breite je Objekt (4 dekorrelierte Teilquellen), Laufzeit je Lautsprecher von der Quelle aus statt fester Bühnenausrichtung,
+  Hall-Anteil wächst mit Entfernung, Sub-Ausgang, Filter/Tonhöhe je Objekt, Lautsprecher-Test/Trim/Stumm, Layout aus config/layout.json,
+  Szenen speichern/laden als JSON
+- Startmaterial (Wikimedia Commons, nur zum Ausprobieren, Qualität gemischt): Brandung, Möwen, Raddampfer-Pfeife, Lokpfeife P8
+- Offen: gutes Quellmaterial (Freesound/Sonniss/eigene Aufnahmen), Abhören und Feinabstimmung, PSN, Faltungshall, Cue-Anbindung testen
+
+## v0.5 (2026-11-10): Show-Betrieb
+- Abläufe (aufgezeichnete Steuerbewegungen, /seq/run), Sicherung + automatischer Neustart mit Wiederherstellen, Mitschnitt,
+  MIDI-Fader, PSN-Tracking (tools/psn.py), Layout-Editor im Pult, Sperre, PIN/Netzfreigabe (engine/show.scd, tools/bridge.py)
+- Freesound-Anbindung (tools/fetch_freesound.py, Schlüssel in config/freesound.key – nicht in Git); Startbibliothek geladen
+- KI-Geräusche: kaggle/gen/main.py (Stable Audio 3 Small SFX, Rückfall Stable Audio Open 1.0; GPU T4 – TPU geht dafür nicht) + tools/ai_sounds.sh;
+  braucht Hugging-Face-Token (Modell ist zugangsbeschränkt, Lizenz: Stability Community, kommerziell bis 1 Mio. $ Umsatz).
+  TangoFlux wäre ohne Token nutzbar, ist aber nur für nicht-kommerzielle Forschung lizenziert → nicht für die Aufführung
+- Offen: Faltungshall/frühe Reflexionen, PSN gegen OpenFollow, Latenz am WING, Abhören und Aussortieren der Bibliothek
+
+## v0.6 (2026-11-11): neue Oberfläche, Steuergraph, Timeline, VST3, Geräte, Eingänge
+- Pult neu (ui/index.html, ui/app.css, ui/js/*): Symbolleiste + Inspektor statt langer Seitenleiste, Bühne/Graph/geteilt, Timeline unten;
+  altes Pult bleibt unter /classic.html
+- Engine: engine/control.scd (Steuergraph + Schleife, 30 Hz), engine/fx.scd + fx_vst.scd (VST3 über VSTPlugin), externe Eingänge `in:n`,
+  Hall-Werte einzeln stellbar + eigene Presets (config/rooms.json), Layout mit Zonen, Positionsänderungen live (/layout/reload)
+- Brücke: tools/audio_io.py (Geräte/Eingänge über PipeWire oder JACK, config/audio.json), /layout, /audio, /cfg; start.sh verkabelt nicht mehr selbst
+- Getestet (stumme Zweitinstanz, Headless-Browser): Szene laden, Objekt ziehen, Bewegungen + Griffe, Kurven zeichnen, Knoten verbinden,
+  Lautsprecher live verschieben, Eingang als Objekt, Szene mit Graph speichern/laden
+- Offen: VST3 mit installierter Erweiterung testen (Laden, Fenster, Zustand speichern); Geräte-Umschaltung mit Ton abhören;
+  freies Audio-Routing im Graph (Quelle → Effekt → Objekt als Knoten) – bisher feste Kette je Objekt; Bewegung aufzeichnen → Pfad;
+  Objekte umbenennen/duplizieren; Mehrfachauswahl
+
+## v0.7 (2026-11-11): Ton-Routing im Graph
+- Graph hat jetzt Ton-Anschlüsse (Ein-/Ausgang je Objekt und Knoten): Effekte (VST3), Hall, Echo, Filter/Pegel als Knoten;
+  Ziele Raumhall und „Lautsprecher diffus“ (engine/audiograph.scd, Stereo-Busse, Reihenfolge topologisch, Umbau nur bei Strukturänderung)
+- Getestet: zweite Engine-Instanz (Insert, Hall → diffus, LFO auf Nachhall, Szene speichern/laden), Pult headless (Verbinden, Schleife/Typ abgelehnt)
+- Offen: VST-Knoten mit echtem Plugin; Anhören; ggf. Sends mit eigenem Pegel je Verbindung
+
+## Big Ben (2026-11-11) – engine/bigben.scd
+- Synthetisch (Modalsynthese): Viertelglocken G#4 F#4 E4 B3 + Große Glocke E3, Westminster-Folgen, Stundenschläge alle 4,6 s
+- Quelle „Big Ben (synth.)“ im Pult; Inspektor: Anlass wählen (Jetzt, Viertel/Halb/Dreiviertel/Voll, Foggs Abreise/Rückkehr 20:45,
+  Mittag, Mitternacht, Uhr läuft ab Showzeit, Totengeläut, Einzelschlag, Glockenprobe), Gedämpft, Tempo, Läuten/Stopp
+- Test: engine/test_bigben.scd → renders/test_bigben.wav (trocken, mono). Offen: Abhören, Zustand wird noch nicht in Szenen gespeichert
+
+### Big Ben v3 (2026-11-11) – Glockenmodell aus der Aufnahme
+- `tools/bigben_model.py [--plot]` analysiert Freesound 833107 (CC0, sehr sauber, 37 s freier Ausklang): Teiltöne je Glocke
+  (Frequenz, Pegel, Abklingzeit, Schwebungspaare) → `engine/bigben_model.scd`, `engine/data/bigben_model.json/.png`,
+  Einzelschläge `samples/bigben/b0…4.wav` (voller Ausklang 25–37 s) und Anschlag-Reste `r0…4.wav`
+- Klangarten: **sampler** (Einzelschläge überlagern sich, nichts abgeschnitten; Standard), **hybrid** (echter Hammerschlag +
+  Modalsynthese), **synth** (nur Modalsynthese). Alle drei sind je Glocke auf ±1 dB pegelgleich
+- Schlagabstände wie gemessen (ungleichmäßiges Schlagwerk), 10,2 s Pause vor dem ersten Stundenschlag, Stundenschläge alle 4,2 s
+  (`~bb.ioi / hourGap / hourBeat` in bigben.scd; Tempo-Regler skaliert alles)
+- Neu: `damp` (anhalten + abdämpfen), `strike <glocke>` (Einzelglocke); Engine meldet jeden Schlag als `/bigben/strike`
+- Pult: Big-Ben-Karte neu (Glocken-Tasten leuchten beim Schlag, ¼ ½ ¾ Voll, Anlässe als Chips, Vorschau mit Dauer, Klangart)
+- Ersetzt: bigben_measured.scd, bigben_samples.scd, tools/bigben_slices.py (gelöscht); Stand davor: engine/bigben_v2.scd.bak
+- Test: `BB_MODE=sampler|hybrid|synth BB_OUT=… sclang engine/test_bigben.scd` → renders/test_bigben_<mode>.wav/.mp3
+- Offen: Abhören im Raum; Zustand wird noch nicht in Szenen gespeichert; gespeicherte Szenen mit mode hybrid bleiben hybrid
+
+## v0.8 (2026-11-12): Showrunner – Cue-Liste nach QLab-Vorbild
+- Ziel geändert: die bisherige eigene Cue-Software entfällt, das Pult wird selbst zur Show-Steuerung (Details: engine/README.md → Showrunner)
+- Neu: tools/cues.py (Cue-Liste, Abspielen, Show-Dateien shows/), tools/showio.py (OSC-Ziele, grandMA3 per OSC-Kommandozeile, MIDI, MSC,
+  OSC-Fernsteuerung, MIDI-Timecode-Eingang), Ansicht „Cues“ (ui/js/cues.js, showcore.js), Handy-/Tablet-Ansichten (ui/remote.html),
+  Backup-Rechner im Mitlauf mit automatischer Übernahme (bridge.py, start.sh --backup, tools/sync_backup.sh)
+- Engine: `/cue/add` (Audio-Cue), `/panic <fade> 1` lässt die Mikroports offen; „Alles aus“ im Pult nutzt das jetzt
+- Licht: kein eigenes DMX – die MA3 wird nur angewiesen (Go+, Goto Cue, Macro …)
+- Getestet: tools/test_show.py; zwei stumme Instanzen (Haupt + Backup) mit Headless-Browser: Cues anlegen, GO, MA3-Attrappe empfängt
+  `/gma3/cmd`, Backup spielt dieselben Objekte, Handy-GO, Ausfall der Haupt-Brücke → Backup aktiv, Handy wechselt nach 5 s
+- Nicht getestet: echte MA3, echte MIDI-Hardware, zwei getrennte Rechner im Netz, Hören
+

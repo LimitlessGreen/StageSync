@@ -1,11 +1,11 @@
-// Headless-Test: bootet Server, lädt Engine, spielt Ablauf per OSC, nimmt 14 Kanäle auf
+// Headless-Test: bootet Server, lädt Engine, spielt Ablauf per OSC, nimmt alle Lautsprecherkanäle auf
 (
-s.options.numOutputBusChannels = 14;
+s.options.numOutputBusChannels = 24;
 s.options.numInputBusChannels = 12;
 s.options.sampleRate = 48000;
 s.options.blockSize = 64;
 s.options.protocol = \tcp;   // UDP verlor beim Laden SynthDefs (WSL) – TCP ist zuverlässig
-s.options.memSize = 2 ** 17;
+s.options.memSize = 2 ** 19;   // 512 MB: Laufzeit-Speicher je Objekt ~2 MB
 s.recHeaderFormat = "wav";
 s.recSampleFormat = "float";
 s.waitForBoot {
@@ -14,15 +14,15 @@ s.waitForBoot {
 	s.sync;
 	~engineInit.();
 	s.sync;
-	s.record("../renders/test_hafen_14ch.wav".resolveRelative, numChannels: 14);
+	s.record("../renders/test_hafen_14ch.wav".resolveRelative, numChannels: ~nSpk);
 	1.wait;
 	n.sendMsg("/room/preset", "open");
 	n.sendMsg("/scene/load", "hafen", 2);
-	n.sendMsg("/mic/1/on", -1);
-	n.sendMsg("/mic/1/pos", -8, -3);
+	// (Test-Stimme entfernt)
+	
 	4.wait;  n.sendMsg("/obj/glocke/trigger");
 	3.wait;  n.sendMsg("/obj/horn/trigger");
-	3.wait;  n.sendMsg("/mic/1/move", 8, -4, 8);                 // Darsteller geht über die Bühne
+	3.wait;  
 	         n.sendMsg("/obj/dampfer/move", 20, -35, 18);        // Dampfer läuft ein
 	         n.sendMsg("/obj/dampfer/density", 0.8);
 	10.wait; n.sendMsg("/obj/moewen1/density", 1.0);

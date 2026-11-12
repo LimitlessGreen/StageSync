@@ -1,0 +1,101 @@
+# Fusionsplan: StageSync + Soundscape-Pult + Website-Player
+
+Stand: 2026-11-12. Ziel: eine Show-Software nach QLab-Vorbild mit eingebetteter Raumklang-Engine,
+Bedienplatz und Handy-App im StageSync-Design, und abspielbaren Soundscapes im Mitgliederbereich der Website.
+
+## Ausgangslage
+
+| Projekt | Ort | Bringt ein | Problem |
+|---|---|---|---|
+| Soundscape-Pult | `BIRD-Workspace/experiments/soundscape-80tage` | Raumklang-Engine (SuperCollider), Mikro-Matrix, Tracking (PSN), Hall, VST3, Steuer- und Ton-Graph, Timeline, Lok, Big Ben, Showrunner (Cues, MA3, MIDI, MSC, MTC, Backup) | Logik in sclang + Python, läuft nicht im Browser; nie an echter Hardware gehört |
+| StageSync | `Website-Theater/Companion-App` (GitHub `LimitlessGreen/StageSync`) | Flutter-App mit Design-System, Sitzungen/Rollen, Medien-Sync, Talkback, Clip-Grid/APC Mini, Go-Server | Backend insgesamt nicht vertrauenswürdig (Ton, Synchronität, Stabilität, Codequalität) |
+| Website | GitHub `Schlossparktheater-Altrossthal/Website` | Mitgliederbereich (Next.js 16, Prisma, Socket.io), Rechte, Audio-Player für Memos | lokale Kopie auf der Windows-Partition veraltet (Payload-Zweig vom Mai, 1019 Commits zurück) |
+
+## Entscheidungen (2026-11-12)
+
+- **Website-Zweck**: zu Hause anhören/üben und Proben ohne Technik. Keine Fernbedienung der Show über die Website.
+- **Browser-Player**: echte Engine im Browser (SuperSonic = scsynth als WebAssembly), damit die Soundscapes dort genauso
+  generativ und variabel sind wie in der Show. Ausweichweg, falls die Machbarkeitsprobe scheitert: Einzelklänge + Regeln
+  mit Web Audio.
+- **Kern-Sprache**: Rust. Ein Kern für Show-Rechner (nativ), Browser (WebAssembly) und Flutter-App.
+- **Go-Server wird abgelöst**, nicht repariert. Übernommen werden Design-System, Bildschirme und Protokoll-Ideen.
+- **Verteilte, synchrone Wiedergabe entfällt.** In der Show spielt ein Rechner an der PA. Es bleiben: Backup-Rechner im
+  Mitlauf (Kabel) und eigenständige Player (Handy/Laptop spielen ein Export-Paket für sich).
+- **Bleibt aus StageSync**: Talkback, Clip-Grid/APC Mini, schlanke Sitzungen/Rollen (GO-Fernbedienung, Inspizienz, Mischer).
+- **Handy-App**: GO-Fernbedienung, Inspizienz (nur lesen), Mischer, Soundscape-Player (auch ohne Netz).
+- **Show-Rechner-OS offen** → Kern und Server für Linux und Windows bauen.
+- **Termin**: Frühjahr 2027 zuverlässig in einer Probe. Bis zur Ablösung bleibt das jetzige Pult das lauffähige System
+  und wird nicht umgebaut.
+
+## Architektur
+
+```
+                 ┌──────────────── Oberflächen ────────────────┐
+                 │ Flutter: Bedienplatz, Handy-App             │
+                 │ Website: Player im Mitgliederbereich (Next) │
+                 └──────────────┬──────────────────────────────┘
+                                │ Befehle / Zustand
+   ┌────────────────────────────┴───────────────────────────┐
+   │ Rust-Server (nur Show-Betrieb)                         │
+   │ Sitzungen/Rollen · Medien · MA3/MIDI/MSC/MTC · Backup  │
+   │ Talkback · Geräte/Verkabelung                          │
+   └────────────────────────────┬───────────────────────────┘
+   ┌────────────────────────────┴───────────────────────────┐
+   │ Rust-Kern (nativ + WebAssembly, ohne Ein-/Ausgabe)     │
+   │ Show-Format · Szenen · Zufall/Dichte · Bewegungen      │
+   │ Lok-Physik · Big-Ben-Schlagwerk · Steuergraph          │
+   │ Cue-Maschine · Clip-Grid                               │
+   └────────────────────────────┬───────────────────────────┘
+                                │ OSC (scsynth-Befehle)
+   ┌────────────────────────────┴───────────────────────────┐
+   │ scsynth: nativ (JACK/ASIO) | SuperSonic (AudioWorklet) │
+   │ dieselben .scsyndef-Dateien, zur Bauzeit erzeugt       │
+   └────────────────────────────────────────────────────────┘
+```
+
+Grundsätze:
+- Der Kern rechnet nur und gibt OSC-Pakete mit Zeitstempel aus; er kennt weder Netz noch Dateien noch Uhr. Dadurch ist er
+  im Browser lauffähig und ohne Ton testbar (gleiche Eingabe + gleicher Zufalls-Startwert = gleiche Ausgabe).
+- sclang bleibt nur als Bauwerkzeug für die Klangdefinitionen, nicht mehr zur Laufzeit.
+- Ton läuft immer in einem eigenen Prozess (scsynth); stürzt Server oder Oberfläche ab, klingt die Szene weiter.
+- Mikroports gehen nie durch Rust-Code im Netzpfad, nur durch scsynth. Spätere Module (Feedback-Unterdrücker) sind
+  Bausteine im Mikro-Kanalzug der Engine, als SuperCollider-Erweiterung oder Rust-Plugin.
+- Export-Paket für Website/Handy: Show-Ausschnitt (Szenen, Regeln, freigegebene Regler) + Klänge (Opus) + Klangdefinitionen.
+
+Unterschiede im Browser: keine VST3-Plugins, keine Mikroports, kein Tracking; Ausgabe Stereo/Kopfhörer statt
+Lautsprecher-Layout. SuperSonic braucht COOP/COEP-Header (auf die Player-Route begrenzen). scsynth ist GPL-3 → für die
+im Browser ausgelieferte Engine muss das zur Website-Lizenz passen (vor Schritt 5 klären).
+
+## Ablage
+
+Monorepo unter StageSync:
+```
+engine/     SuperCollider-Klangdefinitionen + Bauskript  (aus soundscape-80tage/engine)
+core/       Rust-Kern (Bibliothek, nativ + wasm)
+server/     Rust-Server
+app/        Flutter-App (aus theatre_companion_app, ohne altes Backend)
+web/        Player-Paket für die Website (wasm + TypeScript), wird im Website-Repo eingebunden
+tools/      Python-Werkzeuge (Klänge holen, Analyse, KI-Geräusche) – bleiben Python
+legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
+```
+
+## Schritte
+
+1. **Sichern** – Soundscape committen (ohne Schlüssel, Samples, Renders), StageSync pushen, Website frisch klonen.
+2. **Machbarkeitsprobe** – Hafen-Szene mit Rust-Kern: einmal nativ gegen scsynth, einmal im Browser gegen SuperSonic.
+   Bestanden, wenn beide aus derselben Szenendatei und denselben .scsyndef hörbar dasselbe spielen und ein Regler
+   (z. B. Möwen-Dichte) live wirkt. Zu klären dabei: welche UGens SuperSonic kann, Samples laden, CPU im Browser.
+3. **Kern** – Show-Format (ein Schema für beide Cue-Modelle), Szenen/Generatoren aus sclang portieren (samples, control,
+   loco, bigben, audiograph), Cue-Maschine aus `tools/cues.py`; Vergleichstests gegen das alte Pult.
+4. **Server + Bedienplatz** – Rust-Server, Flutter-App daran, Show-Ein-/Ausgänge (MA3, MIDI, MSC, MTC), Backup, Editor
+   (Bühne/Graph/Timeline) zunächst als Webansicht, dann im Flutter-Design.
+5. **Website-Player + Handy-App** – Export-Paket, Player-Seite mit Rechten, Handy-Rollen.
+6. **Danach** – Talkback, Clip-Grid, Feedback-Unterdrücker, Faltungshall.
+
+## Offen
+
+- Lizenzfrage GPL-3 im Browser gegen die Website-Lizenz.
+- Lokaler Payload-Zweig der Website: aufgegeben?
+- Handy-Player: SuperSonic in einer Webansicht oder scsynth nativ für Android/iOS.
+- Rust-Fassungen von SuperCollider (Clausters, Hadron) sind Drittprojekte ohne Bedeutung für jetzt; die OSC-Grenze
+  hält den Austausch der Engine offen.

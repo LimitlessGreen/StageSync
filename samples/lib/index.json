@@ -1,0 +1,1222 @@
+{
+ "sounds": {
+  "brandung_strand": {
+   "name": "Brandung Strand",
+   "mode": "loop",
+   "files": [
+    "brandung_strand/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 17.8,
+   "stamp": 1794332704,
+   "origin": [
+    "Sea_waves.wav"
+   ],
+   "license": "CC BY-SA 4.0",
+   "author": "Ganesh Mohan T",
+   "source": "https://commons.wikimedia.org/wiki/File:Sea_waves.wav"
+  },
+  "moewen": {
+   "name": "Möwen",
+   "mode": "scatter",
+   "files": [
+    "moewen/01.wav",
+    "moewen/02.wav",
+    "moewen/03.wav",
+    "moewen/04.wav",
+    "moewen/05.wav",
+    "moewen/06.wav",
+    "moewen/07.wav",
+    "moewen/08.wav",
+    "moewen/09.wav",
+    "moewen/10.wav",
+    "moewen/11.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 10.7,
+   "stamp": 1794332713,
+   "origin": [
+    "Gull_1.ogg"
+   ],
+   "license": "Public domain",
+   "author": "avphillips",
+   "source": "https://commons.wikimedia.org/wiki/File:Gull_1.ogg"
+  },
+  "dampfpfeife_raddampfer": {
+   "name": "Dampfpfeife Raddampfer",
+   "mode": "oneshot",
+   "files": [
+    "dampfpfeife_raddampfer/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 7.7,
+   "stamp": 1794332721,
+   "origin": [
+    "2022-07-18_KaiserWilhelmPfeife.wav"
+   ],
+   "license": "CC BY-SA 4.0",
+   "author": "Michael32710",
+   "source": "https://commons.wikimedia.org/wiki/File:2022-07-18_KaiserWilhelmPfeife.wav"
+  },
+  "lokpfeife_p8": {
+   "name": "Lokpfeife P8",
+   "mode": "oneshot",
+   "files": [
+    "lokpfeife_p8/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 7.1,
+   "stamp": 1794332730,
+   "origin": [
+    "WWS_SteamWhistle.ogg"
+   ],
+   "license": "CC BY 4.0",
+   "author": "Work With Sounds / Konrad Gutkowski",
+   "source": "https://commons.wikimedia.org/wiki/File:WWS_SteamWhistle.ogg"
+  },
+  "brandung_textur": {
+   "name": "Brandung Textur",
+   "mode": "textur",
+   "files": [
+    "brandung_textur/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 20.8,
+   "stamp": 1794332739,
+   "origin": [
+    "Sea_waves.wav"
+   ],
+   "license": "CC BY-SA 4.0",
+   "author": "Ganesh Mohan T",
+   "source": "https://commons.wikimedia.org/wiki/File:Sea_waves.wav"
+  },
+  "hafen_atmo": {
+   "name": "Hafen Atmo",
+   "mode": "loop",
+   "files": [
+    "hafen_atmo/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 87.0,
+   "stamp": 1794339441,
+   "origin": [
+    "freesound_561815.ogg"
+   ],
+   "license": "CC0",
+   "author": "Kinoton",
+   "source": "https://freesound.org/people/Kinoton/sounds/561815/"
+  },
+  "holzschiff_auf_see": {
+   "name": "Holzschiff auf See",
+   "mode": "loop",
+   "files": [
+    "holzschiff_auf_see/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 87.0,
+   "stamp": 1794339512,
+   "origin": [
+    "freesound_91072.ogg"
+   ],
+   "license": "CC BY 4.0",
+   "author": "LXX.70",
+   "source": "https://freesound.org/people/LXX.70/sounds/91072/"
+  },
+  "raddampfer_maschine": {
+   "name": "Raddampfer Maschine",
+   "mode": "loop",
+   "files": [
+    "raddampfer_maschine/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 87.0,
+   "stamp": 1794339604,
+   "origin": [
+    "freesound_509117.ogg"
+   ],
+   "license": "CC0",
+   "author": "wlabarron",
+   "source": "https://freesound.org/people/wlabarron/sounds/509117/"
+  },
+  "raddampfer_legt_ab": {
+   "name": "Raddampfer legt ab",
+   "mode": "oneshot",
+   "files": [
+    "raddampfer_legt_ab/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 48.6,
+   "stamp": 1794339620,
+   "origin": [
+    "freesound_481793.ogg"
+   ],
+   "license": "CC0",
+   "author": "neilraouf",
+   "source": "https://freesound.org/people/neilraouf/sounds/481793/"
+  },
+  "dampfzug_vorbeifahrt": {
+   "name": "Dampfzug Vorbeifahrt",
+   "mode": "oneshot",
+   "files": [
+    "dampfzug_vorbeifahrt/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 108.4,
+   "stamp": 1794339652,
+   "origin": [
+    "freesound_470646.ogg"
+   ],
+   "license": "CC0",
+   "author": "ralph.whitehead",
+   "source": "https://freesound.org/people/ralph.whitehead/sounds/470646/"
+  },
+  "pferde_kopfsteinpflaster": {
+   "name": "Pferde Kopfsteinpflaster",
+   "mode": "loop",
+   "files": [
+    "pferde_kopfsteinpflaster/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 64.9,
+   "stamp": 1794339671,
+   "origin": [
+    "freesound_549882.ogg"
+   ],
+   "license": "CC0",
+   "author": "guynoland",
+   "source": "https://freesound.org/people/guynoland/sounds/549882/"
+  },
+  "restaurant_gemurmel": {
+   "name": "Restaurant Gemurmel",
+   "mode": "loop",
+   "files": [
+    "restaurant_gemurmel/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 87.0,
+   "stamp": 1794339745,
+   "origin": [
+    "freesound_455727.ogg"
+   ],
+   "license": "CC0",
+   "author": "kyles",
+   "source": "https://freesound.org/people/kyles/sounds/455727/"
+  },
+  "schiffsglocke_fuenf_glasen": {
+   "name": "Schiffsglocke fünf Glasen",
+   "mode": "oneshot",
+   "files": [
+    "schiffsglocke_fuenf_glasen/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 8.7,
+   "stamp": 1794339749,
+   "origin": [
+    "freesound_77693.ogg"
+   ],
+   "license": "CC BY 4.0",
+   "author": "Benboncan",
+   "source": "https://freesound.org/people/Benboncan/sounds/77693/"
+  },
+  "moewen_einzelrufe": {
+   "name": "Möwen Einzelrufe",
+   "mode": "scatter",
+   "files": [
+    "moewen_einzelrufe/01.wav",
+    "moewen_einzelrufe/02.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 2.1,
+   "stamp": 1794339751,
+   "origin": [
+    "freesound_836859.ogg",
+    "freesound_861350.ogg"
+   ],
+   "license": "CC0",
+   "author": "TheKingOfGeeks360",
+   "source": "https://freesound.org/people/TheKingOfGeeks360/sounds/836859/ https://freesound.org/people/TheKingOfGeeks360/sounds/861350/"
+  },
+  "dschungel_nacht_indien": {
+   "name": "Dschungel Nacht Indien",
+   "mode": "loop",
+   "files": [
+    "dschungel_nacht_indien/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 59.2,
+   "stamp": 1794339765,
+   "origin": [
+    "freesound_417872.ogg"
+   ],
+   "license": "CC0",
+   "author": "Agim",
+   "source": "https://freesound.org/people/Agim/sounds/417872/"
+  },
+  "elefant": {
+   "name": "Elefant",
+   "mode": "oneshot",
+   "files": [
+    "elefant/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 7.8,
+   "stamp": 1794339768,
+   "origin": [
+    "freesound_819668.ogg"
+   ],
+   "license": "CC0",
+   "author": "ikbenraar",
+   "source": "https://freesound.org/people/ikbenraar/sounds/819668/"
+  },
+  "praerie_morgen": {
+   "name": "Prärie Morgen",
+   "mode": "loop",
+   "files": [
+    "praerie_morgen/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 87.0,
+   "stamp": 1794339834,
+   "origin": [
+    "freesound_503209.ogg"
+   ],
+   "license": "CC0",
+   "author": "Danjocross",
+   "source": "https://freesound.org/people/Danjocross/sounds/503209/"
+  },
+  "basar_abend": {
+   "name": "Basar Abend",
+   "mode": "loop",
+   "files": [
+    "basar_abend/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 87.0,
+   "stamp": 1794339873,
+   "origin": [
+    "freesound_819223.ogg"
+   ],
+   "license": "CC0",
+   "author": "sounds_from_palestine",
+   "source": "https://freesound.org/people/sounds_from_palestine/sounds/819223/"
+  },
+  "kaminfeuer": {
+   "name": "Kaminfeuer",
+   "mode": "loop",
+   "files": [
+    "kaminfeuer/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 55.3,
+   "stamp": 1794339893,
+   "origin": [
+    "freesound_679405.ogg"
+   ],
+   "license": "CC0",
+   "author": "Poulpy2.0",
+   "source": "https://freesound.org/people/Poulpy2.0/sounds/679405/"
+  },
+  "schiffsknarren": {
+   "name": "Schiffsknarren",
+   "mode": "scatter",
+   "files": [
+    "schiffsknarren/01.wav",
+    "schiffsknarren/02.wav",
+    "schiffsknarren/03.wav",
+    "schiffsknarren/04.wav",
+    "schiffsknarren/05.wav",
+    "schiffsknarren/06.wav",
+    "schiffsknarren/07.wav",
+    "schiffsknarren/08.wav",
+    "schiffsknarren/09.wav",
+    "schiffsknarren/10.wav",
+    "schiffsknarren/11.wav",
+    "schiffsknarren/12.wav",
+    "schiffsknarren/13.wav",
+    "schiffsknarren/14.wav",
+    "schiffsknarren/15.wav",
+    "schiffsknarren/16.wav",
+    "schiffsknarren/17.wav",
+    "schiffsknarren/18.wav",
+    "schiffsknarren/19.wav",
+    "schiffsknarren/20.wav",
+    "schiffsknarren/21.wav",
+    "schiffsknarren/22.wav",
+    "schiffsknarren/23.wav",
+    "schiffsknarren/24.wav",
+    "schiffsknarren/25.wav",
+    "schiffsknarren/26.wav",
+    "schiffsknarren/27.wav",
+    "schiffsknarren/28.wav",
+    "schiffsknarren/29.wav",
+    "schiffsknarren/30.wav",
+    "schiffsknarren/31.wav",
+    "schiffsknarren/32.wav",
+    "schiffsknarren/33.wav",
+    "schiffsknarren/34.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 67.4,
+   "stamp": 1794339919,
+   "origin": [
+    "freesound_452104.ogg"
+   ],
+   "license": "CC0",
+   "author": "kyles",
+   "source": "https://freesound.org/people/kyles/sounds/452104/"
+  },
+  "lok_auspuffschlag": {
+   "name": "Lok Auspuffschlag",
+   "mode": "oneshot",
+   "files": [
+    "lok_auspuffschlag/01.wav"
+   ],
+   "channels": 2,
+   "gain_db": 0.0,
+   "seconds": 0.7,
+   "stamp": 1794339921,
+   "origin": [
+    "freesound_623817.ogg"
+   ],
+   "license": "CC0",
+   "author": "birdOfTheNorth",
+   "source": "https://freesound.org/people/birdOfTheNorth/sounds/623817/"
+  },
+  "ki_hafen_kai_1": {
+   "name": "KI hafen kai 1",
+   "mode": "loop",
+   "files": [
+    "ki_hafen_kai_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.4,
+   "stamp": 1794351583,
+   "origin": [
+    "hafen_kai_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Busy 19th century harbour quay ambience, wooden ships creaking at moorings, ropes, distant shouting dock workers, water lapping against stone, seagulls far away, field recording, no music, no engines"
+  },
+  "ki_hafen_kai_2": {
+   "name": "KI hafen kai 2",
+   "mode": "loop",
+   "files": [
+    "ki_hafen_kai_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.7,
+   "stamp": 1794351583,
+   "origin": [
+    "hafen_kai_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Busy 19th century harbour quay ambience, wooden ships creaking at moorings, ropes, distant shouting dock workers, water lapping against stone, seagulls far away, field recording, no music, no engines"
+  },
+  "ki_hafen_kai_3": {
+   "name": "KI hafen kai 3",
+   "mode": "loop",
+   "files": [
+    "ki_hafen_kai_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.8,
+   "stamp": 1794351583,
+   "origin": [
+    "hafen_kai_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Busy 19th century harbour quay ambience, wooden ships creaking at moorings, ropes, distant shouting dock workers, water lapping against stone, seagulls far away, field recording, no music, no engines"
+  },
+  "ki_dampfer_maschinenraum_1": {
+   "name": "KI dampfer maschinenraum 1",
+   "mode": "loop",
+   "files": [
+    "ki_dampfer_maschinenraum_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.2,
+   "stamp": 1794351584,
+   "origin": [
+    "dampfer_maschinenraum_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Inside a paddle steamer engine room, slow heavy steam engine pistons thumping rhythmically, hissing steam, metal clanking, low rumble, field recording, no music"
+  },
+  "ki_dampfer_maschinenraum_2": {
+   "name": "KI dampfer maschinenraum 2",
+   "mode": "loop",
+   "files": [
+    "ki_dampfer_maschinenraum_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.8,
+   "stamp": 1794351584,
+   "origin": [
+    "dampfer_maschinenraum_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Inside a paddle steamer engine room, slow heavy steam engine pistons thumping rhythmically, hissing steam, metal clanking, low rumble, field recording, no music"
+  },
+  "ki_dampfer_maschinenraum_3": {
+   "name": "KI dampfer maschinenraum 3",
+   "mode": "loop",
+   "files": [
+    "ki_dampfer_maschinenraum_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.1,
+   "stamp": 1794351585,
+   "origin": [
+    "dampfer_maschinenraum_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Inside a paddle steamer engine room, slow heavy steam engine pistons thumping rhythmically, hissing steam, metal clanking, low rumble, field recording, no music"
+  },
+  "ki_schaufelrad_1": {
+   "name": "KI schaufelrad 1",
+   "mode": "loop",
+   "files": [
+    "ki_schaufelrad_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 36.1,
+   "stamp": 1794351585,
+   "origin": [
+    "schaufelrad_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Paddle wheel of a steamboat churning through water, rhythmic splashing, steady, close perspective, field recording, no music, no voices"
+  },
+  "ki_schaufelrad_2": {
+   "name": "KI schaufelrad 2",
+   "mode": "loop",
+   "files": [
+    "ki_schaufelrad_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 36.2,
+   "stamp": 1794351586,
+   "origin": [
+    "schaufelrad_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Paddle wheel of a steamboat churning through water, rhythmic splashing, steady, close perspective, field recording, no music, no voices"
+  },
+  "ki_schaufelrad_3": {
+   "name": "KI schaufelrad 3",
+   "mode": "loop",
+   "files": [
+    "ki_schaufelrad_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 36.5,
+   "stamp": 1794351586,
+   "origin": [
+    "schaufelrad_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Paddle wheel of a steamboat churning through water, rhythmic splashing, steady, close perspective, field recording, no music, no voices"
+  },
+  "ki_offene_see_wind_1": {
+   "name": "KI offene see wind 1",
+   "mode": "loop",
+   "files": [
+    "ki_offene_see_wind_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.7,
+   "stamp": 1794351586,
+   "origin": [
+    "offene_see_wind_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Open sea aboard a wooden sailing ship, wind in the rigging, sails flapping, hull creaking, waves against the bow, field recording, no music, no voices"
+  },
+  "ki_offene_see_wind_2": {
+   "name": "KI offene see wind 2",
+   "mode": "loop",
+   "files": [
+    "ki_offene_see_wind_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.8,
+   "stamp": 1794351587,
+   "origin": [
+    "offene_see_wind_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Open sea aboard a wooden sailing ship, wind in the rigging, sails flapping, hull creaking, waves against the bow, field recording, no music, no voices"
+  },
+  "ki_offene_see_wind_3": {
+   "name": "KI offene see wind 3",
+   "mode": "loop",
+   "files": [
+    "ki_offene_see_wind_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.5,
+   "stamp": 1794351587,
+   "origin": [
+    "offene_see_wind_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Open sea aboard a wooden sailing ship, wind in the rigging, sails flapping, hull creaking, waves against the bow, field recording, no music, no voices"
+  },
+  "ki_salon_gemurmel_1": {
+   "name": "KI salon gemurmel 1",
+   "mode": "loop",
+   "files": [
+    "ki_salon_gemurmel_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.4,
+   "stamp": 1794351588,
+   "origin": [
+    "salon_gemurmel_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Victorian gentlemen's club dining room, quiet murmur of male voices, cutlery and porcelain clinking, fireplace crackling, large wood panelled room, no music"
+  },
+  "ki_salon_gemurmel_2": {
+   "name": "KI salon gemurmel 2",
+   "mode": "loop",
+   "files": [
+    "ki_salon_gemurmel_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.2,
+   "stamp": 1794351588,
+   "origin": [
+    "salon_gemurmel_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Victorian gentlemen's club dining room, quiet murmur of male voices, cutlery and porcelain clinking, fireplace crackling, large wood panelled room, no music"
+  },
+  "ki_salon_gemurmel_3": {
+   "name": "KI salon gemurmel 3",
+   "mode": "loop",
+   "files": [
+    "ki_salon_gemurmel_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.3,
+   "stamp": 1794351589,
+   "origin": [
+    "salon_gemurmel_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Victorian gentlemen's club dining room, quiet murmur of male voices, cutlery and porcelain clinking, fireplace crackling, large wood panelled room, no music"
+  },
+  "ki_bahnhof_halle_1": {
+   "name": "KI bahnhof halle 1",
+   "mode": "loop",
+   "files": [
+    "ki_bahnhof_halle_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.2,
+   "stamp": 1794351589,
+   "origin": [
+    "bahnhof_halle_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Large 19th century railway station hall with iron and glass roof, echoing footsteps, distant crowd, steam hissing from an idle locomotive, porters calling, no announcements, no music"
+  },
+  "ki_bahnhof_halle_2": {
+   "name": "KI bahnhof halle 2",
+   "mode": "loop",
+   "files": [
+    "ki_bahnhof_halle_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.0,
+   "stamp": 1794351589,
+   "origin": [
+    "bahnhof_halle_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Large 19th century railway station hall with iron and glass roof, echoing footsteps, distant crowd, steam hissing from an idle locomotive, porters calling, no announcements, no music"
+  },
+  "ki_bahnhof_halle_3": {
+   "name": "KI bahnhof halle 3",
+   "mode": "loop",
+   "files": [
+    "ki_bahnhof_halle_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.1,
+   "stamp": 1794351590,
+   "origin": [
+    "bahnhof_halle_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Large 19th century railway station hall with iron and glass roof, echoing footsteps, distant crowd, steam hissing from an idle locomotive, porters calling, no announcements, no music"
+  },
+  "ki_basar_indien_1": {
+   "name": "KI basar indien 1",
+   "mode": "loop",
+   "files": [
+    "ki_basar_indien_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.4,
+   "stamp": 1794351590,
+   "origin": [
+    "basar_indien_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Crowded Indian bazaar street in the 19th century, many voices bargaining, hand bells, cart wheels on dirt, cows, no engines, no cars, no music"
+  },
+  "ki_basar_indien_2": {
+   "name": "KI basar indien 2",
+   "mode": "loop",
+   "files": [
+    "ki_basar_indien_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.8,
+   "stamp": 1794351591,
+   "origin": [
+    "basar_indien_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Crowded Indian bazaar street in the 19th century, many voices bargaining, hand bells, cart wheels on dirt, cows, no engines, no cars, no music"
+  },
+  "ki_basar_indien_3": {
+   "name": "KI basar indien 3",
+   "mode": "loop",
+   "files": [
+    "ki_basar_indien_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.9,
+   "stamp": 1794351591,
+   "origin": [
+    "basar_indien_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Crowded Indian bazaar street in the 19th century, many voices bargaining, hand bells, cart wheels on dirt, cows, no engines, no cars, no music"
+  },
+  "ki_dschungel_nacht_1": {
+   "name": "KI dschungel nacht 1",
+   "mode": "loop",
+   "files": [
+    "ki_dschungel_nacht_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.1,
+   "stamp": 1794351591,
+   "origin": [
+    "dschungel_nacht_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Indian jungle at night, crickets and cicadas, distant animal calls, soft wind in leaves, field recording, no music"
+  },
+  "ki_dschungel_nacht_2": {
+   "name": "KI dschungel nacht 2",
+   "mode": "loop",
+   "files": [
+    "ki_dschungel_nacht_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 40.8,
+   "stamp": 1794351592,
+   "origin": [
+    "dschungel_nacht_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Indian jungle at night, crickets and cicadas, distant animal calls, soft wind in leaves, field recording, no music"
+  },
+  "ki_dschungel_nacht_3": {
+   "name": "KI dschungel nacht 3",
+   "mode": "loop",
+   "files": [
+    "ki_dschungel_nacht_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.1,
+   "stamp": 1794351592,
+   "origin": [
+    "dschungel_nacht_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Indian jungle at night, crickets and cicadas, distant animal calls, soft wind in leaves, field recording, no music"
+  },
+  "ki_elefant_1": {
+   "name": "KI elefant 1",
+   "mode": "oneshot",
+   "files": [
+    "ki_elefant_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 7.4,
+   "stamp": 1794351592,
+   "origin": [
+    "elefant_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Single elephant trumpeting loudly, close, outdoor, no background"
+  },
+  "ki_elefant_2": {
+   "name": "KI elefant 2",
+   "mode": "oneshot",
+   "files": [
+    "ki_elefant_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 7.3,
+   "stamp": 1794351593,
+   "origin": [
+    "elefant_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Single elephant trumpeting loudly, close, outdoor, no background"
+  },
+  "ki_elefant_3": {
+   "name": "KI elefant 3",
+   "mode": "oneshot",
+   "files": [
+    "ki_elefant_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 7.6,
+   "stamp": 1794351593,
+   "origin": [
+    "elefant_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Single elephant trumpeting loudly, close, outdoor, no background"
+  },
+  "ki_pferdekutsche_1": {
+   "name": "KI pferdekutsche 1",
+   "mode": "loop",
+   "files": [
+    "ki_pferdekutsche_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 26.4,
+   "stamp": 1794351593,
+   "origin": [
+    "pferdekutsche_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Horse-drawn carriage driving on cobblestones, hooves clopping, wooden wheels rattling, harness jingling, steady pace, no voices, no music"
+  },
+  "ki_pferdekutsche_2": {
+   "name": "KI pferdekutsche 2",
+   "mode": "loop",
+   "files": [
+    "ki_pferdekutsche_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 26.4,
+   "stamp": 1794351594,
+   "origin": [
+    "pferdekutsche_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Horse-drawn carriage driving on cobblestones, hooves clopping, wooden wheels rattling, harness jingling, steady pace, no voices, no music"
+  },
+  "ki_pferdekutsche_3": {
+   "name": "KI pferdekutsche 3",
+   "mode": "loop",
+   "files": [
+    "ki_pferdekutsche_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 26.7,
+   "stamp": 1794351594,
+   "origin": [
+    "pferdekutsche_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Horse-drawn carriage driving on cobblestones, hooves clopping, wooden wheels rattling, harness jingling, steady pace, no voices, no music"
+  },
+  "ki_praerie_wind_1": {
+   "name": "KI praerie wind 1",
+   "mode": "loop",
+   "files": [
+    "ki_praerie_wind_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.8,
+   "stamp": 1794351594,
+   "origin": [
+    "praerie_wind_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Wide open American prairie, steady wind through tall grass, a telegraph wire humming faintly, very sparse, no music, no voices"
+  },
+  "ki_praerie_wind_2": {
+   "name": "KI praerie wind 2",
+   "mode": "loop",
+   "files": [
+    "ki_praerie_wind_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.2,
+   "stamp": 1794351595,
+   "origin": [
+    "praerie_wind_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Wide open American prairie, steady wind through tall grass, a telegraph wire humming faintly, very sparse, no music, no voices"
+  },
+  "ki_praerie_wind_3": {
+   "name": "KI praerie wind 3",
+   "mode": "loop",
+   "files": [
+    "ki_praerie_wind_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.3,
+   "stamp": 1794351595,
+   "origin": [
+    "praerie_wind_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Wide open American prairie, steady wind through tall grass, a telegraph wire humming faintly, very sparse, no music, no voices"
+  },
+  "ki_telegraf_1": {
+   "name": "KI telegraf 1",
+   "mode": "oneshot",
+   "files": [
+    "ki_telegraf_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 9.0,
+   "stamp": 1794351595,
+   "origin": [
+    "telegraf_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Old telegraph key clicking morse code, mechanical sounder, close microphone, quiet room"
+  },
+  "ki_telegraf_2": {
+   "name": "KI telegraf 2",
+   "mode": "oneshot",
+   "files": [
+    "ki_telegraf_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 9.4,
+   "stamp": 1794351596,
+   "origin": [
+    "telegraf_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Old telegraph key clicking morse code, mechanical sounder, close microphone, quiet room"
+  },
+  "ki_telegraf_3": {
+   "name": "KI telegraf 3",
+   "mode": "oneshot",
+   "files": [
+    "ki_telegraf_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 9.4,
+   "stamp": 1794351596,
+   "origin": [
+    "telegraf_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Old telegraph key clicking morse code, mechanical sounder, close microphone, quiet room"
+  },
+  "ki_schiffsglocke_1": {
+   "name": "KI schiffsglocke 1",
+   "mode": "oneshot",
+   "files": [
+    "ki_schiffsglocke_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 3.7,
+   "stamp": 1794351596,
+   "origin": [
+    "schiffsglocke_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Single brass ship's bell struck twice, clear ringing decay, outdoor, no background"
+  },
+  "ki_schiffsglocke_2": {
+   "name": "KI schiffsglocke 2",
+   "mode": "oneshot",
+   "files": [
+    "ki_schiffsglocke_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 3.5,
+   "stamp": 1794351596,
+   "origin": [
+    "schiffsglocke_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Single brass ship's bell struck twice, clear ringing decay, outdoor, no background"
+  },
+  "ki_schiffsglocke_3": {
+   "name": "KI schiffsglocke 3",
+   "mode": "oneshot",
+   "files": [
+    "ki_schiffsglocke_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 5.7,
+   "stamp": 1794351596,
+   "origin": [
+    "schiffsglocke_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Single brass ship's bell struck twice, clear ringing decay, outdoor, no background"
+  },
+  "ki_nebelhorn_dampfer_1": {
+   "name": "KI nebelhorn dampfer 1",
+   "mode": "oneshot",
+   "files": [
+    "ki_nebelhorn_dampfer_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 9.5,
+   "stamp": 1794351597,
+   "origin": [
+    "nebelhorn_dampfer_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Deep steamship whistle blast, long single tone, distant echo over water, no background"
+  },
+  "ki_nebelhorn_dampfer_2": {
+   "name": "KI nebelhorn dampfer 2",
+   "mode": "oneshot",
+   "files": [
+    "ki_nebelhorn_dampfer_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 9.8,
+   "stamp": 1794351597,
+   "origin": [
+    "nebelhorn_dampfer_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Deep steamship whistle blast, long single tone, distant echo over water, no background"
+  },
+  "ki_nebelhorn_dampfer_3": {
+   "name": "KI nebelhorn dampfer 3",
+   "mode": "oneshot",
+   "files": [
+    "ki_nebelhorn_dampfer_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 9.4,
+   "stamp": 1794351597,
+   "origin": [
+    "nebelhorn_dampfer_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Deep steamship whistle blast, long single tone, distant echo over water, no background"
+  },
+  "ki_kaminfeuer_1": {
+   "name": "KI kaminfeuer 1",
+   "mode": "loop",
+   "files": [
+    "ki_kaminfeuer_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 26.5,
+   "stamp": 1794351597,
+   "origin": [
+    "kaminfeuer_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Fireplace crackling in a quiet room, wood fire, close, no music, no voices"
+  },
+  "ki_kaminfeuer_2": {
+   "name": "KI kaminfeuer 2",
+   "mode": "loop",
+   "files": [
+    "ki_kaminfeuer_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 26.4,
+   "stamp": 1794351598,
+   "origin": [
+    "kaminfeuer_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Fireplace crackling in a quiet room, wood fire, close, no music, no voices"
+  },
+  "ki_kaminfeuer_3": {
+   "name": "KI kaminfeuer 3",
+   "mode": "loop",
+   "files": [
+    "ki_kaminfeuer_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 26.5,
+   "stamp": 1794351598,
+   "origin": [
+    "kaminfeuer_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Fireplace crackling in a quiet room, wood fire, close, no music, no voices"
+  },
+  "ki_schneesturm_1": {
+   "name": "KI schneesturm 1",
+   "mode": "loop",
+   "files": [
+    "ki_schneesturm_1/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.8,
+   "stamp": 1794351599,
+   "origin": [
+    "schneesturm_1.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Blizzard on an open plain, howling wind gusts, blowing snow, no music, no voices"
+  },
+  "ki_schneesturm_2": {
+   "name": "KI schneesturm 2",
+   "mode": "loop",
+   "files": [
+    "ki_schneesturm_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.2,
+   "stamp": 1794351599,
+   "origin": [
+    "schneesturm_2.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Blizzard on an open plain, howling wind gusts, blowing snow, no music, no voices"
+  },
+  "ki_schneesturm_3": {
+   "name": "KI schneesturm 3",
+   "mode": "loop",
+   "files": [
+    "ki_schneesturm_3/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 41.9,
+   "stamp": 1794351599,
+   "origin": [
+    "schneesturm_3.wav"
+   ],
+   "license": "KI-generiert (small-sfx, Stability AI Community License)",
+   "author": "Stable Audio",
+   "source": "prompt: Blizzard on an open plain, howling wind gusts, blowing snow, no music, no voices"
+  }
+ }
+}
