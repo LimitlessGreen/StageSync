@@ -195,5 +195,15 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     ebenso; nach `/quit` und nach Abbruch des Wirts bleibt kein scsynth übrig; Plugin-Suche liefert die Liste.
     Noch nicht geprüft: hörbare Ausgabe (keine Verkabelung), VST3-Fenster und Automation, MIDI-Fader, Dauerlauf,
     Windows. Die Cue-Liste überlebt einen Engine-Neustart, laufende Cues werden aber nicht neu angestoßen.
-  - Offen in Schritt 3: 3g-2 Bedienplätze (WebSocket/HTTP für das vorhandene Browser-Pult, Zustand und Pegel,
-    Verkabelung der Ausgänge) · 3g-3 Show-Ein-/Ausgänge (MIDI, Tracking, Backup) – beides Schritt 4.
+  - **3g-2 Bedienplätze fertig** (`server/src/net.rs`, `ui.rs`, `wire.rs`): `stageserver` liefert das Pult aus `ui/`
+    unter http://localhost:8080 (HTTP: `/cfg`, `/layout`, `/audio`, `/upload`, `/libdel`, `/lib/…`) und spricht WebSocket
+    auf 8765 im Format der Brücke (`{"addr", "args"}`); im Netz `PULT_HOST=0.0.0.0` + `PULT_PIN`. Meldungen wie
+    `engine/live.scd` (`/setup/…`, `/state/…` 10-mal je Sekunde, `/meters`, `/show/…`, Graph, Effekte, Hall); neue
+    Bedienplätze bekommen sofort den letzten Stand. Show-Dateien öffnen/neu/speichern unter/löschen, Hall-Presets
+    speichern (`kerndata/rooms.json`), Layout ändern (gleiche Lautsprecher live, sonst Klangdefinitionen neu bauen und
+    Engine neu starten), Klänge hochladen über `tools/soundlib.py`. Verkabelung über PipeWire wie `tools/audio_io.py`,
+    Abgleich alle 2 s (kommt nach Engine-Neustart von selbst wieder); `SC80_WIRE=0` schaltet sie ab.
+    Geprüft stumm: Pult und Fernbedienung laden ohne JS-Fehler, Master, Objektposition, Lautsprecher-Stumm, Show-GO,
+    Szene laden wirken und kommen im Zustand zurück; Pegel kommen an. Beim Start meldet scsynth einmalig ~100× „late“
+    (Ladestoß), danach nicht mehr. Noch nicht geprüft: hörbare Ausgabe über die Verkabelung, Upload, Layout-Neubau.
+  - Offen in Schritt 3: 3g-3 Show-Ein-/Ausgänge (MIDI, Tracking, Backup) – Schritt 4.

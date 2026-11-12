@@ -2237,6 +2237,34 @@ impl Stage {
         self.current_scene = name.map(String::from);
     }
 
+    /// Namen der Hall-Presets, sortiert
+    pub fn room_names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.rooms.iter().map(|r| r.0.clone()).collect();
+        v.sort();
+        v
+    }
+
+    /// Aktueller Hall für die Bedienplätze: `{"name": …, "p": {t60, size, damp, pre, amp}}`
+    pub fn room_json(&self) -> Value {
+        let p: Map<String, Value> = ROOM_KEYS.iter().enumerate().map(|(i, k)| (k.0.to_string(), json!(self.room_cur.v[i]))).collect();
+        json!({"name": self.room_name, "p": p})
+    }
+
+    /// Aktuelle Hall-Werte als Preset `name` ablegen; zurück kommen alle Presets für rooms.json
+    pub fn save_room(&mut self, name: &str) -> Value {
+        let cur = self.room_cur;
+        match self.rooms.iter_mut().find(|(n, _)| n == name) {
+            Some(e) => e.1 = cur,
+            None => self.rooms.push((name.to_string(), cur)),
+        }
+        self.room_name = name.to_string();
+        let all: Map<String, Value> = self.rooms.iter().map(|(n, r)| {
+            let p: Map<String, Value> = ROOM_KEYS.iter().enumerate().map(|(i, k)| (k.0.to_string(), json!(r.v[i]))).collect();
+            (n.clone(), Value::Object(p))
+        }).collect();
+        Value::Object(all)
+    }
+
     /// Kennungen aller Objekte außer Mikroports, sortiert (Reihenfolge der MIDI-Fader)
     pub fn atmos_ids(&self) -> Vec<String> {
         let mut v: Vec<String> = self.objects.iter().filter(|o| o.kind != Kind::Mic).map(|o| o.id.clone()).collect();

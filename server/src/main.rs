@@ -2,6 +2,10 @@
 //!
 //!   stageserver [--root <repo>] [--data <ordner>] [--audio pw|jack] [--restore]
 //!               [--cmd-port 57150] [--synth-port 57140] [--scene <name>]
+//!   Umgebung: SC80_HTTP_PORT (8080), SC80_WS_PORT (8765), PULT_HOST (127.0.0.1), PULT_PIN
+//!
+//! Bedienplätze: das Browser-Pult aus `ui/` unter http://localhost:8080 (WebSocket und HTTP wie die bisherige Brücke,
+//! siehe `net.rs`), Zustand 10-mal je Sekunde (`ui.rs`), Verkabelung der Ausgänge über PipeWire (`wire.rs`).
 //!
 //! Startet scsynth als eigenen Prozess, lädt Klangdefinitionen, Layout, Bibliothek, Szenen (`scenes/kern/`), Abläufe und
 //! Show, taktet den Kern alle 5 ms und schickt dessen Befehle als Bündel mit Zeitstempel. Befehle kommen als OSC über UDP
@@ -12,6 +16,12 @@
 //! Daten des Wirts unter `<data>` (Vorgabe `<root>/kerndata`): state/autosave.json, state/fx/, state/plugins.ini,
 //! seq/<name>.json, shows/show.json, rec/. Endet scsynth, startet der Wirt es neu und spielt die Sicherung ein.
 
+mod net;
+mod ui;
+mod wire;
+
+use net::{msg, In, Net, NetCfg};
+use serde_json::{json, Value};
 use stagecore::desk::{Desk, HostJob};
 use stagecore::osc::{self, Arg};
 use stagecore::show::{Out, Val};
@@ -38,6 +48,10 @@ struct Opt {
     cmd_port: u16,
     synth_port: u16,
     scene: Option<String>,
+    host: String,
+    http_port: u16,
+    ws_port: u16,
+    pin: String,
 }
 
 fn options() -> Opt {
@@ -51,6 +65,10 @@ fn options() -> Opt {
         cmd_port: get("--cmd-port").and_then(|p| p.parse().ok()).unwrap_or(57150),
         synth_port: get("--synth-port").and_then(|p| p.parse().ok()).unwrap_or(57140),
         scene: get("--scene"),
+        host: env::var("PULT_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
+        http_port: env::var("SC80_HTTP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
+        ws_port: env::var("SC80_WS_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8765),
+        pin: env::var("PULT_PIN").unwrap_or_default(),
         root,
     }
 }
@@ -89,6 +107,12 @@ impl Engine {
         } else {
             Command::new("scsynth")
         };
+        // nicht von selbst an die Standard-Ausgabe hängen: die Verkabelung macht wire.rs
+        for k in ["SC_JACK_DEFAULT_OUTPUTS", "SC_JACK_DEFAULT_INPUTS"] {
+            if env::var(k).is_err() {
+                cmd.env(k, "");
+            }
+        }
         cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // scsynth soll nicht weiterlaufen, wenn der Wirt stirbt
         #[cfg(target_os = "linux")]
@@ -213,6 +237,13 @@ struct Host {
     has_vst: bool,
     /// SC80_DEBUG=1: Antworten der Engine mitschreiben
     debug: bool,
+    net: Net,
+    /// zuletzt verschickte Meldungen, die neue Bedienplätze sofort bekommen (Adresse → Nachricht)
+    sent: Vec<(String, String)>,
+    cpu: f64,
+    t_state: f64,
+    t_slow: f64,
+    t_show: f64,
 }
 
 enum Next {
@@ -260,6 +291,12 @@ impl Host {
         if let Ok(x) = read(plugin_file) {
             st.set_plugins(&x);
         }
+        // eigene Hall-Presets: erst die des alten Pults, dann die hier gespeicherten
+        for f in [opt.root.join("config/rooms.json"), opt.data.join("rooms.json")] {
+            if let Ok(x) = read(&f) {
+                st.set_rooms(&x).ok();
+            }
+        }
         st.set_rec_dir(Some(&abs(&opt.data.join("rec"))));
         st.set_state_fx_dir(Some(&abs(&opt.data.join("state/fx"))));
         st.set_wall_clock(Self::day_secs(), now);
@@ -281,6 +318,28 @@ impl Host {
         let defs = read(&defs_dir.join("defs.json"))
             .map_err(|e| format!("{e} – erst die Klangdefinitionen bauen (engine/defs/build.scd)"))?;
         let plugin_file = PathBuf::from(abs(&opt.data.join("state"))).join("plugins.ini");
+        // beim ersten Start Shows und Abläufe des alten Pults übernehmen (Kopie; das alte Pult behält seine)
+        for d in ["shows", "seq"] {
+            let empty = fs::read_dir(opt.data.join(d)).map(|mut x| x.next().is_none()).unwrap_or(false);
+            if let (true, Ok(dir)) = (empty, fs::read_dir(opt.root.join(d))) {
+                for f in dir.flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "json")) {
+                    fs::copy(&f, opt.data.join(d).join(f.file_name().unwrap())).ok();
+                }
+            }
+        }
+        let net = Net::start(NetCfg { root: opt.root.clone(), host: opt.host.clone(), http_port: opt.http_port,
+                                      ws_port: opt.ws_port, pin: opt.pin.clone() })?;
+        // SC80_WIRE=0: nichts verkabeln (stumm testen, Verkabelung von Hand)
+        if opt.audio == "pw" && env::var("SC80_WIRE").map(|v| v != "0").unwrap_or(true) {
+            let root = opt.root.clone();
+            thread::spawn(move || loop {
+                let n = net::read_layout(&root)["speakers"].as_array().map(|a| a.len()).unwrap_or(0);
+                if let Err(e) = wire::apply(&root, n) {
+                    log("warn", &format!("Verkabelung: {e}"));
+                }
+                thread::sleep(Duration::from_secs(2));
+            });
+        }
         let cmd = UdpSocket::bind(("127.0.0.1", opt.cmd_port)).map_err(|e| format!("Port {}: {e}", opt.cmd_port))?;
         cmd.set_nonblocking(true).ok();
         let engine = Engine::boot(&opt)?;
@@ -304,13 +363,13 @@ impl Host {
         }
         desk.set_autosave(true);
         let mut h = Host { opt, desk, engine, start, ntp0, cmd, defs, plugin_file, has_vst,
-                              debug: env::var("SC80_DEBUG").is_ok() };
+                              debug: env::var("SC80_DEBUG").is_ok(), net, sent: Vec::new(), cpu: 0.0,
+                              t_state: 0.0, t_slow: 0.0, t_show: 0.0 };
         if let Ok(x) = read(&h.opt.data.join("shows/show.json")) {
             let now = h.now();
             if let Err(e) = h.desk.open_show(&x, "show", now) {
                 log("warn", &format!("Show nicht lesbar: {e}"));
             }
-            h.desk.runner.take_dirty();
         }
         let full = h.opt.restore;
         h.start_engine(full)?;
@@ -350,7 +409,153 @@ impl Host {
         let (stage, has_vst) = Self::new_stage(&self.opt, &self.defs, &self.plugin_file, now)?;
         self.desk.stage = stage;
         self.has_vst = has_vst;
-        self.start_engine(true)
+        self.start_engine(true)?;
+        self.desk.stage.graph.dirty = true;
+        self.desk.stage.fx_dirty = true;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ Bedienplätze
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir).map(|d| {
+            d.flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "json"))
+                .filter_map(|f| f.file_stem().and_then(|s| s.to_str()).map(String::from)).collect()
+        }).unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    fn show_name(&self) -> String {
+        self.desk.runner.doc["name"].as_str().unwrap_or("show").to_string()
+    }
+
+    fn show_list(&self) -> String {
+        let mut v = Self::names(&self.opt.data.join("shows"));
+        if v.is_empty() {
+            v.push(self.show_name());
+        }
+        msg("/show/list", v.into_iter().map(|x| json!(x)).collect())
+    }
+
+    /// Meldung an alle, und für neue Bedienplätze merken
+    fn publish(&mut self, addr: &str, text: String) {
+        match self.sent.iter_mut().find(|s| s.0 == addr) {
+            Some(s) if s.1 == text => return,
+            Some(s) => s.1 = text.clone(),
+            None => self.sent.push((addr.to_string(), text.clone())),
+        }
+        self.net.broadcast(&text);
+    }
+
+    fn publish_setup(&mut self) {
+        let layout = net::read_layout(&self.opt.root);
+        let library: Value = read(&self.opt.root.join("samples/lib/index.json")).ok()
+            .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        let fx = self.desk.stage.fx_state();
+        let all = ui::setup(&ui::SetupIn {
+            layout: &layout, library: &library, scenes: Self::names(&self.opt.root.join("scenes/kern")),
+            seqs: self.desk.seqs.names(), rooms: self.desk.stage.room_names(), inputs: INS, fx: self.has_vst,
+            plugins: &fx["plugins"],
+        });
+        for (addr, text) in all {
+            self.publish(addr, text);
+        }
+        self.publish("/state/room", msg("/state/room", vec![json!(self.desk.stage.room_json().to_string())]));
+    }
+
+    fn hello(&mut self, id: u64, now: f64) {
+        for (_, text) in &self.sent {
+            self.net.send_to(id, text.clone());
+        }
+        let g = &self.desk.stage.graph;
+        self.net.send_to(id, msg("/graph/state", vec![json!(g.doc().to_string()), json!(g.tag)]));
+        self.net.send_to(id, msg("/state/fx", vec![json!(self.desk.stage.fx_state()["chains"].to_string())]));
+        self.net.send_to(id, msg("/show/doc", vec![json!(self.desk.runner.doc_json())]));
+        self.net.send_to(id, self.show_list());
+        self.net.send_to(id, msg("/show/state", vec![json!(self.desk.runner.state_json(now))]));
+    }
+
+    /// Zustand an die Bedienplätze: schnell laufender Teil alle 100 ms, Einrichtung jede Sekunde, Show alle 200 ms
+    fn publish_state(&mut self, now: f64) {
+        if now - self.t_slow >= 1.0 {
+            self.t_slow = now;
+            self.publish_setup();
+            self.engine.send(&osc::msg("/status", &[]));
+        }
+        if self.net.count() == 0 {
+            return;
+        }
+        if now - self.t_state >= 0.1 {
+            self.t_state = now;
+            let st: Value = serde_json::from_str(&self.desk.stage.state_json()).unwrap_or(Value::Null);
+            for m in ui::state(&st, self.cpu) {
+                self.net.broadcast(&m);
+            }
+            let io: Value = serde_json::from_str(&self.desk.io_state()).unwrap_or(Value::Null);
+            self.net.broadcast(&ui::show_io(&io));
+            let g = &mut self.desk.stage.graph;
+            if g.dirty {
+                g.dirty = false;
+                let m = msg("/graph/state", vec![json!(g.doc().to_string()), json!(g.tag)]);
+                self.net.broadcast(&m);
+            }
+            if self.desk.stage.fx_dirty {
+                self.desk.stage.fx_dirty = false;
+                let m = msg("/state/fx", vec![json!(self.desk.stage.fx_state()["chains"].to_string())]);
+                self.net.broadcast(&m);
+            }
+            self.publish("/state/room", msg("/state/room", vec![json!(self.desk.stage.room_json().to_string())]));
+        }
+        if now - self.t_show >= 0.2 {
+            self.t_show = now;
+            self.publish("/show/state", msg("/show/state", vec![json!(self.desk.runner.state_json(now))]));
+        }
+    }
+
+    fn show_log(&mut self, level: &str, text: &str) {
+        log(level, text);
+        self.net.broadcast(&msg("/show/log", vec![json!(level), json!(text)]));
+    }
+
+    fn save_show(&self) {
+        self.write(&format!("shows/{}.json", self.show_name()), &self.desk.runner.doc_json());
+    }
+
+    /// Show-Dateien: öffnen, neu, speichern unter, löschen (Namen: Buchstaben, Ziffern, _ und -, höchstens 40)
+    fn show_file(&mut self, what: &str, name: &str, now: f64) -> Result<(), String> {
+        if name.is_empty() || name.len() > 40 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+            return Err("Name: nur Buchstaben, Ziffern, _ und - (max. 40)".into());
+        }
+        let file = self.opt.data.join(format!("shows/{name}.json"));
+        match what {
+            "open" => {
+                let json = read(&file).map_err(|_| format!("Show „{name}“ gibt es nicht"))?;
+                self.desk.open_show(&json, name, now)?;
+            }
+            "new" => {
+                if file.exists() {
+                    return Err("Diese Show gibt es schon".into());
+                }
+                self.save_show();
+                self.desk.open_show("{}", name, now)?;
+            }
+            "saveas" => {
+                self.save_show();
+                self.desk.runner.doc["name"] = json!(name);
+                self.save_show();
+                let json = self.desk.runner.doc_json();
+                self.desk.open_show(&json, name, now)?;
+            }
+            _ => {
+                if name == self.show_name() {
+                    return Err("Die geöffnete Show kann nicht gelöscht werden".into());
+                }
+                fs::remove_file(&file).map_err(|_| format!("Show „{name}“ gibt es nicht"))?;
+                let l = self.show_list();
+                self.net.broadcast(&l);
+            }
+        }
+        Ok(())
     }
 
     fn send_events(&mut self, ev: Vec<Event>) {
@@ -359,7 +564,7 @@ impl Host {
         }
     }
 
-    fn host_command(&mut self, addr: &str, args: &[Val], now: f64) -> Option<Next> {
+    fn host_command(&mut self, addr: &str, args: &[Val], local: bool, now: f64) -> Option<Next> {
         let text = |i: usize| match args.get(i) {
             Some(Val::S(s)) => s.clone(),
             Some(Val::I(i)) => i.to_string(),
@@ -367,8 +572,27 @@ impl Host {
             None => String::new(),
         };
         match addr {
-            "/quit" => return Some(Next::Quit),
-            "/dump" => {
+            "/quit" if local => return Some(Next::Quit),
+            "/ui/hello" => {}
+            "/ui/sync" => {
+                self.desk.stage.graph.dirty = true;
+                self.desk.stage.fx_dirty = true;
+                self.sent.retain(|s| s.0 != "/state/room");
+            }
+            "/show/open" | "/show/new" | "/show/saveas" | "/show/delete" => {
+                if let Err(e) = self.show_file(&addr[6..], &text(0), now) {
+                    self.show_log("err", &e);
+                }
+            }
+            "/room/save" => {
+                let name = text(0);
+                if name_ok(&name) {
+                    let all = self.desk.stage.save_room(&name);
+                    self.write("rooms.json", &all.to_string());
+                    self.t_slow = 0.0;
+                }
+            }
+            "/dump" if local => {
                 println!("{{\"t\":{now:.3},\"stage\":{},\"io\":{},\"show\":{}}}", self.desk.stage.state_json(),
                          self.desk.io_state(), self.desk.runner.state_json(now));
             }
@@ -389,6 +613,7 @@ impl Host {
                         self.desk.stage.set_scene(&name, &json);
                         self.desk.stage.set_current_scene(Some(&name));
                         log("info", &format!("Szene gespeichert: {name}"));
+                        self.t_slow = 0.0;
                     }
                     Err(e) => log("warn", &format!("Szene {name} nicht gespeichert: {e}")),
                 }
@@ -414,10 +639,48 @@ impl Host {
         while let Ok((n, _)) = self.cmd.recv_from(&mut buf) {
             for m in osc::unbundle(&buf[..n]) {
                 let Some((addr, args)) = osc::decode(m) else { continue };
-                match self.host_command(&addr, &args, now) {
+                match self.host_command(&addr, &args, true, now) {
                     Some(Next::Run) => {}
                     Some(other) => return other,
                     None => self.desk.command(&addr, &args, now),
+                }
+            }
+        }
+        let mut next = Next::Run;
+        while let Ok(m) = self.net.rx.try_recv() {
+            match m {
+                In::Hello(id) => self.hello(id, now),
+                In::Msg(addr, args) => {
+                    if self.host_command(&addr, &args, false, now).is_none() {
+                        self.desk.command(&addr, &args, now);
+                    }
+                }
+                In::LayoutReload => {
+                    let r = read(&self.opt.root.join("config/layout.json")).and_then(|t| Layout::parse(&t))
+                        .and_then(|l| self.desk.stage.set_layout(l, now));
+                    if let Err(e) = r {
+                        log("warn", &format!("Layout: {e}"));
+                    }
+                    self.t_slow = 0.0;
+                }
+                In::LayoutRebuild => {
+                    // andere Lautsprecher: Klangdefinitionen neu bauen (sclang), dann Engine neu starten
+                    log("info", "Layout mit anderen Lautsprechern: baue Klangdefinitionen neu");
+                    let out = Command::new("sclang").arg(self.opt.root.join("engine/defs/build.scd"))
+                        .env("QT_QPA_PLATFORM", "offscreen").current_dir(&self.opt.root).stdin(Stdio::null()).output();
+                    match (out, read(&self.opt.root.join("engine/defs/out/defs.json"))) {
+                        (Ok(o), Ok(d)) if o.status.success() => {
+                            self.defs = d;
+                            next = Next::Restart;
+                        }
+                        _ => log("fehler", "Klangdefinitionen ließen sich nicht bauen – Engine läuft mit dem alten Layout weiter"),
+                    }
+                }
+                In::LibRescan => {
+                    if let Err(e) = read(&self.opt.root.join("samples/lib/index.json")).and_then(|t| self.desk.set_library(&t)) {
+                        log("warn", &format!("Klangbibliothek: {e}"));
+                    }
+                    self.t_slow = 0.0;
                 }
             }
         }
@@ -434,6 +697,19 @@ impl Host {
                     }
                 }
                 "/fail" => log("warn", &format!("Engine: {args:?}")),
+                "/meters" => {
+                    // [Knoten, Kennung, Spitze, RMS, Spitze, RMS, …] → nur die Spitzen
+                    let peaks: Vec<Value> = args.iter().skip(2).step_by(2).map(|v| match v {
+                        Val::F(x) => json!((x * 10000.0).round() / 10000.0),
+                        _ => json!(0),
+                    }).collect();
+                    self.net.broadcast(&msg("/meters", peaks));
+                }
+                "/status.reply" => {
+                    if let Some(Val::F(c)) = args.get(5) {
+                        self.cpu = *c;
+                    }
+                }
                 _ => self.desk.engine_reply(&addr, &args, now),
             }
         }
@@ -453,7 +729,8 @@ impl Host {
         self.send_events(ev);
         for o in self.desk.take_ext() {
             match o {
-                Out::Log { level, text } => log(&level, &text),
+                Out::Log { level, text } => self.show_log(&level, &text),
+                Out::Added { id, tag } => self.net.broadcast(&msg("/show/added", vec![json!(id), json!(tag)])),
                 Out::Osc { host, port, addr, args } => {
                     let a: Vec<Arg> = args.iter().map(|v| match v {
                         Val::I(i) => Arg::I(*i as i32),
@@ -467,20 +744,27 @@ impl Host {
                 _ => {} // MIDI, Spiegeln an das Backup: Schritt 4
             }
         }
-        let mut next = Next::Run;
         for j in self.desk.take_host() {
             match j {
-                HostJob::SaveSeq { name, json } => self.write(&format!("seq/{name}.json"), &json),
+                HostJob::SaveSeq { name, json } => {
+                    self.write(&format!("seq/{name}.json"), &json);
+                    self.t_slow = 0.0;
+                }
                 HostJob::DeleteSeq { name } => {
                     fs::remove_file(self.opt.data.join(format!("seq/{name}.json"))).ok();
+                    self.t_slow = 0.0;
                 }
                 HostJob::Autosave { json } => self.write("state/autosave.json", &json),
                 HostJob::Restart => next = Next::Restart,
             }
         }
         if self.desk.runner.take_dirty().0 {
-            self.write("shows/show.json", &self.desk.runner.doc_json());
+            self.save_show();
+            self.net.broadcast(&msg("/show/doc", vec![json!(self.desk.runner.doc_json())]));
+            let l = self.show_list();
+            self.net.broadcast(&l);
         }
+        self.publish_state(now);
         if !self.engine.alive() {
             log("warn", "scsynth ist weg – Neustart mit letztem Zustand");
             next = Next::Restart;
@@ -502,7 +786,8 @@ fn main() {
             std::process::exit(1);
         }
     };
-    log("info", &format!("bereit – Befehle als OSC an 127.0.0.1:{}", h.opt.cmd_port));
+    log("info", &format!("bereit – Pult: http://{}:{} · Befehle als OSC an 127.0.0.1:{}",
+                         if h.opt.host == "127.0.0.1" { "localhost" } else { h.opt.host.as_str() }, h.opt.http_port, h.opt.cmd_port));
     let mut fails = 0;
     loop {
         let t0 = Instant::now();
