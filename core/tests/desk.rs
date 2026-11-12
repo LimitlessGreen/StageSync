@@ -1,0 +1,115 @@
+//! Pult als Ganzes: Cue-Liste treibt die Klang-Ebene, heraus kommen scsynth-Befehle.
+use serde_json::json;
+use stagecore::desk::Desk;
+use stagecore::show::Val;
+use stagecore::stage::{Config, Layout};
+
+const LAYOUT: &str = r#"{"listener":[0,24],"speakers":[
+ {"name":"L","x":-13.5,"y":-1,"role":"main"},{"name":"C","x":0,"y":-1,"role":"main"},{"name":"R","x":13.5,"y":-1,"role":"main"},
+ {"name":"SL","x":-14.5,"y":24,"role":"surr"},{"name":"SR","x":14.5,"y":24,"role":"surr"},{"name":"SUB","x":0,"y":1,"role":"sub"}]}"#;
+const LIB: &str = r#"{"sounds":{
+ "pfiff":{"mode":"oneshot","channels":1,"gain_db":0,"seconds":2.0,"files":["pfiff/01.wav"]},
+ "atmo":{"mode":"loop","channels":2,"gain_db":-3,"seconds":30,"files":["atmo/01.wav"]},
+ "rufe":{"mode":"scatter","channels":1,"gain_db":0,"seconds":1,"files":["rufe/01.wav","rufe/02.wav","rufe/03.wav"]}}}"#;
+
+/// (Zeit, Adresse, erste Zeichenkette der Argumente)
+fn decode(ev: &[stagecore::Event]) -> Vec<(f64, String, String)> {
+    ev.iter()
+        .map(|e| {
+            let end = e.msg.iter().position(|b| *b == 0).unwrap();
+            let addr = String::from_utf8_lossy(&e.msg[..end]).to_string();
+            let tags_at = (end / 4 + 1) * 4;
+            let tags_end = tags_at + e.msg[tags_at..].iter().position(|b| *b == 0).unwrap();
+            let tags = &e.msg[tags_at + 1..tags_end];
+            let data = (tags_end / 4 + 1) * 4;
+            let first = if tags.first() == Some(&b's') {
+                let n = e.msg[data..].iter().position(|b| *b == 0).unwrap();
+                String::from_utf8_lossy(&e.msg[data..data + n]).to_string()
+            } else {
+                String::new()
+            };
+            (e.t, addr, first)
+        })
+        .collect()
+}
+
+fn desk() -> Desk {
+    let mut d = Desk::new(Layout::parse(LAYOUT).unwrap(), Config { spk_bus: 0, mon_bus: 22, first_private: 36 }, 7);
+    d.set_library(LIB).unwrap();
+    d.stage.start(0.0);
+    d
+}
+
+fn count(ev: &[(f64, String, String)], addr: &str, first: &str) -> usize {
+    ev.iter().filter(|e| e.1 == addr && e.2 == first).count()
+}
+
+#[test]
+fn aufbau_der_engine() {
+    let mut d = desk();
+    let ev = decode(&d.advance(0.0));
+    assert_eq!(count(&ev, "/g_new", ""), 4);
+    for def in ["fdn", "align", "sub", "master", "monitor"] {
+        assert_eq!(count(&ev, "/s_new", def), 1, "{def}");
+    }
+}
+
+#[test]
+fn audio_cue_spielt_einzelton_und_raeumt_auf() {
+    let mut d = desk();
+    d.advance(0.0);
+    let op = json!({"op": "add", "cue": {"type": "audio", "src": "lib:pfiff", "x": -5, "y": -4}}).to_string();
+    d.command("/show/op", &[Val::S(op)], 1.0);
+    d.command("/show/go", &[], 1.0);
+    let ev = decode(&d.advance(1.0));
+    assert_eq!(d.take_loads().len(), 1, "ein Mono-Puffer");
+    assert_eq!(count(&ev, "/s_new", "smp_shot"), 1);
+    assert_eq!(count(&ev, "/s_new", "spatSP"), 1, "Aufnahmen außer Schleifen laufen zweikanalig");
+    assert!(d.runner.is_active("c1"));
+    // nach 2 s ist der Einzelton zu Ende: Objekt ausblenden, danach Quelle freigeben
+    let ev = decode(&d.advance(3.2));
+    assert!(!d.runner.is_active("c1"));
+    assert_eq!(count(&ev, "/n_set", ""), 1, "Ausblenden: {ev:?}");
+    assert!((ev[0].0 - 3.0).abs() < 1e-9);
+    let ev = decode(&d.advance(4.0));
+    assert_eq!(count(&ev, "/n_free", ""), 1);
+    assert!((ev[0].0 - 3.5).abs() < 1e-9, "frei nach Ausblendzeit + 0,3 s");
+}
+
+#[test]
+fn szene_gestreute_rufe_bewegung_und_panic() {
+    let mut d = desk();
+    d.advance(0.0);
+    let scene = json!({"room": "salon", "objects": [
+        {"id": "a", "src": "lib:atmo", "x": -8, "y": 5, "gain": -6, "width": 4},
+        {"id": "r", "src": "lib:rufe", "x": 6, "y": -10, "density": 1.0},
+        {"id": "m", "src": "src_mic", "kind": "mic", "x": 0, "y": -3, "ch": 2}]});
+    d.stage.set_scene("s", &scene.to_string());
+    d.command("/scene/load", &[Val::S("s".into()), Val::F(1.0)], 0.5);
+    let ev = decode(&d.advance(0.5));
+    assert_eq!(d.take_loads().len(), 2 + 3, "Stereo-Schleife zwei Puffer, drei Mono-Rufe");
+    assert_eq!(count(&ev, "/s_new", "smp_loop"), 1);
+    assert_eq!(count(&ev, "/s_new", "spatSW"), 1, "Stereo + Breite");
+    assert_eq!(count(&ev, "/s_new", "spatMic"), 1);
+    // Dichte 1 → etwa 3 Rufe je Sekunde (unregelmäßig)
+    let shots = count(&decode(&d.advance(20.5)), "/s_new", "smp_shot");
+    assert!((35..=90).contains(&shots), "{shots} Rufe in 20 s");
+    d.command("/obj/r/density", &[Val::F(0.0)], 20.5);
+    assert_eq!(count(&decode(&d.advance(40.0)), "/s_new", "smp_shot"), 0, "Dichte 0 = Ruhe");
+    // Bewegung: 2 s mit 30 Schritten je Sekunde
+    d.command("/obj/a/move", &[Val::F(8.0), Val::F(5.0), Val::F(2.0)], 40.0);
+    let ev = decode(&d.advance(43.0));
+    assert_eq!(count(&ev, "/n_setn", ""), 60 * 2, "je Schritt Laufzeiten und Pegel");
+    let st: serde_json::Value = serde_json::from_str(&d.stage.state_json()).unwrap();
+    assert_eq!(st["objects"][0]["x"], 8.0);
+    assert_eq!(st["room"], "salon");
+    // Alles aus lässt das Mikro stehen
+    d.command("/show/panic", &[Val::F(1.0)], 43.0);
+    d.advance(45.0);
+    let st: serde_json::Value = serde_json::from_str(&d.stage.state_json()).unwrap();
+    let ids: Vec<&str> = st["objects"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["m"]);
+    // gespeicherte Szene lässt sich wieder laden
+    let saved = d.stage.scene_data(true).to_string();
+    d.stage.apply_scene(&saved, 0.5, 46.0).unwrap();
+}

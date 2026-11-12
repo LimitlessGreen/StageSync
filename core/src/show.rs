@@ -309,6 +309,9 @@ pub struct Runner {
     tc_last: Option<i64>,
     serial: u64,
     out: Vec<Out>,
+    /// Zeitpunkt je Ausgabe (gedachte Zeit, zu der sie fällig war)
+    out_t: Vec<f64>,
+    clock: f64,
     doc_dirty: bool,
     state_dirty: bool,
 }
@@ -328,6 +331,8 @@ impl Runner {
             tc_last: None,
             serial: 0,
             out: Vec::new(),
+            out_t: Vec::new(),
+            clock: 0.0,
             doc_dirty: true,
             state_dirty: true,
         };
@@ -352,6 +357,7 @@ impl Runner {
 
     /// Show öffnen (Inhalt einer Show-Datei). Laufende Cues werden angehalten.
     pub fn open(&mut self, json: &str, name: &str, now: f64) -> Result<(), String> {
+        self.clock = now;
         let d: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
         self.stop_all(Some(0.1), now);
         self.doc = normalize(&d, name);
@@ -378,7 +384,19 @@ impl Runner {
     }
 
     pub fn take_out(&mut self) -> Vec<Out> {
+        self.out_t.clear();
         std::mem::take(&mut self.out)
+    }
+
+    /// Ausgaben mit dem Zeitpunkt, zu dem sie fällig waren (auch wenn `tick` später aufgerufen wurde)
+    pub fn take_out_timed(&mut self) -> Vec<(f64, Out)> {
+        let t = std::mem::take(&mut self.out_t);
+        t.into_iter().zip(std::mem::take(&mut self.out)).collect()
+    }
+
+    fn push(&mut self, o: Out) {
+        self.out.push(o);
+        self.out_t.push(self.clock);
     }
 
     /// (Show geändert, Laufstand geändert) seit dem letzten Aufruf
@@ -456,10 +474,10 @@ impl Runner {
             .map(|c| s(c, "id").to_string())
     }
     fn log(&mut self, text: impl Into<String>, level: &str) {
-        self.out.push(Out::Log { level: level.into(), text: text.into() });
+        self.push(Out::Log { level: level.into(), text: text.into() });
     }
     fn eng(&mut self, addr: impl Into<String>, args: Vec<Val>) {
-        self.out.push(Out::Engine { addr: addr.into(), args });
+        self.push(Out::Engine { addr: addr.into(), args });
     }
     fn changed(&mut self) {
         self.doc_dirty = true;
@@ -472,6 +490,7 @@ impl Runner {
     // ------------------------------------------------------------ Bearbeiten
     /// Änderung an der Show: add | set | del | move | settings | renumber
     pub fn op(&mut self, o: &Value, now: f64) -> Result<(), String> {
+        self.clock = now;
         let before = self.doc.to_string();
         let keep = (self.doc.clone(), self.playhead.clone());
         let r = self.op_inner(o, now);
@@ -536,7 +555,7 @@ impl Runner {
                     self.playhead = id.clone();
                 }
                 let tag = o.get("tag").map(to_text).unwrap_or_default();
-                self.out.push(Out::Added { id, tag });
+                self.push(Out::Added { id, tag });
             }
             "set" => {
                 let id = o.get("id").and_then(Value::as_str).unwrap_or("");
@@ -685,6 +704,7 @@ impl Runner {
     /// /show/go · fire id · stop [id [fade]] · panic [fade] · playhead id · next · prev · op json · undo
     pub fn command(&mut self, addr: &str, args: &[Val], mirrored: bool, now: f64) {
         self.tick(now);
+        self.clock = now;
         const TRANSPORT: [&str; 7] =
             ["/show/go", "/show/fire", "/show/stop", "/show/panic", "/show/playhead", "/show/next", "/show/prev"];
         let text = |v: Option<&Val>| match v {
@@ -704,7 +724,7 @@ impl Runner {
                 return self.log("Backup läuft im Mitlauf – Bedienung am Hauptrechner (oder „Übernehmen“)", "warn");
             }
             if !mirrored {
-                self.out.push(Out::Mirror { addr: addr.into(), args: args.to_vec() });
+                self.push(Out::Mirror { addr: addr.into(), args: args.to_vec() });
             }
             let a0 = text(args.first());
             match addr {
@@ -846,6 +866,7 @@ impl Runner {
     }
 
     fn fade_step(&mut self, t: f64) {
+        self.clock = t;
         let Some(i) = self
             .aux
             .iter()
@@ -865,6 +886,7 @@ impl Runner {
     }
 
     fn step(&mut self, serial: u64, t: f64) {
+        self.clock = t;
         let Some(i) = self.active.iter().position(|a| a.serial == serial) else { return };
         let c = self.active[i].cue.clone();
         let chain = self.active[i].chain;
@@ -1062,7 +1084,7 @@ impl Runner {
                     return Err("OSC-Adresse muss mit / beginnen".into());
                 }
                 let (host, port, _) = self.patch(s(c, "patch"))?;
-                self.out.push(Out::Osc { host, port, addr: s(c, "addr").into(), args: parse_args(s(c, "args")) });
+                self.push(Out::Osc { host, port, addr: s(c, "addr").into(), args: parse_args(s(c, "args")) });
                 none
             }
             "ma3" => {
@@ -1071,7 +1093,7 @@ impl Runner {
                 }
                 let (host, port, prefix) = self.patch(s(c, "patch"))?;
                 let addr = if prefix.is_empty() { "/cmd".to_string() } else { format!("/{prefix}/cmd") };
-                self.out.push(Out::Osc { host, port, addr, args: vec![Val::S(s(c, "cmd").into())] });
+                self.push(Out::Osc { host, port, addr, args: vec![Val::S(s(c, "cmd").into())] });
                 none
             }
             "midi" => {
@@ -1085,7 +1107,7 @@ impl Runner {
                     "pc" => vec![0xC0 | ch, d1],
                     k => return Err(format!("MIDI-Art unbekannt: {k}")),
                 };
-                self.out.push(Out::Midi { bytes });
+                self.push(Out::Midi { bytes });
                 none
             }
             "msc" => {
@@ -1095,7 +1117,7 @@ impl Runner {
                 let mut bytes = vec![0xF0];
                 bytes.extend(data);
                 bytes.push(0xF7);
-                self.out.push(Out::Midi { bytes });
+                self.push(Out::Midi { bytes });
                 none
             }
             "wait" => Ok((Some(f(c, "time")), After::Nothing)),

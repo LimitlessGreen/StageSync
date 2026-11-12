@@ -110,7 +110,15 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     statt mit Aufgaben: der Wirt ruft `command`/`tick` mit der Zeit auf. Dateien, Netz und MIDI-Ports bleiben beim Wirt.
     Vergleichstest `cargo test -p stagecore`: 102 Ausgaben eines Szenarios stimmen mit dem alten Pult überein
     (Vergleichsbasis neu erzeugen: `.venv/bin/python tools/show_golden.py`).
-  - Offen in Schritt 3: 3b Klang-Ebene (Objekte, Distanzmodell, Lautsprecher-Layout, Hall aus `engine.scd`/`samples.scd`
-    samt echten Klangdefinitionen, Szenen laden/speichern, Befehle `/cue/add`, `/obj/…`, `/scene/load`, `/panic`) ·
-    3c Steuergraph und Timeline (`control.scd`) · 3d Lok und Big Ben · 3e Ton-Graph (`audiograph.scd`) ·
-    3f WebAssembly-Anbindung der Cue-Maschine.
+  - **3b Klang-Ebene fertig** (`core/src/stage.rs`, portiert aus `engine.scd`, `samples.scd` und den Pult-Befehlen aus
+    `live.scd`): Layout und Geometrie, Objekte mit allen Befehlen, Bewegungen, Klangbibliothek (Schleife, Textur, gestreut,
+    Einzelton), Mikroports, Hall-Presets, Lautsprecher-Trim/Stumm/Test, Kopfhörer-Vorschau, Szenen laden/speichern,
+    `/cue/add`, `/panic`. `core/src/desk.rs` verbindet Cue-Liste und Klang-Ebene. Klangdefinitionen als Dateien:
+    `engine/defs/build.scd`. Tests: Geometrie gegen das alte Pult (11 Positionen), Pult-Tests, Rendern nativ und im
+    Browser – Ergebnisse in `probe/README.md`. SuperSonic kann alle Klangdefinitionen der Engine.
+  - Abweichungen vom alten Pult: Lautsprecher liegen ab Bus `spk`, Vorschau auf `out` (für den Browser);
+    Szenen nur noch als JSON (`scenes/kern/hafen.json` statt `hafen.scd`; salon, seefahrt, zug fehlen noch);
+    Klänge werden erst geladen, wenn eine Szene oder Show sie braucht, nicht alle beim Start.
+  - Offen in Schritt 3: 3c Steuergraph und Timeline (`control.scd`) · 3d Lok und Big Ben · 3e Ton-Graph und Effekte
+    (`audiograph.scd`, `fx.scd`; VST3 nur nativ) · 3f Abläufe (`/seq/…`), Mitschnitt, automatische Sicherung ·
+    3g nativer Live-Wirt (bisher nur Offline-Rendern) – gehört zum Server in Schritt 4.

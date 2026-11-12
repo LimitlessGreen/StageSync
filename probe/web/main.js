@@ -1,47 +1,78 @@
-// Browser-Wirt der Probe: derselbe Rust-Kern (WebAssembly) steuert SuperSonic statt scsynth.
+// Browser-Wirt: das Pult aus dem Rust-Kern (WebAssembly) steuert SuperSonic statt scsynth.
+// Lautsprecher liegen auf privaten Bussen, die Kopfhörer-Vorschau auf den beiden Ausgängen.
 import { SuperSonic } from "./node_modules/supersonic-scsynth/dist/supersonic.js";
-import initCore, { WCore, bundle, fingerprint } from "./pkg/stagecore.js";
+import initCore, { WDesk, bundle, fingerprint } from "./pkg/stagecore.js";
 
 const $ = (id) => document.getElementById(id);
 const log = (s) => ($("log").textContent = s);
-const probe = (window.probe = { events: 0, rms: 0, peak: 0, state: "idle" });
+const probe = (window.probe = { events: 0, loads: 0, rms: 0, peak: 0, state: "idle", logs: [] });
+const LEAD = 0.15;          // fester Vorlauf: Ereignisse kommen so früh an, dass die Engine sie taktgenau ausführt
+const HW = 4;               // 2 Ausgänge + 2 Eingänge
 
-let sonic, core, timer, t0, analyser;
-
-function unpack(bytes) {
-  const out = [];
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let p = 0;
-  while (p < bytes.length) {
-    const t = dv.getFloat64(p, true);
-    const n = dv.getUint32(p + 8, true);
-    out.push({ t, msg: bytes.subarray(p + 12, p + 12 + n) });
-    p += 12 + n;
-  }
-  return out;
-}
+let sonic, desk, t0, analyser;
+const now = () => sonic.clock.now() - t0;
 
 function send(packed) {
-  for (const e of unpack(packed)) {
-    sonic.sendOSC(bundle(t0 + e.t, e.msg));
+  const dv = new DataView(packed.buffer, packed.byteOffset, packed.byteLength);
+  let p = 0;
+  while (p < packed.length) {
+    const t = dv.getFloat64(p, true), n = dv.getUint32(p + 8, true);
+    sonic.sendOSC(bundle(t0 + t + LEAD, packed.subarray(p + 12, p + 12 + n)));
     probe.events++;
+    p += 12 + n;
   }
 }
 
-const now = () => sonic.clock.now() - t0;
+// Ein Kanal als Mono-WAV (24 Bit), weil PlayBuf.ar(1) einkanalige Puffer braucht
+function monoWav(data, rate) {
+  const buf = new ArrayBuffer(44 + data.length * 3), v = new DataView(buf);
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); v.setUint32(4, 36 + data.length * 3, true); str(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 3, true); v.setUint16(32, 3, true); v.setUint16(34, 24, true); str(36, "data");
+  v.setUint32(40, data.length * 3, true);
+  for (let i = 0, o = 44; i < data.length; i++, o += 3) {
+    const s = Math.max(-8388608, Math.min(8388607, Math.round(data[i] * 8388607)));
+    v.setUint8(o, s & 255); v.setUint8(o + 1, (s >> 8) & 255); v.setUint8(o + 2, (s >> 16) & 255);
+  }
+  return buf;
+}
+
+const decoded = new Map();
+async function doLoads() {
+  for (const l of JSON.parse(desk.take_loads())) {
+    if (!decoded.has(l.file))
+      decoded.set(l.file, fetch(`./samples/${l.file}`).then((r) => r.arrayBuffer()).then((b) => sonic.audioContext.decodeAudioData(b)));
+    const audio = await decoded.get(l.file);
+    await sonic.loadSample(l.buf, monoWav(audio.getChannelData(Math.min(l.channel, audio.numberOfChannels - 1)), audio.sampleRate));
+    probe.loads++;
+  }
+}
+
+function pump() {
+  send(desk.advance(now()));
+  for (const o of JSON.parse(desk.take_ext())) if (o.kind === "log") probe.logs.push(`${o.level}: ${o.text}`);
+}
+
+async function cmd(addr, ...args) {
+  desk.command(addr, JSON.stringify(args), now());
+  await doLoads();
+  pump();
+}
+window.cmd = cmd;
 
 async function start() {
   $("start").disabled = true;
   probe.state = "booting";
   await initCore();
-  const json = await (await fetch("./scene/hafen.json")).text();
-  probe.fingerprint = fingerprint(json, 30);
+  const text = (u) => fetch(u).then((r) => r.text());
+  const [layout, library, scene] = await Promise.all([text("./layout.json"), text("./samples/index.json"), text(`./scenes/${$("scene").value}.json`)]);
+  probe.fingerprint = fingerprint(layout, library, await text("./scenes/kern/hafen.json"), 20);
+  const nSpk = JSON.parse(layout).speakers.length;
   sonic = new SuperSonic({
-    baseURL: "./node_modules/supersonic-scsynth/dist/",
-    coreBaseURL: "./node_modules/supersonic-scsynth-core/",
-    synthdefBaseURL: "./defs/",
-    sampleBaseURL: "./samples/",
+    baseURL: "./node_modules/supersonic-scsynth/dist/", coreBaseURL: "./node_modules/supersonic-scsynth-core/",
     autoConnect: false,
+    scsynthOptions: { numOutputBusChannels: 2, numInputBusChannels: 2, maxNodes: 4096, maxWireBufs: 256, realTimeMemorySize: 262144 },
   });
   await sonic.init();
   probe.mode = sonic.mode;
@@ -49,16 +80,18 @@ async function start() {
   analyser.fftSize = 2048;
   sonic.node.connect(analyser);
   sonic.node.connect(sonic.audioContext.destination);
+  const defs = JSON.parse(await text("./defs/defs.json")).defs;
+  for (const d of defs) await sonic.loadSynthDef(`./defs/${d}.scsyndef`);
 
-  for (const d of ["pr_loop", "pr_shot", "pr_room"]) await sonic.loadSynthDef(`./defs/${d}.scsyndef`);
-  core = new WCore(json);
-  for (const s of JSON.parse(core.samples()))
-    await sonic.loadSample(s.buf, `./samples/${s.src}/${String(s.index).padStart(2, "0")}.wav`);
-
-  t0 = sonic.clock.now() + 0.2;
-  send(core.start());
-  timer = setInterval(() => {
-    send(core.advance(now() + 0.3));
+  desk = new WDesk(layout, HW, 0, HW + nSpk, 1872);
+  desk.set_library(library);
+  desk.set_scene("szene", scene);
+  t0 = sonic.clock.now();
+  desk.start(0);
+  await cmd("/monitor/gain", 0);
+  await cmd("/scene/load", "szene", 1.5);
+  setInterval(() => {
+    pump();
     const buf = new Float32Array(analyser.fftSize);
     analyser.getFloatTimeDomainData(buf);
     let sum = 0, peak = 0;
@@ -66,30 +99,24 @@ async function start() {
     probe.rms = Math.sqrt(sum / buf.length);
     probe.peak = Math.max(probe.peak, peak);
     probe.t = now();
-    log(`läuft ${probe.t.toFixed(1)} s · Ereignisse ${probe.events} · Pegel ${probe.rms.toFixed(4)} · Modus ${probe.mode}`);
-  }, 50);
+    const st = JSON.parse(desk.stage_state());
+    probe.objects = st.objects.length;
+    log(`läuft ${probe.t.toFixed(1)} s · Befehle ${probe.events} · Puffer ${probe.loads} · Objekte ${st.objects.length} · Raum ${st.room} · Pegel ${probe.rms.toFixed(4)}\n` + probe.logs.slice(-4).join("\n"));
+    if ($("objs").childElementCount !== st.objects.length) {
+      $("objs").replaceChildren(...st.objects.map((o) => {
+        const b = document.createElement("button");
+        b.textContent = o.trigger ? `▶ ${o.id}` : `${o.id}`;
+        b.title = "Auslösen bzw. stumm/laut";
+        b.onclick = () => (o.trigger ? cmd(`/obj/${o.id}/trigger`) : cmd(`/obj/${o.id}/mute`, (b.dataset.m = b.dataset.m === "1" ? "0" : "1") === "1" ? 1 : 0));
+        return b;
+      }));
+    }
+  }, 40);
   probe.state = "running";
-  $("stop").disabled = false;
-}
-
-function stop() {
-  clearInterval(timer);
-  sonic.send("/g_freeAll", 0);
-  probe.state = "stopped";
-  $("stop").disabled = true;
-  log("gestoppt – Seite neu laden für einen neuen Start");
-}
-
-function bind(input, out, id, param) {
-  $(input).oninput = (e) => {
-    const v = Number(e.target.value);
-    $(out).textContent = v;
-    if (core) send(core.set(id, param, v, now()));
-  };
+  $("panic").disabled = false;
 }
 
 $("start").onclick = () => start().catch((e) => { probe.state = "error"; probe.error = String(e); log("Fehler: " + e); });
-$("stop").onclick = stop;
-bind("density", "dv", "moewen", "density");
-bind("gain", "gv", "brandung", "gain");
-bind("room", "rv", "room", "mix");
+$("panic").onclick = () => cmd("/panic", 2, 1);
+$("master").oninput = (e) => { $("mv").textContent = e.target.value; if (desk) cmd("/master/gain", Number(e.target.value)); };
+$("room").onchange = (e) => desk && cmd("/room/preset", e.target.value);

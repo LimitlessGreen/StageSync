@@ -15,6 +15,8 @@ samples/bigben/*.wav
 target/
 probe/web/node_modules/
 probe/web/pkg/
-probe/web/samples/
-probe/web/defs/
-probe/web/scene/
+probe/web/samples
+probe/web/defs
+probe/web/scenes
+probe/web/layout.json
+engine/defs/out/
