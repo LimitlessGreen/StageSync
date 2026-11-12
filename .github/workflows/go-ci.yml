@@ -112,11 +112,11 @@ jobs:
           CC: ${{ matrix.goarch == 'arm64' && 'aarch64-linux-gnu-gcc' || 'gcc' }}
           CXX: ${{ matrix.goarch == 'arm64' && 'aarch64-linux-gnu-g++' || 'g++' }}
           PKG_CONFIG_PATH: ${{ matrix.goarch == 'arm64' && '/usr/lib/aarch64-linux-gnu/pkgconfig' || '' }}
-        run: go build -v -o legacy/stagesync-server-${{ matrix.goos }}-${{ matrix.goarch }} ./cmd/server/
+        run: go build -v -o stagesync-server-${{ matrix.goos }}-${{ matrix.goarch }} ./cmd/server/
 
       - name: Upload binary
         uses: actions/upload-artifact@v7
         with:
-          name: legacy/stagesync-server-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: legacy/stagesync-server/legacy/stagesync-server-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: stagesync-server-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: legacy/stagesync-server/stagesync-server-${{ matrix.goos }}-${{ matrix.goarch }}
           retention-days: 14

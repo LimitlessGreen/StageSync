@@ -551,31 +551,31 @@ jobs:
           - goos: windows
             goarch: amd64
             runner: windows-latest
-            output: legacy/stagesync-server-windows-amd64.exe
+            output: stagesync-server-windows-amd64.exe
             cc: ''
             cxx: ''
           - goos: linux
             goarch: amd64
             runner: ubuntu-latest
-            output: legacy/stagesync-server-linux-amd64
+            output: stagesync-server-linux-amd64
             cc: gcc
             cxx: g++
           - goos: linux
             goarch: arm64
             runner: ubuntu-latest
-            output: legacy/stagesync-server-linux-arm64
+            output: stagesync-server-linux-arm64
             cc: aarch64-linux-gnu-gcc
             cxx: aarch64-linux-gnu-g++
           - goos: darwin
             goarch: amd64
             runner: macos-latest
-            output: legacy/stagesync-server-darwin-amd64
+            output: stagesync-server-darwin-amd64
             cc: ''
             cxx: ''
           - goos: darwin
             goarch: arm64
             runner: macos-latest
-            output: legacy/stagesync-server-darwin-arm64
+            output: stagesync-server-darwin-arm64
             cc: ''
             cxx: ''
     defaults:
@@ -664,10 +664,10 @@ jobs:
             dist/linux-x86_64-packages/StageSync-${{ steps.version.outputs.VER }}-linux-amd64.deb
             dist/linux-x86_64-packages/StageSync-${{ steps.version.outputs.VER }}-linux-x86_64.rpm
             dist/linux-x86_64-packages/StageSync-${{ steps.version.outputs.VER }}-linux-x86_64.tar.gz
-            dist/legacy/stagesync-server-windows-amd64.exe/legacy/stagesync-server-windows-amd64.exe
-            dist/legacy/stagesync-server-linux-amd64/legacy/stagesync-server-linux-amd64
-            dist/legacy/stagesync-server-linux-arm64/legacy/stagesync-server-linux-arm64
-            dist/legacy/stagesync-server-darwin-amd64/legacy/stagesync-server-darwin-amd64
-            dist/legacy/stagesync-server-darwin-arm64/legacy/stagesync-server-darwin-arm64
+            dist/stagesync-server-windows-amd64.exe/stagesync-server-windows-amd64.exe
+            dist/stagesync-server-linux-amd64/stagesync-server-linux-amd64
+            dist/stagesync-server-linux-arm64/stagesync-server-linux-arm64
+            dist/stagesync-server-darwin-amd64/stagesync-server-darwin-amd64
+            dist/stagesync-server-darwin-arm64/stagesync-server-darwin-arm64
             dist/android-apk/StageSync-${{ steps.version.outputs.VER }}-android.apk
             dist/ios-ipa/StageSync-${{ steps.version.outputs.VER }}-ios.ipa
