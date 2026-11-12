@@ -131,6 +131,18 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Zeichenketten, deshalb wirkten die Schalter `closed`, `smooth`, `wrap`, `clamp` nie (Pfade nie geschlossen, immer
     geglättet). Keine gespeicherte Szene setzt diese Schalter; sie laufen im Kern wie im alten Pult.
     Noch nicht angebunden: Effekt-Parameter `fx.<id>.<nr>` (kommt mit 3e), `follow` auf die Lok-Spur (3d).
-  - Offen in Schritt 3: 3d Lok und Big Ben · 3e Ton-Graph und Effekte
+  - **3d Lok und Big Ben fertig** (`core/src/props.rs`, portiert aus `loco.scd` und `bigben.scd`; Anbindung in
+    `stage.rs`): Lok-Physik mit Strecke und Spurhöhe, Pfeife, Auspuffschläge aus Aufnahmen; Big Ben mit allen
+    14 Anlässen inkl. Uhr und Totengeläut, Tempo, Dämpfung, drei Klangarten (Aufnahme/Hybrid/Synthese), Abdämpfen,
+    getrennte und kreisende Glocken, alles in Szenen gespeichert. Klangdefinitionen `src_loco`, `src_bigben`,
+    `src_bbpart`, `bb_smp` in `engine/defs/build.scd` (laufen alle in SuperSonic). Zusatzklänge (Lok-Schläge,
+    Glocken) stehen in `samples/extra.json` → `set_extra_samples`; Uhrzeit für „jetzt“ gibt der Wirt (`set_wall_clock`).
+    Vergleichstest `tools/props_golden.py`: 1240 Lok-Takte und die Schlagzeiten von 11 Anlässen stimmen mit dem
+    alten Pult überein (Läut-Routine dafür mit `.next` schrittweise weitergeschaltet, ohne Echtzeit).
+    Nativ = WebAssembly mit Lok: `testhafen` 20 s `2ba07d57a59e24d6`.
+    Abweichungen: kreisende Glocken im 30-Hz-Takt statt 20 Hz (gleiche Winkelgeschwindigkeit); Lok-Werte gehen nur bei
+    Änderung an die Quelle; wird eine getrennte Glocke einzeln gelöscht, klingt sie wieder über Big Ben (altes Pult
+    schrieb weiter in den freigegebenen Bus); Meldung `/bigben/strike` ans Pult fehlt noch (kommt mit dem Server).
+  - Offen in Schritt 3: · 3e Ton-Graph und Effekte
     (`audiograph.scd`, `fx.scd`; VST3 nur nativ) · 3f Abläufe (`/seq/…`), Mitschnitt, automatische Sicherung ·
     3g nativer Live-Wirt (bisher nur Offline-Rendern) – gehört zum Server in Schritt 4.

@@ -204,6 +204,128 @@ def.(\src_bell, { |out, t_trig = 0, freq = 620|
 def.(\src_mic, { |out, ch = 0| Out.ar(out, SoundIn.ar(ch)) });
 def.(\src_in, { |out, ch = 0, st = 0| Out.ar(out, [SoundIn.ar(ch), SoundIn.ar(ch + 1) * st]) });
 
+
+// ---------------------------------------------------------------- Dampflok (aus loco.scd; Physik im Kern: core/src/props.rs)
+~loco = (wheelD: 1.75, railLen: 9.0, vmax: 25);
+~locoAxles = [0, 2.3, 4.6, 7.8, 10.0, 14, 19.5, 25.5, 31, 37, 42.5];   // Lok, Tender, 3 Wagen
+~locoAxleAmp = [1, 1, 0.9, 0.7, 0.7, 0.5, 0.5, 0.45, 0.45, 0.4, 0.4];
+def.(\src_loco, { |out, speed = 0, reg = 0, cutoff = 0.6, brake = 0, cocks = 0, safety = 0,
+	injector = 0, whistle = 0, wpitch = 1, sampleMix = 0, nbufs = 0, density = 0.5|
+	var bufs = NamedControl.kr(\bufs, 0 ! 8);
+	var v = speed.lag(0.2), rg = reg.lag(0.4), co = cutoff.lag(0.4);
+	var revRate = v / (pi * ~loco.wheelD);
+	var chuffRate = revRate * 4;
+	var interval = chuffRate.max(0.3).reciprocal;
+	var trig = Impulse.ar(chuffRate, 0.92);   // erster Schlag kurz nach dem Anfahren
+	var beatAmp = Demand.ar(trig, 0, Dseq([1, 0.74, 0.92, 0.68], inf)) * Demand.ar(trig, 0, Dwhite(0.85, 1.1));
+	var beatTone = Demand.ar(trig, 0, Dwhite(0.88, 1.12));
+	var strength = (rg * (0.3 + (co * 0.9))).clip(0, 1.2);
+	var decay = (0.12 + (co * 0.45)).min(interval * 0.95);
+	var env = EnvGen.ar(Env.perc(0.006, 1, 1, -5), trig, timeScale: decay);
+	var noise = WhiteNoise.ar;
+	var chuff, roar, smp, cock, rods, joints, roll, saf, inj, squeal, simmer, whis, sig;
+
+	// --- Auspuffschlag (synthetisch): Druckstoß durch Blasrohr/Schornstein
+	chuff = Resonz.ar(noise, 95 * beatTone, 0.6) * 5
+		+ BPF.ar(noise, 230 * beatTone, 0.9) * 1.4
+		+ BPF.ar(noise, 700 * beatTone, 1.2) * 0.6
+		+ (HPF.ar(noise, 2600) * 0.25 * co);
+	chuff = (chuff * env * beatAmp * 2.2).tanh * strength;
+	// bei hohem Tempo verschmelzen die Schläge zu einem Rauschen
+	roar = LPF.ar(BrownNoise.ar, 300 + (v * 25)) * rg * (chuffRate / 14).clip(0, 1) * 0.5;
+
+	// --- echte Schläge aus Samples (zwei Stimmen im Wechsel)
+	smp = 2.collect { |k|
+		var t = PulseDivider.ar(trig, 2, k);
+		var b = Select.kr(TIRand.kr(0, (nbufs - 1).max(0), A2K.kr(t)), bufs);
+		PlayBuf.ar(1, b, BufRateScale.kr(b) * Latch.ar(beatTone.sqrt, t), t)
+			* EnvGen.ar(Env([0, 1, 1, 0], [0.002, 1, 0.08]), t, timeScale: decay * 1.4)
+	}.sum * beatAmp * strength * (nbufs > 0);
+	chuff = (chuff * (1 - sampleMix)) + (smp * sampleMix * 1.5);
+
+	// --- Zylinderhähne: Dampfstrahl bei jedem Schlag + Grundzischen
+	cock = (HPF.ar(noise, 1500) + BPF.ar(noise, 4200, 0.6)) *
+		(EnvGen.ar(Env.perc(0.01, 1, 1, -2), trig, timeScale: interval * 0.9) * (0.4 + rg) + 0.12) * cocks.lag(0.3) * 0.5;
+
+	// --- Treib- und Kuppelstangen: metallisches Klappern pro Umdrehung
+	rods = Ringz.ar(Impulse.ar(revRate * 2) * Demand.ar(Impulse.ar(revRate * 2), 0, Dwhite(0.3, 1)),
+		[1350, 2240, 3120, 870], [0.05, 0.04, 0.03, 0.08]).sum * 0.025 * (v / 10).clip(0, 1);
+
+	// --- Schienenstöße: jede Achse überfährt den Stoß nacheinander
+	joints = ~locoAxles.collect { |pos, i|
+		var t = TDelay.ar(Impulse.ar(v / ~loco.railLen), (pos / v.max(0.5)).min(60));
+		var e = Decay2.ar(t, 0.001, 0.06);
+		(Ringz.ar(t, [180, 540, 1250], [0.12, 0.06, 0.03]).sum * 0.08 + (BPF.ar(noise, 2000, 1) * e * 0.6))
+			* ~locoAxleAmp[i]
+	}.sum * (v / 6).clip(0, 1);
+
+	// --- Rollgeräusch
+	roll = LPF.ar(BrownNoise.ar, 150 + (v * 35)) * (v / ~loco.vmax).clip(0, 1) * 0.5;
+
+	// --- Sicherheitsventil, Injektor, Bremse, Kessel
+	saf = (HPF.ar(noise, 1200) + BPF.ar(noise, 3300, 0.25, 2) + BPF.ar(noise, 6100, 0.3)) * safety.lag(0.6) * 0.45;
+	inj = (BPF.ar(noise, 5200, 0.4) + (SinOsc.ar(2900 + LFNoise2.kr(4, 60)) * 0.08) + LPF.ar(BrownNoise.ar, 400) * 0.3)
+		* injector.lag(0.5) * 0.35;
+	squeal = (BPF.ar(noise, 2700 + LFNoise1.kr(1.3, 400), 0.015) * 9 + BPF.ar(noise, 800, 1) * 0.4)
+		* brake.lag(0.3) * (v / 3).clip(0, 1) * (v > 0.2) * 0.5;
+	simmer = HPF.ar(PinkNoise.ar, 3500) * 0.02 + (Dust.ar(3) * 0.15).lag(0.0005);
+
+	// --- Pfeife (1870er Glockenpfeife, ein Ton, schrill), Taste halten
+	whis = {
+		var g = EnvGen.kr(Env.asr(0.08, 1, 0.25), whistle);
+		var f = 820 * wpitch * EnvGen.kr(Env([0.92, 1], [0.15]), whistle) * (1 + LFNoise2.kr(6, 0.003));
+		var exc = PinkNoise.ar + (Saw.ar(f) * 0.1);
+		(Mix(BPF.ar(exc, f * [1, 2, 3.02], [0.004, 0.006, 0.01], [10, 4, 1.5])) + (BPF.ar(noise, 5000, 1) * 0.08)) * g * 0.35
+	}.value;
+
+	sig = chuff + roar + cock + rods + joints + roll + saf + inj + squeal + simmer + whis;
+	Out.ar(out, LeakDC.ar(sig) * 0.5);
+});
+
+// ---------------------------------------------------------------- Big Ben (aus bigben.scd; Läutwerk im Kern)
+~bb = (gain: [1, 1, 1, 1, 1], level: 1.0, resRms: 0.02 ! 5);
+~bbModel = { |f, ring = 1|
+	var r = [0.5, 1, 1.2, 1.5, 2, 2.5, 2.67, 3.0, 3.35, 4.0, 4.55, 5.15, 5.85, 6.6, 7.35, 8.2, 9.1, 10.05, 11.1, 12.3];
+	var a = [0.55, 0.42, 0.75, 0.22, 1, 0.5, 0.35, 0.55, 0.25, 0.4, 0.22, 0.2, 0.15, 0.13, 0.1, 0.08, 0.07, 0.05, 0.04, 0.03];
+	r.collect { |x, k| [x * f, a[k] * 0.06, (if(k == 0) { 16 } { 13 / x }) * ring] }
+};
+~bb.modes = [[415.30, 0.9], [369.99, 0.95], [329.63, 1.0], [246.94, 1.15], [164.81, 1.9]].collect { |x| ~bbModel.(*x) };
+if(File.exists(here +/+ "../bigben_model.scd")) { (here +/+ "../bigben_model.scd").load } { "Big Ben: bigben_model.scd fehlt → Ersatzmodell".postln };
+def.(\src_bigben, { |out, muffle = 0, t_trig = 0, clang = 1, damp = 1|
+	// o0..o4: Ausgang je Glocke (Standard = out; bei getrennten Glocken der Bus des jeweiligen Glocken-Objekts)
+	var outs = 5.collect { |i| NamedControl.kr(("o" ++ i).asSymbol, 0) };
+	var mf = muffle.lag(0.3), ofs = [0, 0.0004, 0.0011, 0.0017, 0.0026, 0.0031, 0.0039, 0.0046];
+	var sig = 5.collect { |i|
+		var tr = NamedControl.tr(("b" ++ i).asSymbol, 0) + (t_trig * (i == 4).binaryValue);   // Wert = Anschlagstärke
+		var vel = Latch.kr(tr, tr);
+		var imp = DelayN.ar(T2A.ar(tr), 0.01, ControlDur.ir);   // einen Block später: Filter kennt dann schon die Stärke
+		var m = ~bb.modes[i].flop, n = m[0].size;
+		var cut = (vel.linexp(0.4, 1, 3500, 16000) * mf.linexp(0, 1, 1, 0.06)).clip(300, 16000);
+		var exc = LPF.ar(imp, cut), dsc = (1 - (mf * 0.35)) * damp.lag(0.05);
+		var body = ofs.size.collect { |j|
+			var idx = (j, j + ofs.size .. n - 1);
+			DynKlank.ar(`[m[0][idx], m[1][idx], m[2][idx]], DelayN.ar(exc, 0.006, ofs[j]), decayscale: dsc)
+		}.sum;
+		// Anschlaggeräusch (nur reine Synthese; im Hybrid kommt es aus der Aufnahme)
+		var nz = HPF.ar(LPF.ar(WhiteNoise.ar, (cut * 0.3).clip(300, 4500)), 600)
+			* Decay2.ar(imp, 0.004, if(i == 4) { 0.45 } { 0.25 }) * (~bb.resRms[i] / 0.22) * clang;
+		(body + nz) * ~bb.gain[i]
+	};
+	5.do { |i| Out.ar(Select.kr(outs[i] > 0, [out, outs[i]]), LeakDC.ar(sig[i]) * ~bb.level) };
+});
+
+// stumme Quelle der Glocken-Objekte (der Klang kommt über deren Bus von der Big-Ben-Quelle bzw. den Einzelschlägen)
+def.(\src_bbpart, { |out| Out.ar(out, Silent.ar(2)) });
+
+// Einzelschlag aus der Aufnahme (ganzer Ausklang) bzw. nur der Anschlag (Hybrid); endet von selbst.
+// dbus: Steuerbus des Objekts, > 0 = abdämpfen
+def.(\bb_smp, { |out, buf, amp = 1, muffle = 0, dbus|
+	var env = EnvGen.kr(Env.cutoff(1.0, 1, -3), 1 - (In.kr(dbus) > 0), doneAction: 2);
+	var sig = PlayBuf.ar(1, buf, BufRateScale.ir(buf), doneAction: 2);
+	sig = LPF.ar(sig, muffle.linexp(0, 1, 18000, 900));
+	Out.ar(out, sig * env * amp * ~bb.level);
+});
+
 defs.do { |d| d.writeDefFile(outDir) };
 File.use(outDir +/+ "defs.json", "w", { |f|
 	f.write("{\"speakers\":%,\"defs\":[%]}".format(nSpk, defs.collect { |d| d.name.asString.quote }.join(",")))

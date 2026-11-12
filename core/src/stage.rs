@@ -7,9 +7,12 @@
 //!
 //! Steuergraph und Timeline: `graph.rs`, getaktet 30-mal pro Sekunde aus `advance`.
 //!
-//! Noch nicht portiert: Effekte (VST3), Ton-Graph, Abläufe, Lok, Big Ben, Mitschnitt.
+//! Lok und Big Ben: Logik in `props.rs`, hier Knoten, Busse und Schläge.
+//!
+//! Noch nicht portiert: Effekte (VST3), Ton-Graph, Abläufe, Mitschnitt.
 
 use crate::graph::{Graph, V};
+use crate::props::{Act, BigBen, Loco, Mode, ANLAESSE};
 use crate::osc::{self, Arg};
 use crate::show::Val;
 use crate::Event;
@@ -34,8 +37,9 @@ const N_SUB: i32 = 22;
 const N_MASTER: i32 = 23;
 const N_MON: i32 = 24;
 
-const SYNTH_SOURCES: [&str; 5] = ["src_waves", "src_gulls", "src_engine", "src_whistle", "src_bell"];
-const TRIGGERABLE: [&str; 2] = ["src_bell", "src_whistle"];
+const SYNTH_SOURCES: [&str; 8] =
+    ["src_waves", "src_gulls", "src_engine", "src_whistle", "src_bell", "src_loco", "src_bigben", "src_bbpart"];
+const TRIGGERABLE: [&str; 3] = ["src_bell", "src_whistle", "src_bigben"];
 const GRAPH_DT: f64 = 1.0 / 30.0;
 const ROOM_KEYS: [(&str, f64, f64); 5] =
     [("t60", 0.1, 12.0), ("size", 0.2, 4.0), ("damp", 500.0, 16000.0), ("pre", 0.0, 0.2), ("amp", 0.0, 2.0)];
@@ -303,6 +307,8 @@ struct Obj {
     mover: Option<Mover>,
     /// nächster Einsatz im Modus „scatter“
     task: Option<f64>,
+    loco: Option<Loco>,
+    bigben: Option<BigBen>,
 }
 
 enum Job {
@@ -347,6 +353,15 @@ pub struct Stage {
     started: bool,
     pub graph: Graph,
     graph_next: Option<f64>,
+    loco_files: Vec<String>,
+    loco_bufs: Vec<i32>,
+    bb_files: Vec<String>,
+    bb_bufs: Vec<i32>,
+    next_cbus: i32,
+    /// Uhrzeit des Wirts: (Sekunden seit Mitternacht, zu Wirtszeit)
+    wall: Option<(f64, f64)>,
+    /// zuletzt bekannte Zeit des Wirts
+    now: f64,
 }
 
 fn room(t60: f64, size: f64, damp: f64, pre: f64, amp: f64) -> Room {
@@ -391,6 +406,13 @@ impl Stage {
             started: false,
             graph: Graph::new(seed),
             graph_next: None,
+            loco_files: Vec::new(),
+            loco_bufs: Vec::new(),
+            bb_files: Vec::new(),
+            bb_bufs: Vec::new(),
+            next_cbus: 100,
+            wall: None,
+            now: 0.0,
             layout,
             cfg,
         }
@@ -453,6 +475,44 @@ impl Stage {
         Ok(())
     }
 
+    /// Lok-Auspuffschläge (je ein Schlag, mono; höchstens 8), Pfade wie sie der Wirt laden kann
+    pub fn set_loco_samples(&mut self, files: &[String]) {
+        self.loco_files = files.iter().take(8).cloned().collect();
+    }
+
+    /// Big-Ben-Aufnahmen: 5 ganze Schläge (b0..b4), dann 5 Anschläge ohne Teiltöne (r0..r4)
+    pub fn set_bigben_samples(&mut self, files: &[String]) {
+        if files.len() == 10 {
+            self.bb_files = files.to_vec();
+        }
+    }
+
+    /// Inhalt von samples/extra.json: {"loco": [...], "bigben": [10 Dateien]}
+    pub fn set_extra_samples(&mut self, json: &str) -> Result<(), String> {
+        let v: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let list = |k: &str| -> Vec<String> {
+            v.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                .unwrap_or_default()
+        };
+        self.set_loco_samples(&list("loco"));
+        self.set_bigben_samples(&list("bigben"));
+        Ok(())
+    }
+
+    /// Uhrzeit des Wirts (Sekunden seit Mitternacht) zur Zeit `now` – für Big Ben „jetzt“
+    pub fn set_wall_clock(&mut self, day_secs: f64, now: f64) {
+        self.wall = Some((day_secs, now));
+    }
+
+    fn mono_loads(&mut self, files: &[String]) -> Vec<i32> {
+        files.iter().map(|f| {
+            let b = self.next_buf;
+            self.next_buf += 1;
+            self.loads.push(Load { buf: b, file: f.clone(), channel: 0 });
+            b
+        }).collect()
+    }
+
     /// Puffer für Klänge vorab anfordern (vor einer Show alle Klänge der Cue-Liste).
     pub fn preload(&mut self, src: &str) {
         if let Some(sid) = src.strip_prefix("lib:") {
@@ -499,8 +559,9 @@ impl Stage {
 
     /// Alles ausgeben, was bis `now` fällig ist (Bewegungen, gestreute Einzeltöne, verzögerte Befehle).
     pub fn advance(&mut self, now: f64) -> Vec<Event> {
+        self.now = now;
         loop {
-            // 0 = Auftrag, 1 = Bewegung, 2 = Einzelton, 3 = Takt des Steuergraphen
+            // 0 = Auftrag, 1 = Bewegung, 2 = Einzelton, 3 = Steuertakt (Graph, Lok, kreisende Glocken), 4 = Läutwerk
             let mut best: Option<(f64, u8, usize)> = None;
             let pick = |t: f64, kind: u8, i: usize, best: &mut Option<(f64, u8, usize)>| {
                 if t <= now && best.map(|b| t < b.0).unwrap_or(true) {
@@ -526,6 +587,9 @@ impl Stage {
                 if let Some(t) = o.task {
                     pick(t, 2, i, &mut best);
                 }
+                if let Some(t) = o.bigben.as_ref().and_then(|b| b.next) {
+                    pick(t, 4, i, &mut best);
+                }
             }
             let Some((t, kind, i)) = best else { break };
             match kind {
@@ -548,7 +612,18 @@ impl Stage {
                 }
                 3 => {
                     self.graph_next = Some(t + GRAPH_DT);
-                    self.graph_tick(t);
+                    self.control_tick(t);
+                }
+                4 => {
+                    let act = self.objects[i].bigben.as_mut().unwrap().fire(t);
+                    match act {
+                        Act::Strike(bell, vel) => self.bb_strike(i, bell, vel, t),
+                        Act::Muffle(v) => {
+                            let node = self.objects[i].src;
+                            self.set(t, node, &[("muffle", v)]);
+                        }
+                        Act::Wait | Act::Done => {}
+                    }
                 }
                 _ => {
                     let d = self.objects[i].density;
@@ -836,6 +911,7 @@ impl Stage {
             id: id.to_string(), kind, pos, bus, doppler: 1.0, src_def: src.to_string(), gain_db, mute: false, density,
             width, rev: 1.0, lpf: 20000.0, hpf: 20.0, pitch: 1.0, lfe: 1.0, smode: "synth".into(), stereo: false,
             mic_ch: ch, src: -1, spat: -1, spat_def: String::new(), lib: None, last_buf: None, mover: None, task: None,
+            loco: None, bigben: None,
         };
         let node = self.node();
         o.src = node;
@@ -876,6 +952,7 @@ impl Stage {
         }
         self.objects.push(o);
         let i = self.objects.len() - 1;
+        self.init_prop(i, t);
         self.make_spat(i, fade, t);
         self.update_obj(i, t);
         Some(i)
@@ -883,7 +960,21 @@ impl Stage {
 
     fn remove_obj(&mut self, id: &str, fade: f64, t: f64) {
         let Some(i) = self.idx(id) else { return };
+        // Big Ben nimmt seine getrennten Glocken mit
+        if let Some(ps) = self.objects[i].bigben.as_mut().and_then(|b| b.parts.take()) {
+            for p in ps {
+                self.remove_obj(&p, fade, t);
+            }
+        }
+        let Some(i) = self.idx(id) else { return };
         let o = self.objects.remove(i);
+        // eine getrennte Glocke verschwindet: ihre Glocke klingt wieder über Big Ben
+        let owners: Vec<usize> = (0..self.objects.len())
+            .filter(|k| self.objects[*k].bigben.as_ref().and_then(|b| b.parts.as_ref()).map(|p| p.contains(&o.id)).unwrap_or(false))
+            .collect();
+        for k in owners {
+            self.bb_route(k, t);
+        }
         self.set(t, o.spat, &[("fade", fade), ("gate", 0.0)]);
         let done = t + fade + 0.3;
         self.later(done, Job::Send(osc::msg("/n_free", &[Arg::I(o.src)])));
@@ -894,7 +985,24 @@ impl Stage {
         let Some(i) = self.idx(id) else { return self.warn(format!("unbekanntes Objekt {id}")) };
         let a0 = a.first().copied().unwrap_or(0.0);
         let a1 = a.get(1).copied();
+        if let (Some(lc), "pos" | "move") = (self.objects[i].loco.as_mut(), cmd) {
+            lc.track_y = Some(a1.unwrap_or(0.0));
+        }
         match cmd {
+            "whistle" => {
+                if let Some(lc) = self.objects[i].loco.as_mut() {
+                    lc.whistle = a0;
+                }
+                let node = self.objects[i].src;
+                self.set(t, node, &[("whistle", a0)]);
+            }
+            "trigger" if self.objects[i].bigben.is_some() => {
+                // letzten Anlass erneut läuten
+                let wall = self.wall.map(|(d, at)| (d + (t - at)).rem_euclid(86400.0));
+                let b = self.objects[i].bigben.as_mut().unwrap();
+                let (an, h, m) = (b.anlass.clone(), b.h, b.m);
+                b.play(&an, h, m, t, wall);
+            }
             "pos" => {
                 let o = &mut self.objects[i];
                 o.mover = None;
@@ -979,15 +1087,254 @@ impl Stage {
     }
 
     // ------------------------------------------------------------ Steuergraph
-    fn graph_tick(&mut self, t: f64) {
-        if self.graph.is_empty() && !self.graph.playing {
-            return;
+    /// 30-mal pro Sekunde: Steuergraph, Lok-Physik, kreisende Glocken
+    fn control_tick(&mut self, t: f64) {
+        if !(self.graph.is_empty() && !self.graph.playing) {
+            let objs = &self.objects;
+            let pos = |id: &str| objs.iter().find(|o| o.id == id).map(|o| o.pos);
+            let vals = self.graph.tick(GRAPH_DT, &pos);
+            for (to, input, v) in vals {
+                self.graph_apply(&to, &input, v, t);
+            }
         }
-        let objs = &self.objects;
-        let pos = |id: &str| objs.iter().find(|o| o.id == id).map(|o| o.pos);
-        let vals = self.graph.tick(GRAPH_DT, &pos);
-        for (to, input, v) in vals {
-            self.graph_apply(&to, &input, v, t);
+        for i in 0..self.objects.len() {
+            let o = &mut self.objects[i];
+            let Some(lc) = o.loco.as_mut() else { continue };
+            if let Some(x) = lc.step(GRAPH_DT, o.pos.x) {
+                let y = lc.track_y.unwrap_or(o.pos.y);
+                if x != o.pos.x || y != o.pos.y {
+                    o.pos = P::new(x, y);
+                    o.mover = None;
+                    self.update_obj(i, t);
+                }
+            }
+            let o = &mut self.objects[i];
+            if let Some(c) = o.loco.as_mut().unwrap().controls() {
+                let node = o.src;
+                self.set(t, node, &c);
+            }
+        }
+        for i in 0..self.objects.len() {
+            let Some(b) = self.objects[i].bigben.as_mut() else { continue };
+            if !b.orbit.on {
+                continue;
+            }
+            let Some(parts) = b.parts.clone() else { continue };
+            b.orbit.a = (b.orbit.a + b.orbit.v * GRAPH_DT).rem_euclid(360.0);
+            let (a0, r, c) = (b.orbit.a, b.orbit.r, self.objects[i].pos);
+            for (k, id) in parts.iter().enumerate() {
+                let Some(j) = self.idx(id) else { continue };
+                let a = (a0 + k as f64 * 72.0).to_radians();
+                let o = &mut self.objects[j];
+                o.mover = None;
+                o.pos = c.add(P::new(r * libm::sin(a), -r * libm::cos(a)));
+                self.update_obj(j, t);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ Lok und Big Ben
+    /// Zustand für Lok bzw. Big Ben anlegen, sobald ein solches Objekt entsteht
+    fn init_prop(&mut self, i: usize, t: f64) {
+        let node = self.objects[i].src;
+        match self.objects[i].src_def.as_str() {
+            "src_loco" => {
+                self.objects[i].loco = Some(Loco::new(self.objects[i].pos.y));
+                if self.loco_bufs.is_empty() && !self.loco_files.is_empty() {
+                    let f = self.loco_files.clone();
+                    self.loco_bufs = self.mono_loads(&f);
+                }
+                if !self.loco_bufs.is_empty() {
+                    let mut b: Vec<f64> = self.loco_bufs.iter().map(|x| *x as f64).collect();
+                    let n = b.len() as f64;
+                    b.resize(8, b[0]);
+                    self.setn(t, node, "bufs", &b);
+                    self.set(t, node, &[("nbufs", n)]);
+                }
+            }
+            "src_bigben" => {
+                if self.bb_bufs.is_empty() && !self.bb_files.is_empty() {
+                    let f = self.bb_files.clone();
+                    self.bb_bufs = self.mono_loads(&f);
+                }
+                let dbus = self.next_cbus;
+                self.next_cbus += 1;
+                self.emit(t, osc::msg("/c_set", &[Arg::I(dbus), Arg::F(0.0)]));
+                let mode = if self.bb_bufs.is_empty() { Mode::Synth } else { Mode::Sampler };
+                self.objects[i].bigben = Some(BigBen::new(dbus, mode));
+                self.bb_set_mode(i, mode, t);
+            }
+            _ => {}
+        }
+    }
+
+    fn bb_set_mode(&mut self, i: usize, mode: Mode, t: f64) {
+        let b = self.objects[i].bigben.as_mut().unwrap();
+        b.mode = mode;
+        let node = self.objects[i].src;
+        // im Hybrid kommt der Anschlag aus der Aufnahme
+        self.set(t, node, &[("clang", if mode == Mode::Hybrid { 0.0 } else { 1.0 })]);
+    }
+
+    /// Objekt, auf das eine Glocke klingt: das getrennte Glocken-Objekt, falls vorhanden, sonst Big Ben selbst
+    fn bb_target(&self, i: usize, bell: usize) -> usize {
+        self.objects[i].bigben.as_ref()
+            .and_then(|b| b.parts.as_ref())
+            .and_then(|p| p.get(bell))
+            .and_then(|id| self.idx(id))
+            .unwrap_or(i)
+    }
+
+    /// Ausgänge der Synthese auf die Glocken-Busse legen (0 = Standard-Ausgang)
+    fn bb_route(&mut self, i: usize, t: f64) {
+        let ctl: Vec<(String, f64)> = (0..5).map(|bell| {
+            let k = self.bb_target(i, bell);
+            (format!("o{bell}"), if k == i { 0.0 } else { self.objects[k].bus as f64 })
+        }).collect();
+        let node = self.objects[i].src;
+        let c: Vec<(&str, f64)> = ctl.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        self.set(t, node, &c);
+    }
+
+    fn bb_strike(&mut self, i: usize, bell: usize, vel: f64, t: f64) {
+        let v = vel * self.rrand(0.9, 1.0);
+        let k = self.bb_target(i, bell);
+        let b = self.objects[i].bigben.as_ref().unwrap();
+        let (muffle, dbus) = (b.muffle, b.dbus);
+        let mode = if self.bb_bufs.is_empty() { Mode::Synth } else { b.mode };
+        let out = self.objects[k].bus as f64;
+        let smp = |st: &mut Stage, buf: i32| {
+            let node = st.node();
+            st.s_new(t, "bb_smp", node, 1, G_SRC,
+                     &[("out", out), ("buf", buf as f64), ("amp", v), ("muffle", muffle), ("dbus", dbus as f64)]);
+        };
+        if mode == Mode::Sampler {
+            smp(self, self.bb_bufs[bell]);
+        } else {
+            let node = self.objects[i].src;
+            self.set(t, node, &[(["b0", "b1", "b2", "b3", "b4"][bell], v)]);
+            if mode == Mode::Hybrid {
+                smp(self, self.bb_bufs[5 + bell]);
+            }
+        }
+    }
+
+    fn bb_split(&mut self, i: usize, on: bool, t: f64) {
+        let id = self.objects[i].id.clone();
+        let has = self.objects[i].bigben.as_ref().unwrap().parts.is_some();
+        if on && !has {
+            let (pos, gain) = (self.objects[i].pos, self.objects[i].gain_db);
+            let ids: Vec<String> = (0..5).map(|k| format!("{id}_glocke{}", k + 1)).collect();
+            for (k, pid) in ids.iter().enumerate() {
+                self.add_obj(pid, "src_bbpart", pos.add(P::new((k as f64 - 2.0) * 3.0, 0.0)), gain, 0.5, 0.0, None, 0.1,
+                             Kind::Atmos, t);
+            }
+            let i = self.idx(&id).unwrap();
+            self.objects[i].bigben.as_mut().unwrap().parts = Some(ids);
+            self.bb_route(i, t);
+        }
+        if !on && has {
+            let b = self.objects[i].bigben.as_mut().unwrap();
+            b.orbit.on = false;
+            let ps = b.parts.take().unwrap();
+            self.bb_route(i, t);
+            for pid in ps {
+                self.remove_obj(&pid, 0.5, t);
+            }
+        }
+    }
+
+    fn bb_orbit(&mut self, i: usize, on: bool, r: Option<f64>, v: Option<f64>, t: f64) {
+        {
+            let b = self.objects[i].bigben.as_mut().unwrap();
+            if let Some(r) = r {
+                b.orbit.r = r.clamp(0.5, 100.0);
+            }
+            if let Some(v) = v {
+                b.orbit.v = v.clamp(-360.0, 360.0);
+            }
+        }
+        if on && self.objects[i].bigben.as_ref().unwrap().parts.is_none() {
+            self.bb_split(i, true, t);
+        }
+        let i = self.idx(&self.objects[i].id.clone()).unwrap();
+        let b = self.objects[i].bigben.as_mut().unwrap();
+        b.orbit.on = on && b.parts.is_some();
+    }
+
+    /// Läutwerk anhalten und alles Klingende in ~1 s abdämpfen
+    fn bb_damp(&mut self, i: usize, t: f64) {
+        let node = self.objects[i].src;
+        let b = self.objects[i].bigben.as_mut().unwrap();
+        b.stop();
+        let (dbus, muffle) = (b.dbus, b.muffle);
+        self.emit(t, osc::msg("/c_set", &[Arg::I(dbus), Arg::F(1.0)]));
+        self.set(t, node, &[("damp", 0.03)]);
+        self.later(t + 1.2, Job::Send(osc::msg("/c_set", &[Arg::I(dbus), Arg::F(0.0)])));
+        self.later(t + 1.2, Job::Send(Self::set_msg(node, &[("damp", 1.0), ("muffle", muffle)])));
+    }
+
+    /// /obj/<id>/bigben <befehl> …
+    fn bigben_cmd(&mut self, id: &str, args: &[Val], t: f64) {
+        let Some(i) = self.idx(id) else { return self.warn(format!("unbekanntes Objekt {id}")) };
+        if self.objects[i].bigben.is_none() {
+            return self.warn(format!("{id} ist kein Big Ben"));
+        }
+        let text = |k: usize| match args.get(k) {
+            Some(Val::S(s)) => s.clone(),
+            Some(Val::I(x)) => x.to_string(),
+            Some(Val::F(x)) => x.to_string(),
+            None => String::new(),
+        };
+        let num = |k: usize| match args.get(k) {
+            Some(Val::I(x)) => Some(*x as f64),
+            Some(Val::F(x)) => Some(*x),
+            Some(Val::S(s)) => s.parse().ok(),
+            None => None,
+        };
+        let node = self.objects[i].src;
+        match text(0).as_str() {
+            "play" => {
+                let wall = self.wall.map(|(d, at)| (d + (t - at)).rem_euclid(86400.0));
+                let b = self.objects[i].bigben.as_mut().unwrap();
+                let (h, m) = (num(2).map(|x| x as i64).unwrap_or(b.h), num(3).map(|x| x as i64).unwrap_or(b.m));
+                b.play(&text(1), h, m, t, wall);
+            }
+            "stop" => {
+                let b = self.objects[i].bigben.as_mut().unwrap();
+                b.stop();
+                let m = b.muffle;
+                self.set(t, node, &[("muffle", m)]);
+            }
+            "muffle" => {
+                let m = num(1).unwrap_or(0.0).clamp(0.0, 1.0);
+                self.objects[i].bigben.as_mut().unwrap().muffle = m;
+                self.set(t, node, &[("muffle", m)]);
+            }
+            "tempo" => self.objects[i].bigben.as_mut().unwrap().tempo = num(1).unwrap_or(1.0).clamp(0.5, 2.0),
+            "mode" => self.bb_set_mode(i, Mode::parse(&text(1)), t),
+            "split" => self.bb_split(i, num(1).unwrap_or(0.0) > 0.0, t),
+            "orbit" => self.bb_orbit(i, num(1).unwrap_or(0.0) > 0.0, num(2), num(3), t),
+            "damp" => self.bb_damp(i, t),
+            "strike" => {
+                let bell = (num(1).unwrap_or(4.0) as i64).clamp(0, 4) as usize;
+                self.bb_strike(i, bell, num(2).unwrap_or(1.0).clamp(0.2, 1.0), t);
+            }
+            other => self.warn(format!("Big Ben kennt {other} nicht")),
+        }
+    }
+
+    /// /obj/<id>/loco <param> <wert>
+    fn loco_cmd(&mut self, id: &str, key: &str, v: f64) {
+        let Some(i) = self.idx(id) else { return self.warn(format!("unbekanntes Objekt {id}")) };
+        let y = self.objects[i].pos.y;
+        match self.objects[i].loco.as_mut() {
+            Some(lc) => {
+                if !lc.set(key, v, y) {
+                    self.warn(format!("Lok kennt {key} nicht"));
+                }
+            }
+            None => self.warn(format!("{id} ist keine Lok")),
         }
     }
 
@@ -1001,6 +1348,9 @@ impl Stage {
                         let o = &mut self.objects[i];
                         o.mover = None;
                         o.pos = p;
+                        if let Some(lc) = o.loco.as_mut() {
+                            lc.track_y = Some(p.y);
+                        }
                         self.update_obj(i, t);
                     }
                 }
@@ -1056,6 +1406,12 @@ impl Stage {
                 if let Some(c) = o.mic_ch {
                     d["ch"] = json!(c);
                 }
+                if let Some(lc) = &o.loco {
+                    d["loco"] = lc.to_json();
+                }
+                if let Some(b) = &o.bigben {
+                    d["bigben"] = b.to_json(); // getrennte Glocken sind eigene Einträge
+                }
                 d
             })
             .collect();
@@ -1085,6 +1441,7 @@ impl Stage {
             }
         }
         self.graph.set(j.get("graph").cloned(), "");
+        let mut bells: Vec<(String, Value)> = Vec::new();
         for d in j.get("objects").and_then(Value::as_array).cloned().unwrap_or_default() {
             let id = d["id"].as_str().unwrap_or("").to_string();
             let src = d["src"].as_str().unwrap_or("").to_string();
@@ -1113,7 +1470,41 @@ impl Stage {
             if mute {
                 self.set(t, spat, &[("gain", 0.0)]);
             }
+            let y = self.objects[i].pos.y;
+            if let (Some(lc), Some(ld)) = (self.objects[i].loco.as_mut(), d.get("loco")) {
+                lc.restore(ld, y);
+            }
+            if let Some(bd) = d.get("bigben") {
+                bells.push((id.clone(), bd.clone()));
+            }
             self.update_obj(i, t);
+        }
+        // Big Ben erst, wenn auch seine Glocken-Objekte da sind
+        for (id, bd) in bells {
+            let Some(i) = self.idx(&id) else { continue };
+            if self.objects[i].bigben.is_none() {
+                continue;
+            }
+            let muffle = num(&bd, "muffle", 0.0);
+            let node = self.objects[i].src;
+            {
+                let b = self.objects[i].bigben.as_mut().unwrap();
+                b.muffle = muffle;
+                b.tempo = num(&bd, "tempo", 1.0);
+            }
+            self.set(t, node, &[("muffle", muffle)]);
+            if let Some(m) = bd.get("mode").and_then(Value::as_str) {
+                self.bb_set_mode(i, Mode::parse(m), t);
+            }
+            let ps: Vec<String> = bd.get("parts").and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
+            if ps.len() == 5 {
+                self.objects[i].bigben.as_mut().unwrap().parts = Some(ps);
+                self.bb_route(i, t);
+                if let Some(ot) = bd.get("orbit") {
+                    self.bb_orbit(i, num(ot, "on", 0.0) > 0.0, Some(num(ot, "r", 8.0)), Some(num(ot, "v", 20.0)), t);
+                }
+            }
         }
         Ok(())
     }
@@ -1154,6 +1545,8 @@ impl Stage {
                     self.room_set(&text(0), v, now)
                 }
             }
+            ["obj", id, "loco"] => self.loco_cmd(id, &text(0), num(1).unwrap_or(0.0)),
+            ["obj", id, "bigben"] => self.bigben_cmd(id, args, now),
             ["obj", id, cmd] => self.obj_cmd(id, cmd, &nums, now),
             ["graph", "set"] => {
                 // /graph/set <JSON> [Kennung des Absenders]
@@ -1253,7 +1646,12 @@ impl Stage {
                     json!({"id": o.id, "src": o.src_def, "kind": if o.kind == Kind::Mic { "mic" } else { "atmos" },
                            "x": round(o.pos.x), "y": round(o.pos.y), "gain": o.gain_db, "density": o.density,
                            "mute": o.mute, "trigger": trig, "width": o.width, "rev": o.rev, "lpf": o.lpf, "hpf": o.hpf,
-                           "pitch": o.pitch, "lfe": o.lfe, "mode": o.smode, "doppler": o.doppler})
+                           "pitch": o.pitch, "lfe": o.lfe, "mode": o.smode, "doppler": o.doppler,
+                           "loco": o.loco.as_ref().map(|lc| { let mut j = lc.to_json(); j["samples"] = json!(self.loco_files.len()); j }),
+                           "bigben": o.bigben.as_ref().map(|b| json!({"anlass": b.anlass, "h": b.h, "m": b.m,
+                               "muffle": b.muffle, "tempo": b.tempo, "running": b.running, "clock": b.clock_text(self.now),
+                               "mode": b.mode.name(), "samples": !self.bb_files.is_empty(), "split": b.parts.is_some(),
+                               "orbit": {"on": b.orbit.on, "r": b.orbit.r, "v": b.orbit.v}}))})
                 })
                 .collect()
         };
@@ -1262,7 +1660,8 @@ impl Stage {
                             "test": self.spk_test[i]}))
             .collect();
         json!({"scene": self.current_scene, "room": self.room_name, "master": self.master_db, "monitor": self.mon_db,
-               "monPos": [self.mon_pos.x, self.mon_pos.y], "tl": self.graph.tl_json(), "objects": objs, "speakers": spk})
+               "monPos": [self.mon_pos.x, self.mon_pos.y], "tl": self.graph.tl_json(), "objects": objs,
+               "anlaesse": ANLAESSE.iter().map(|a| json!([a.0, a.1, a.2, a.3])).collect::<Vec<_>>(), "speakers": spk})
         .to_string()
     }
 }

@@ -85,6 +85,9 @@ async function start() {
 
   desk = new WDesk(layout, HW, 0, HW + nSpk, 1872);
   desk.set_library(library);
+  desk.set_extra_samples(await text("./extra.json"));
+  const d = new Date();
+  desk.set_wall_clock(d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds(), 0);
   desk.set_scene("szene", scene);
   t0 = sonic.clock.now();
   desk.start(0);

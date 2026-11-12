@@ -5,6 +5,7 @@
 pub mod desk;
 pub mod graph;
 pub mod osc;
+pub mod props;
 pub mod show;
 pub mod stage;
 
@@ -100,6 +101,14 @@ mod web {
         }
         pub fn set_library(&mut self, index_json: &str) -> Result<(), JsError> {
             self.0.set_library(index_json).map_err(err)
+        }
+        /// Inhalt von samples/extra.json (Lok-Schläge, Big-Ben-Aufnahmen)
+        pub fn set_extra_samples(&mut self, json: &str) -> Result<(), JsError> {
+            self.0.stage.set_extra_samples(json).map_err(err)
+        }
+        /// Uhrzeit (Sekunden seit Mitternacht) zur Wirtszeit `now`, für Big Ben „jetzt“
+        pub fn set_wall_clock(&mut self, day_secs: f64, now: f64) {
+            self.0.stage.set_wall_clock(day_secs, now)
         }
         pub fn set_scene(&mut self, name: &str, json: &str) {
             self.0.stage.set_scene(name, json)

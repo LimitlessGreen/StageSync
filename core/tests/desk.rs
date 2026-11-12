@@ -161,3 +161,94 @@ fn steuergraph_bewegt_objekte_und_folgt_der_timeline() {
     d.command("/panic", &[Val::F(0.1)], 7.0);
     assert!(d.stage.graph.is_empty());
 }
+
+fn state(d: &Desk) -> serde_json::Value {
+    serde_json::from_str(&d.stage.state_json()).unwrap()
+}
+
+fn obj<'a>(st: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+    st["objects"].as_array().unwrap().iter().find(|o| o["id"] == id).unwrap()
+}
+
+#[test]
+fn lok_faehrt_auf_der_strecke() {
+    let mut d = desk();
+    d.stage.set_loco_samples(&["loco/chuff/a.wav".into()]);
+    d.advance(0.0);
+    d.command("/add", &[Val::S("src_loco".into()), Val::F(-6.0), Val::F(-8.0), Val::F(0.0)], 0.0);
+    assert_eq!(d.take_loads().len(), 1, "Auspuffschlag geladen");
+    for (k, v) in [("reg", 0.85), ("cutoff", 0.9), ("track", 1.0)] {
+        d.command("/obj/loco1/loco", &[Val::S(k.into()), Val::F(v)], 0.0);
+    }
+    let ev = decode(&d.advance(10.0));
+    let st = state(&d);
+    let lc = &obj(&st, "loco1")["loco"];
+    assert!(lc["speed"].as_f64().unwrap() > 3.0, "{lc}");
+    assert!(obj(&st, "loco1")["x"].as_f64().unwrap() > 5.0);
+    assert_eq!(obj(&st, "loco1")["y"], -8.0, "fährt auf der Spurhöhe");
+    assert!(count(&ev, "/n_set", "") > 250, "Tempo geht 30-mal pro Sekunde an die Quelle");
+    // Pfeife und Spurwechsel per Verschieben
+    d.command("/obj/loco1/whistle", &[Val::I(1)], 10.0);
+    d.command("/obj/loco1/pos", &[Val::F(0.0), Val::F(3.0)], 10.0);
+    d.advance(11.0);
+    let st = state(&d);
+    assert_eq!(obj(&st, "loco1")["y"], 3.0);
+    assert_eq!(obj(&st, "loco1")["loco"]["whistle"], 1.0);
+    // gespeichert und wieder geladen: Zustand der Lok bleibt
+    let saved = d.stage.scene_data(false);
+    assert_eq!(saved["objects"][0]["loco"]["reg"], 0.85);
+    d.stage.set_scene("l", &saved.to_string());
+    d.command("/scene/load", &[Val::S("l".into())], 12.0);
+    d.advance(12.5);
+    let st = state(&d);
+    assert_eq!(obj(&st, "loco1")["loco"]["cutoff"], 0.9);
+}
+
+#[test]
+fn big_ben_laeutet_trennt_kreist_und_daempft() {
+    let mut d = desk();
+    let files: Vec<String> = (0..5).map(|i| format!("bigben/b{i}.wav")).chain((0..5).map(|i| format!("bigben/r{i}.wav"))).collect();
+    d.stage.set_bigben_samples(&files);
+    d.advance(0.0);
+    d.command("/add", &[Val::S("src_bigben".into()), Val::F(0.0), Val::F(-20.0), Val::F(0.0)], 0.0);
+    assert_eq!(d.take_loads().len(), 10);
+    let bb = |a: &[&str]| -> Vec<Val> {
+        a.iter().map(|x| x.parse::<f64>().map(Val::F).unwrap_or(Val::S(x.to_string()))).collect()
+    };
+    d.command("/obj/bigben1/bigben", &bb(&["play", "voll", "3"]), 1.0);
+    let ev = decode(&d.advance(60.0));
+    assert_eq!(count(&ev, "/s_new", "bb_smp"), 16 + 3, "vier Viertel + 3 Stundenschläge aus der Aufnahme");
+    assert_eq!(state(&d)["objects"][0]["bigben"]["running"], false);
+    // Hybrid: Synthese + Anschlag aus der Aufnahme
+    d.command("/obj/bigben1/bigben", &bb(&["mode", "hybrid"]), 60.0);
+    d.command("/obj/bigben1/bigben", &bb(&["strike", "2", "0.8"]), 60.0);
+    assert_eq!(count(&decode(&d.advance(60.1)), "/s_new", "bb_smp"), 1);
+    // getrennt: fünf Glocken-Objekte, die Synthese schreibt in deren Busse
+    d.command("/obj/bigben1/bigben", &bb(&["orbit", "1", "10", "90"]), 61.0);
+    let st = state(&d);
+    assert_eq!(st["objects"].as_array().unwrap().len(), 6);
+    let p0 = (obj(&st, "bigben1_glocke1")["x"].as_f64().unwrap(), obj(&st, "bigben1_glocke1")["y"].as_f64().unwrap());
+    d.advance(62.0);
+    let st = state(&d);
+    let p1 = (obj(&st, "bigben1_glocke1")["x"].as_f64().unwrap(), obj(&st, "bigben1_glocke1")["y"].as_f64().unwrap());
+    assert!((p1.0 * p1.0 + (p1.1 + 20.0) * (p1.1 + 20.0)).sqrt() - 10.0 < 0.01, "Kreis mit 10 m um Big Ben: {p1:?}");
+    assert_ne!(p0, p1, "kreist");
+    // Abdämpfen: Steuerbus an, nach 1,2 s wieder aus
+    d.command("/obj/bigben1/bigben", &bb(&["play", "probe"]), 62.0);
+    d.command("/obj/bigben1/bigben", &bb(&["damp"]), 62.5);
+    let ev = decode(&d.advance(64.0));
+    assert_eq!(count(&ev, "/c_set", ""), 2);
+    assert_eq!(state(&d)["objects"][0]["bigben"]["running"], false);
+    // Szene mit getrennten, kreisenden Glocken speichern und wieder laden
+    let saved = d.stage.scene_data(false);
+    d.stage.set_scene("b", &saved.to_string());
+    d.command("/scene/load", &[Val::S("b".into()), Val::F(0.5)], 65.0);
+    d.advance(66.0);
+    let st = state(&d);
+    assert_eq!(st["objects"].as_array().unwrap().len(), 6);
+    assert_eq!(obj(&st, "bigben1")["bigben"]["orbit"]["on"], true);
+    assert_eq!(obj(&st, "bigben1")["bigben"]["mode"], "hybrid");
+    // Big Ben entfernen nimmt die Glocken mit
+    d.command("/obj/bigben1/remove", &[Val::F(0.5)], 66.0);
+    assert!(state(&d)["objects"].as_array().unwrap().is_empty());
+}
