@@ -233,3 +233,20 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Neu: `SC80_TRACKING=<datei>` statt `config/tracking.json`. Nicht geprüft: echtes MIDI-Gerät, OpenFollow,
     Backup über zwei Rechner im Netz mit PIN, „Übernehmen“/„Zurück in den Mitlauf“ von Hand, Windows.
   - Schritt 3 damit vollständig. Weiter mit Schritt 4: Flutter-App am Rust-Server, MA3, Editor im Flutter-Design.
+- 2026-11-12: **Plan Schritt 4** (Entscheidungen des Nutzers: App spricht WebSocket/JSON im Brücken-Format, kein gRPC;
+  Monorepo jetzt bauen; zuerst das App-Grundgerüst am Server):
+  - **4a Monorepo**: frischer Klon von StageSync nach `~/Workspace/StageSync` (Linux-Dateisystem). Dieses Repo mit
+    ganzer Historie hineinführen (Stamm-Layout bleibt: `core/ server/ engine/ ui/ tools/ config/ scenes/ …`), App nach
+    `app/`, Go-Server nach `legacy/stagesync-server/`. Proben, Samples und `kerndata/` bleiben ungetrackt (Samples per
+    Verweis auf dieses Repo). Dieses Repo bleibt das laufende alte Pult. Die 37 uncommitteten Dateien in der
+    Windows-Kopie werden nicht übernommen (gehören zum Go-Backend bzw. dessen gRPC-Anbindung).
+  - **4b Flutter** installieren (Linux-Desktop + Web), App unverändert bauen als Ausgangspunkt.
+  - **4c App am Rust-Server**: neue Verbindungsschicht `StageLink` (WebSocket, `{"addr","args"}`, PIN, Wiederverbinden,
+    Server über Adresse/QR, später mDNS); Riverpod-Provider für Show-Zustand (`/show/state`, Cue-Liste), Klangzustand,
+    Pegel. Bildschirme: Cue-Liste mit GO/Stopp/Panik (Design-System und Cue-Liste der App weiterverwenden), Mischer
+    (Master, Objekte, Lautsprecher), Inspizienz (nur lesen), Rollen über PIN. gRPC, eingebetteter Go-Server, Knoten-
+    und Medien-Sync fliegen aus der App; BLE-Mesh und Talkback bleiben liegen (Schritt 6).
+  - **4d MA3**: OSC-Cues an einen Mitleser prüfen (Adresse/Patch wie altes Pult); Einstellungen in der App.
+  - **4e Editor** im Flutter-Design: Cue-Inspektor, dann Bühne (Objekte/Lautsprecher), Graph, Timeline; bis dahin bleibt
+    das Browser-Pult `ui/` am Server die Bearbeitungsansicht.
+  - Prüfung je Teil: App (Linux-Desktop) gegen `stageserver` auf eigenen Ports, Befehle kommen im `/dump` an.
