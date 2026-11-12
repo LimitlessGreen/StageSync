@@ -4,11 +4,11 @@ on:
   push:
     branches: [main]
     paths:
-      - 'theatre_companion_app/**'
+      - 'app/**'
       - '.github/workflows/flutter-**.yml'
   pull_request:
     paths:
-      - 'theatre_companion_app/**'
+      - 'app/**'
       - '.github/workflows/flutter-**.yml'
 
 concurrency:
@@ -24,7 +24,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
-        working-directory: theatre_companion_app
+        working-directory: app
     strategy:
       fail-fast: false
       matrix:
@@ -32,17 +32,17 @@ jobs:
           - target: macOS
             runner: macos-latest
             build_cmd: flutter build macos --release
-            artifact_path: theatre_companion_app/build/macos/Build/Products/Release/
+            artifact_path: app/build/macos/Build/Products/Release/
 
           - target: Windows
             runner: windows-latest
             build_cmd: flutter build windows --release
-            artifact_path: theatre_companion_app/build/windows/x64/runner/Release/
+            artifact_path: app/build/windows/x64/runner/Release/
 
           - target: Linux
             runner: ubuntu-latest
             build_cmd: flutter build linux --release
-            artifact_path: theatre_companion_app/build/linux/x64/release/bundle/
+            artifact_path: app/build/linux/x64/release/bundle/
 
     steps:
       - uses: actions/checkout@v6

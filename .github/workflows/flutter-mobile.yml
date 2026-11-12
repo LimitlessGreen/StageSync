@@ -4,11 +4,11 @@ on:
   push:
     branches: [main]
     paths:
-      - 'theatre_companion_app/**'
+      - 'app/**'
       - '.github/workflows/flutter-**.yml'
   pull_request:
     paths:
-      - 'theatre_companion_app/**'
+      - 'app/**'
       - '.github/workflows/flutter-**.yml'
 
 concurrency:
@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: theatre_companion_app
+        working-directory: app
     steps:
       - uses: actions/checkout@v6
 
@@ -54,7 +54,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: android-debug-apk
-          path: theatre_companion_app/build/app/outputs/flutter-apk/app-debug.apk
+          path: app/build/app/outputs/flutter-apk/app-debug.apk
           retention-days: 7
 
   build-ios:
@@ -62,7 +62,7 @@ jobs:
     runs-on: macos-latest
     defaults:
       run:
-        working-directory: theatre_companion_app
+        working-directory: app
     steps:
       - uses: actions/checkout@v6
 
@@ -83,5 +83,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ios-release
-          path: theatre_companion_app/build/ios/iphoneos/
+          path: app/build/ios/iphoneos/
           retention-days: 14

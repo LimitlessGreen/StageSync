@@ -1,6 +1,6 @@
 # ── Go (stagesync-server) ─────────────────────────────────────────────
-stagesync-server/bin/
-stagesync-server/data/
+legacy/stagesync-server/bin/
+legacy/stagesync-server/data/
 *.exe
 *.test
 *.out
@@ -12,12 +12,12 @@ stagesync-server/data/
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
-theatre_companion_app/build/
-theatre_companion_app/coverage/
+app/build/
+app/coverage/
 
 # Generated proto files are checked in (needed for CI without protoc)
 # Uncomment to exclude if protoc runs in CI:
-# theatre_companion_app/lib/showcontrol/grpc/generated/**/*.dart
+# app/lib/showcontrol/grpc/generated/**/*.dart
 
 # ── Editors & OS ─────────────────────────────────────────────────────
 .idea/
@@ -41,7 +41,7 @@ Thumbs.db
 android/build/
 
 # ── ASIO SDK (Steinberg license prohibits redistribution) ────────────
-theatre_companion_app/asio_sdk/
+app/asio_sdk/
 
 # ── Claude Code ───────────────────────────────────────────────────────
 .claude/

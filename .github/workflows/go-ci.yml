@@ -4,11 +4,11 @@ on:
   push:
     branches: [main]
     paths:
-      - 'stagesync-server/**'
+      - 'legacy/stagesync-server/**'
       - '.github/workflows/go-ci.yml'
   pull_request:
     paths:
-      - 'stagesync-server/**'
+      - 'legacy/stagesync-server/**'
       - '.github/workflows/go-ci.yml'
 
 concurrency:
@@ -17,7 +17,7 @@ concurrency:
 
 defaults:
   run:
-    working-directory: stagesync-server
+    working-directory: legacy/stagesync-server
 
 jobs:
   lint:
@@ -28,8 +28,8 @@ jobs:
 
       - uses: actions/setup-go@v6
         with:
-          go-version-file: stagesync-server/go.mod
-          cache-dependency-path: stagesync-server/go.sum
+          go-version-file: legacy/stagesync-server/go.mod
+          cache-dependency-path: legacy/stagesync-server/go.sum
 
       - name: Install system dependencies
         run: sudo apt-get update -y && sudo apt-get install -y libasound2-dev
@@ -38,7 +38,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           version: latest
-          working-directory: stagesync-server
+          working-directory: legacy/stagesync-server
 
   test:
     name: Test
@@ -48,8 +48,8 @@ jobs:
 
       - uses: actions/setup-go@v6
         with:
-          go-version-file: stagesync-server/go.mod
-          cache-dependency-path: stagesync-server/go.sum
+          go-version-file: legacy/stagesync-server/go.mod
+          cache-dependency-path: legacy/stagesync-server/go.sum
 
       - name: Install system dependencies
         run: sudo apt-get update -y && sudo apt-get install -y libasound2-dev
@@ -62,7 +62,7 @@ jobs:
         if: always()
         with:
           name: go-coverage
-          path: stagesync-server/coverage.out
+          path: legacy/stagesync-server/coverage.out
           retention-days: 7
 
   build:
@@ -80,8 +80,8 @@ jobs:
 
       - uses: actions/setup-go@v6
         with:
-          go-version-file: stagesync-server/go.mod
-          cache-dependency-path: stagesync-server/go.sum
+          go-version-file: legacy/stagesync-server/go.mod
+          cache-dependency-path: legacy/stagesync-server/go.sum
 
       - name: Install system dependencies (amd64)
         if: matrix.goarch == 'amd64'
@@ -112,11 +112,11 @@ jobs:
           CC: ${{ matrix.goarch == 'arm64' && 'aarch64-linux-gnu-gcc' || 'gcc' }}
           CXX: ${{ matrix.goarch == 'arm64' && 'aarch64-linux-gnu-g++' || 'g++' }}
           PKG_CONFIG_PATH: ${{ matrix.goarch == 'arm64' && '/usr/lib/aarch64-linux-gnu/pkgconfig' || '' }}
-        run: go build -v -o stagesync-server-${{ matrix.goos }}-${{ matrix.goarch }} ./cmd/server/
+        run: go build -v -o legacy/stagesync-server-${{ matrix.goos }}-${{ matrix.goarch }} ./cmd/server/
 
       - name: Upload binary
         uses: actions/upload-artifact@v7
         with:
-          name: stagesync-server-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: stagesync-server/stagesync-server-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: legacy/stagesync-server-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: legacy/stagesync-server/legacy/stagesync-server-${{ matrix.goos }}-${{ matrix.goarch }}
           retention-days: 14

@@ -33,7 +33,7 @@ jobs:
     runs-on: windows-latest
     defaults:
       run:
-        working-directory: theatre_companion_app
+        working-directory: app
     steps:
       - uses: actions/checkout@v6
 
@@ -50,14 +50,14 @@ jobs:
         run: flutter build windows --release
 
       - name: Build core library (Windows DLL)
-        working-directory: stagesync-server
+        working-directory: legacy/stagesync-server
         shell: pwsh
         env:
           CGO_ENABLED: '1'
         run: |
           go build -buildmode=c-shared `
             -ldflags="-s -w -extldflags=-static-libgcc" `
-            -o "..\theatre_companion_app\build\windows\x64\runner\Release\stagesync_core.dll" `
+            -o "..\app\build\windows\x64\runner\Release\stagesync_core.dll" `
             .\cmd\corelib\
 
       - name: Get version
@@ -122,8 +122,8 @@ jobs:
             WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync" "DisplayVersion" "`${APP_VERSION}"
             WriteUninstaller "`$INSTDIR\uninstall.exe"
             CreateDirectory "`$SMPROGRAMS\StageSync"
-            CreateShortcut "`$SMPROGRAMS\StageSync\StageSync.lnk" "`$INSTDIR\theatre_companion_app.exe"
-            CreateShortcut "`$DESKTOP\StageSync.lnk" "`$INSTDIR\theatre_companion_app.exe"
+            CreateShortcut "`$SMPROGRAMS\StageSync\StageSync.lnk" "`$INSTDIR\app.exe"
+            CreateShortcut "`$DESKTOP\StageSync.lnk" "`$INSTDIR\app.exe"
           SectionEnd
 
           Section "Uninstall"
@@ -145,7 +145,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: windows-installer
-          path: theatre_companion_app/StageSync-${{ steps.version.outputs.VER }}-windows-x64-setup.exe
+          path: app/StageSync-${{ steps.version.outputs.VER }}-windows-x64-setup.exe
           retention-days: 30
           compression-level: 0
 
@@ -158,14 +158,14 @@ jobs:
       APPLE_NOTARIZE: ${{ secrets.APPLE_ID != '' && 'true' || 'false' }}
     defaults:
       run:
-        working-directory: theatre_companion_app
+        working-directory: app
     steps:
       - uses: actions/checkout@v6
 
       - uses: actions/setup-go@v6
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: stagesync-server/go.sum
+          cache-dependency-path: legacy/stagesync-server/go.sum
 
       - uses: subosito/flutter-action@v2
         with:
@@ -199,11 +199,11 @@ jobs:
         run: flutter build macos --release
 
       - name: Build core library (macOS dylib)
-        working-directory: stagesync-server
+        working-directory: legacy/stagesync-server
         env:
           CGO_ENABLED: '1'
         run: |
-          APP="../theatre_companion_app/build/macos/Build/Products/Release/StageSync.app"
+          APP="../app/build/macos/Build/Products/Release/StageSync.app"
           go build -buildmode=c-shared -ldflags="-s -w" \
             -o /tmp/libstagesync_core.dylib \
             ./cmd/corelib/
@@ -276,7 +276,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: macos-dmg
-          path: theatre_companion_app/${{ env.DMG_NAME }}
+          path: app/${{ env.DMG_NAME }}
           retention-days: 30
           compression-level: 0
 
@@ -295,14 +295,14 @@ jobs:
             rpm_arch: x86_64
     defaults:
       run:
-        working-directory: theatre_companion_app
+        working-directory: app
     steps:
       - uses: actions/checkout@v6
 
       - uses: actions/setup-go@v6
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: stagesync-server/go.sum
+          cache-dependency-path: legacy/stagesync-server/go.sum
 
       - uses: subosito/flutter-action@v2
         with:
@@ -326,12 +326,12 @@ jobs:
         run: flutter build linux --release
 
       - name: Build core library (Linux .so)
-        working-directory: stagesync-server
+        working-directory: legacy/stagesync-server
         env:
           CGO_ENABLED: '1'
         run: |
           go build -buildmode=c-shared -ldflags="-s -w" \
-            -o ../theatre_companion_app/build/linux/${{ matrix.flutter_arch }}/release/bundle/lib/libstagesync_core.so \
+            -o ../app/build/linux/${{ matrix.flutter_arch }}/release/bundle/lib/libstagesync_core.so \
             ./cmd/corelib/
 
       - name: Get version
@@ -362,11 +362,11 @@ jobs:
 
           cp -r "$BUNDLE/." "$APPDIR/usr/bin/"
 
-          printf '#!/bin/bash\nHERE="$(dirname "$(readlink -f "$0")")"\nexport LD_LIBRARY_PATH="$HERE/usr/bin/lib:${LD_LIBRARY_PATH}"\nexec "$HERE/usr/bin/theatre_companion_app" "$@"\n' \
+          printf '#!/bin/bash\nHERE="$(dirname "$(readlink -f "$0")")"\nexport LD_LIBRARY_PATH="$HERE/usr/bin/lib:${LD_LIBRARY_PATH}"\nexec "$HERE/usr/bin/app" "$@"\n' \
             > "$APPDIR/AppRun"
           chmod +x "$APPDIR/AppRun"
 
-          printf '[Desktop Entry]\nName=StageSync\nExec=theatre_companion_app\nIcon=stagesync\nType=Application\nCategories=AudioVideo;Music;\n' \
+          printf '[Desktop Entry]\nName=StageSync\nExec=app\nIcon=stagesync\nType=Application\nCategories=AudioVideo;Music;\n' \
             > "$APPDIR/stagesync.desktop"
           cp "$APPDIR/stagesync.desktop" "$APPDIR/usr/share/applications/stagesync.desktop"
 
@@ -390,7 +390,7 @@ jobs:
         run: |
           VER="${{ steps.version.outputs.VER }}"
           BUNDLE="build/linux/${{ matrix.flutter_arch }}/release/bundle"
-          printf '#!/bin/bash\nln -sf /opt/stagesync/theatre_companion_app /usr/local/bin/stagesync\n' \
+          printf '#!/bin/bash\nln -sf /opt/stagesync/app /usr/local/bin/stagesync\n' \
             > /tmp/postinstall.sh
           chmod +x /tmp/postinstall.sh
           fpm -s dir -t deb \
@@ -440,10 +440,10 @@ jobs:
         with:
           name: linux-${{ matrix.arch }}-packages
           path: |
-            theatre_companion_app/StageSync-${{ steps.version.outputs.VER }}-linux-${{ matrix.arch }}.AppImage
-            theatre_companion_app/StageSync-${{ steps.version.outputs.VER }}-linux-${{ matrix.deb_arch }}.deb
-            theatre_companion_app/StageSync-${{ steps.version.outputs.VER }}-linux-${{ matrix.rpm_arch }}.rpm
-            theatre_companion_app/StageSync-${{ steps.version.outputs.VER }}-linux-${{ matrix.arch }}.tar.gz
+            app/StageSync-${{ steps.version.outputs.VER }}-linux-${{ matrix.arch }}.AppImage
+            app/StageSync-${{ steps.version.outputs.VER }}-linux-${{ matrix.deb_arch }}.deb
+            app/StageSync-${{ steps.version.outputs.VER }}-linux-${{ matrix.rpm_arch }}.rpm
+            app/StageSync-${{ steps.version.outputs.VER }}-linux-${{ matrix.arch }}.tar.gz
           retention-days: 30
           compression-level: 0
 
@@ -453,7 +453,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: theatre_companion_app
+        working-directory: app
     steps:
       - uses: actions/checkout@v6
 
@@ -492,7 +492,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: android-apk
-          path: theatre_companion_app/StageSync-${{ steps.version.outputs.VER }}-android.apk
+          path: app/StageSync-${{ steps.version.outputs.VER }}-android.apk
           retention-days: 30
           compression-level: 0
 
@@ -502,7 +502,7 @@ jobs:
     runs-on: macos-latest
     defaults:
       run:
-        working-directory: theatre_companion_app
+        working-directory: app
     steps:
       - uses: actions/checkout@v6
 
@@ -536,7 +536,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ios-ipa
-          path: theatre_companion_app/StageSync-${{ steps.version.outputs.VER }}-ios.ipa
+          path: app/StageSync-${{ steps.version.outputs.VER }}-ios.ipa
           retention-days: 30
           compression-level: 0
 
@@ -551,43 +551,43 @@ jobs:
           - goos: windows
             goarch: amd64
             runner: windows-latest
-            output: stagesync-server-windows-amd64.exe
+            output: legacy/stagesync-server-windows-amd64.exe
             cc: ''
             cxx: ''
           - goos: linux
             goarch: amd64
             runner: ubuntu-latest
-            output: stagesync-server-linux-amd64
+            output: legacy/stagesync-server-linux-amd64
             cc: gcc
             cxx: g++
           - goos: linux
             goarch: arm64
             runner: ubuntu-latest
-            output: stagesync-server-linux-arm64
+            output: legacy/stagesync-server-linux-arm64
             cc: aarch64-linux-gnu-gcc
             cxx: aarch64-linux-gnu-g++
           - goos: darwin
             goarch: amd64
             runner: macos-latest
-            output: stagesync-server-darwin-amd64
+            output: legacy/stagesync-server-darwin-amd64
             cc: ''
             cxx: ''
           - goos: darwin
             goarch: arm64
             runner: macos-latest
-            output: stagesync-server-darwin-arm64
+            output: legacy/stagesync-server-darwin-arm64
             cc: ''
             cxx: ''
     defaults:
       run:
-        working-directory: stagesync-server
+        working-directory: legacy/stagesync-server
     steps:
       - uses: actions/checkout@v6
 
       - uses: actions/setup-go@v6
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: stagesync-server/go.sum
+          cache-dependency-path: legacy/stagesync-server/go.sum
 
       - name: Install Linux deps (amd64)
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
@@ -622,7 +622,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.output }}
-          path: stagesync-server/${{ matrix.output }}
+          path: legacy/stagesync-server/${{ matrix.output }}
           retention-days: 30
           compression-level: 0
 
@@ -664,10 +664,10 @@ jobs:
             dist/linux-x86_64-packages/StageSync-${{ steps.version.outputs.VER }}-linux-amd64.deb
             dist/linux-x86_64-packages/StageSync-${{ steps.version.outputs.VER }}-linux-x86_64.rpm
             dist/linux-x86_64-packages/StageSync-${{ steps.version.outputs.VER }}-linux-x86_64.tar.gz
-            dist/stagesync-server-windows-amd64.exe/stagesync-server-windows-amd64.exe
-            dist/stagesync-server-linux-amd64/stagesync-server-linux-amd64
-            dist/stagesync-server-linux-arm64/stagesync-server-linux-arm64
-            dist/stagesync-server-darwin-amd64/stagesync-server-darwin-amd64
-            dist/stagesync-server-darwin-arm64/stagesync-server-darwin-arm64
+            dist/legacy/stagesync-server-windows-amd64.exe/legacy/stagesync-server-windows-amd64.exe
+            dist/legacy/stagesync-server-linux-amd64/legacy/stagesync-server-linux-amd64
+            dist/legacy/stagesync-server-linux-arm64/legacy/stagesync-server-linux-arm64
+            dist/legacy/stagesync-server-darwin-amd64/legacy/stagesync-server-darwin-amd64
+            dist/legacy/stagesync-server-darwin-arm64/legacy/stagesync-server-darwin-arm64
             dist/android-apk/StageSync-${{ steps.version.outputs.VER }}-android.apk
             dist/ios-ipa/StageSync-${{ steps.version.outputs.VER }}-ios.ipa
