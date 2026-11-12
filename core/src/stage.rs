@@ -2232,6 +2232,11 @@ impl Stage {
         Ok(())
     }
 
+    /// Name der geladenen Szene setzen (nach dem Speichern unter neuem Namen)
+    pub fn set_current_scene(&mut self, name: Option<&str>) {
+        self.current_scene = name.map(String::from);
+    }
+
     /// Kennungen aller Objekte außer Mikroports, sortiert (Reihenfolge der MIDI-Fader)
     pub fn atmos_ids(&self) -> Vec<String> {
         let mut v: Vec<String> = self.objects.iter().filter(|o| o.kind != Kind::Mic).map(|o| o.id.clone()).collect();

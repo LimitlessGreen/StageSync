@@ -1,0 +1,11 @@
+[package]
+name = "stageserver"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+stagecore = { path = "../core" }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

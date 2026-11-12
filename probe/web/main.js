@@ -76,6 +76,10 @@ async function start() {
   });
   await sonic.init();
   probe.mode = sonic.mode;
+  // Browser halten den Ton an, bis die Seite ihn ausdrücklich freigibt – beim Start und bei jedem weiteren Klick nachholen
+  const wake = () => { if (sonic.audioContext.state !== "running") sonic.audioContext.resume(); };
+  wake();
+  document.addEventListener("pointerdown", wake);
   analyser = sonic.audioContext.createAnalyser();
   analyser.fftSize = 2048;
   sonic.node.connect(analyser);
@@ -104,7 +108,7 @@ async function start() {
     probe.t = now();
     const st = JSON.parse(desk.stage_state());
     probe.objects = st.objects.length;
-    log(`läuft ${probe.t.toFixed(1)} s · Befehle ${probe.events} · Puffer ${probe.loads} · Objekte ${st.objects.length} · Raum ${st.room} · Pegel ${probe.rms.toFixed(4)}\n` + probe.logs.slice(-4).join("\n"));
+    log(`läuft ${probe.t.toFixed(1)} s · Befehle ${probe.events} · Puffer ${probe.loads} · Objekte ${st.objects.length} · Raum ${st.room} · Pegel ${probe.rms.toFixed(4)}\nTonausgabe: ${sonic.audioContext.state === "running" ? "läuft" : "ANGEHALTEN (" + sonic.audioContext.state + ") – einmal auf die Seite klicken"} · ${sonic.audioContext.sampleRate} Hz\n` + probe.logs.slice(-4).join("\n"));
     if ($("objs").childElementCount !== st.objects.length) {
       $("objs").replaceChildren(...st.objects.map((o) => {
         const b = document.createElement("button");

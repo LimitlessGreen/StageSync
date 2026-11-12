@@ -62,3 +62,92 @@ pub fn bundle(time: f64, msgs: &[&[u8]]) -> Vec<u8> {
     }
     v
 }
+
+/// Nachrichten eines Pakets: ein Bündel (auch geschachtelt) wird ausgepackt, eine einzelne Nachricht bleibt, wie sie ist.
+pub fn unbundle(p: &[u8]) -> Vec<&[u8]> {
+    if !p.starts_with(b"#bundle\0") {
+        return vec![p];
+    }
+    let mut out = Vec::new();
+    let mut i = 16;
+    while i + 4 <= p.len() {
+        let n = i32::from_be_bytes(p[i..i + 4].try_into().unwrap()).max(0) as usize;
+        i += 4;
+        if i + n > p.len() {
+            break;
+        }
+        out.extend(unbundle(&p[i..i + n]));
+        i += n;
+    }
+    out
+}
+
+/// Nachricht lesen: Adresse und Argumente (Zahlen, Zeichenketten, Wahrheitswerte; Datenblöcke werden zu "").
+pub fn decode(m: &[u8]) -> Option<(String, Vec<crate::show::Val>)> {
+    use crate::show::Val;
+    fn text(m: &[u8], at: &mut usize) -> Option<String> {
+        let end = *at + m.get(*at..)?.iter().position(|b| *b == 0)?;
+        let s = String::from_utf8_lossy(&m[*at..end]).to_string();
+        *at = (end / 4 + 1) * 4;
+        Some(s)
+    }
+    let mut at = 0;
+    let addr = text(m, &mut at)?;
+    if !addr.starts_with('/') {
+        return None;
+    }
+    let mut args = Vec::new();
+    if at >= m.len() {
+        return Some((addr, args));
+    }
+    let tags = text(m, &mut at)?;
+    for c in tags.chars().skip(1) {
+        match c {
+            'i' => {
+                args.push(Val::I(i32::from_be_bytes(m.get(at..at + 4)?.try_into().ok()?) as i64));
+                at += 4;
+            }
+            'f' => {
+                args.push(Val::F(f32::from_be_bytes(m.get(at..at + 4)?.try_into().ok()?) as f64));
+                at += 4;
+            }
+            'd' => {
+                args.push(Val::F(f64::from_be_bytes(m.get(at..at + 8)?.try_into().ok()?)));
+                at += 8;
+            }
+            'h' => {
+                args.push(Val::I(i64::from_be_bytes(m.get(at..at + 8)?.try_into().ok()?)));
+                at += 8;
+            }
+            's' | 'S' => args.push(Val::S(text(m, &mut at)?)),
+            'b' => {
+                let n = i32::from_be_bytes(m.get(at..at + 4)?.try_into().ok()?).max(0) as usize;
+                at += 4 + n.div_ceil(4) * 4;
+                args.push(Val::S(String::new()));
+            }
+            'T' => args.push(Val::I(1)),
+            'F' => args.push(Val::I(0)),
+            _ => {}
+        }
+    }
+    Some((addr, args))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::show::Val;
+
+    #[test]
+    fn hin_und_zurueck() {
+        let m = msg("/obj/a/pos", &[Arg::F(1.5), Arg::I(-3), Arg::S("hafen"), Arg::B(&[1, 2, 3]), Arg::S("x")]);
+        let (addr, args) = decode(&m).unwrap();
+        assert_eq!(addr, "/obj/a/pos");
+        assert_eq!(args, [Val::F(1.5), Val::I(-3), Val::S("hafen".into()), Val::S("".into()), Val::S("x".into())]);
+        let b = bundle(1.0, &[&m, &msg("/panic", &[])]);
+        let parts = unbundle(&b);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(decode(parts[1]).unwrap(), ("/panic".to_string(), vec![]));
+        assert!(decode(&m[..9]).is_none(), "abgeschnitten");
+    }
+}

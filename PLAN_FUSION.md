@@ -174,5 +174,26 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Abweichungen: Mitschnitt-Datei wird erst 0,5 s nach dem Stoppen geschlossen (bei 0,05 s fehlte offline der letzte
     Block); Ablauf-Namen mit Pfadzeichen werden abgelehnt; Dateiname des Mitschnitts aus dem Namensteil des Befehls,
     sonst aus der Uhrzeit des Wirts (das Datum hängt der Wirt an). Der Wächter „Server weg → Neustart“ gehört zum Wirt.
-  - Offen in Schritt 3: 3g nativer Live-Wirt (bisher nur Offline-Rendern) – gehört zum Server in Schritt 4.
-    Dort erst prüfbar: Mitschnitt und Sicherung im Echtzeitbetrieb, MIDI-Fader am Gerät, Neustart mit Wiederherstellen.
+  - **Plan 3g Live-Wirt** (`server/`, Programm `stageserver`; Keim des Rust-Servers aus Schritt 4), in drei Teilen:
+    - 3g-1 Echtzeit: startet scsynth als eigenen Prozess (stirbt der Server, klingt nichts weiter unkontrolliert; stirbt
+      scsynth, startet der Server ihn neu und spielt die Sicherung ein), lädt Klangdefinitionen, Layout, Bibliothek,
+      Szenen, Abläufe, Show; taktet den Kern alle 5 ms und schickt dessen Befehle als Bündel mit Zeitstempel und festem
+      Vorlauf; lädt Klänge und wartet auf die Engine, bevor abhängige Befehle hinausgehen; reicht Antworten der Engine
+      in den Kern; erledigt die Aufträge des Kerns (Abläufe, Sicherung, Neustart, Szene speichern). Befehle kommen
+      vorerst als OSC über UDP (dieselben Adressen wie am alten Pult). Eigene Daten unter `kerndata/` (Sicherung,
+      Abläufe, Show, Mitschnitte), damit das alte Pult unberührt bleibt; Szenen in `scenes/kern/`.
+    - 3g-2 Bedienplätze: WebSocket + HTTP mit dem Nachrichtenformat der bisherigen Brücke, damit das vorhandene
+      Browser-Pult (`ui/`) direkt am Rust-Server läuft; Zustand/Pegel an die Bedienplätze; Verkabelung der Ausgänge.
+    - 3g-3 Show-Ein-/Ausgänge: MIDI (Fader, Auslöser, MSC, MTC), Tracking (PSN), Backup-Mitlauf – das ist Schritt 4.
+  - **3g-1 Live-Wirt fertig** (`server/src/main.rs`, Programm `stageserver`; neu im Kern: `osc::decode`/`unbundle`):
+    `target/release/stageserver --scene hafen` startet scsynth (über `pw-jack`, sonst `--audio jack`), Befehle als OSC
+    an UDP 57150, Zustand mit `/dump`, Szene speichern mit `/scene/save <name>`. Ohne Async-Laufzeit, nur
+    Standardbibliothek. Stumm geprüft (Ausgänge nicht verkabelt, Ergebnis über den Mitschnitt gemessen): Hafen mit
+    8 Objekten läuft; Live-Mitschnitt 15 Kanäle und Vorschau je 15,8 s ohne NaN und ohne Sprünge; Ablauf live
+    aufgenommen und abgespielt (Master −20 dB für 3 s, im Mitschnitt zweimal zu sehen); scsynth hart beendet →
+    Neustart nach rund 2 s mit allen 8 Objekten, geändertem Objektpegel und Lautsprecher-Trim; `/engine/restart`
+    ebenso; nach `/quit` und nach Abbruch des Wirts bleibt kein scsynth übrig; Plugin-Suche liefert die Liste.
+    Noch nicht geprüft: hörbare Ausgabe (keine Verkabelung), VST3-Fenster und Automation, MIDI-Fader, Dauerlauf,
+    Windows. Die Cue-Liste überlebt einen Engine-Neustart, laufende Cues werden aber nicht neu angestoßen.
+  - Offen in Schritt 3: 3g-2 Bedienplätze (WebSocket/HTTP für das vorhandene Browser-Pult, Zustand und Pegel,
+    Verkabelung der Ausgänge) · 3g-3 Show-Ein-/Ausgänge (MIDI, Tracking, Backup) – beides Schritt 4.

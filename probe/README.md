@@ -30,6 +30,13 @@ scsynth -N /tmp/h.osc _ /tmp/h.wav 48000 WAV int16 -o 24 -i 12 -m 524288   # Lau
 Mitschnitt und Abläufe offline: `SC80_REC=<ordner> SC80_SEQ=<ordner mit *.json>` vor `probe-native score`, dann z. B.
 `2 /rec/start probe \; 8 /seq/run weg \; 16 /rec/stop` – scsynth schreibt `<ordner>/mitschnitt_probe.wav`.
 
+## Live (Schritt 3g-1)
+```
+target/release/stageserver --scene hafen          # startet scsynth, spielt den Hafen; Daten unter kerndata/
+.venv/bin/python -c "from pythonosc.udp_client import SimpleUDPClient as C; C('127.0.0.1',57150).send_message('/master/gain',[-10.0])"
+```
+Stumm testen: `SC_JACK_DEFAULT_OUTPUTS="" SC_JACK_DEFAULT_INPUTS=""` davor setzen und mit `/rec/start` mitschneiden.
+
 ## Ergebnis 2026-11-12 (Klang-Ebene)
 - SuperSonic 0.97 lädt alle 20 Klangdefinitionen der Engine und startet sie ohne Fehler (1019 UGens).
 - Nativ offline gerendert (20 s, 24 Kanäle): Hafen (8 synthetische Objekte) und Testhafen (14 Objekte aus Aufnahmen).

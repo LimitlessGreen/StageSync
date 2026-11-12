@@ -20,3 +20,4 @@ probe/web/defs
 probe/web/scenes
 probe/web/layout.json
 engine/defs/out/
+kerndata/
