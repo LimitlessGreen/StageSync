@@ -291,3 +291,90 @@ fn ton_graph_routet_ueber_hall_und_echo() {
     assert_eq!(count(&ev, "/n_free", ""), 2 + 1, "zwei Knotengruppen, Quelle von a");
     assert_eq!(count(&ev, "/s_new", "spatMP"), 1);
 }
+
+/// Knoten-Nummer des ersten /u_cmd mit diesem Befehl
+fn u_cmd_node(ev: &[stagecore::Event], cmd: &str) -> Option<i32> {
+    ev.iter().find_map(|e| {
+        let m = &e.msg;
+        if !m.starts_with(b"/u_cmd\0") {
+            return None;
+        }
+        // /u_cmd ,iis… : Knoten, UGen, Befehl
+        let tags_end = 8 + m[8..].iter().position(|b| *b == 0).unwrap();
+        let data = (tags_end / 4 + 1) * 4;
+        let node = i32::from_be_bytes(m[data..data + 4].try_into().unwrap());
+        let c = &m[data + 8..];
+        let end = c.iter().position(|b| *b == 0).unwrap();
+        (std::str::from_utf8(&c[..end]).unwrap() == cmd).then_some(node)
+    })
+}
+
+#[test]
+fn vst3_effekte_auf_objekt_raum_und_ton_knoten() {
+    let mut d = desk();
+    d.stage.set_defs_info(r#"{"vstIndex": {"fxVst": 3, "fxRoomVst": 2}}"#).unwrap();
+    d.stage.set_plugins(include_str!("plugins.ini"));
+    d.stage.set_fx_paths(Some("/tmp/presets"), Some("/tmp/plugins.ini"));
+    let fxs: serde_json::Value = d.stage.fx_state();
+    assert_eq!(fxs["plugins"].as_array().unwrap().len(), 4);
+    d.advance(0.0);
+    d.command("/add", &[Val::S("src_bell".into()), Val::F(0.0), Val::F(0.0), Val::F(0.0)], 0.0);
+    decode(&d.advance(0.0));
+    let s = |x: &str| Val::S(x.into());
+    d.command("/obj/bell1/fx", &[s("add"), s("Dragonfly Hall Reverb.vst3")], 1.0);
+    let raw = d.advance(1.0);
+    let ev = decode(&raw);
+    assert_eq!(count(&ev, "/s_new", "fxVst"), 1);
+    assert_eq!(count(&ev, "/s_new", "spatSP"), 1, "mit Effekt zweikanalig verräumlichen");
+    let node = u_cmd_node(&raw, "/open").expect("/open");
+    // Antwort von scsynth: geöffnet → Regler abfragen, Namen aus der Plugin-Liste
+    d.engine_reply("/vst_open", &[Val::I(node as i64), Val::I(3), Val::F(1.0), Val::F(1.0), Val::F(0.0)], 1.1);
+    let raw = d.advance(1.1);
+    assert!(u_cmd_node(&raw, "/param_query").is_some());
+    d.engine_reply("/vst_param", &[Val::I(node as i64), Val::I(3), Val::F(1.0), Val::F(0.25)], 1.2);
+    let st = d.stage.fx_state();
+    let ch = &st["chains"]["obj:bell1"][0];
+    assert_eq!(ch["ready"], true);
+    assert_eq!(ch["nparams"], 18);
+    assert_eq!(ch["params"][1], json!(["Early Level", 0.25]));
+    // Regler vom Pult und aus dem Steuergraphen (dort nur Änderungen)
+    d.command("/obj/bell1/fx", &[s("param"), s("f1"), Val::I(1), Val::F(0.5)], 2.0);
+    assert!(u_cmd_node(&d.advance(2.0), "/set").is_some());
+    let g = json!({"nodes": [{"id": "k", "type": "num", "p": {"value": 0.5}}],
+                   "links": [{"from": ["k", "val"], "to": ["obj:bell1", "fx.f1.1"]}]});
+    d.command("/graph/set", &[Val::S(g.to_string())], 2.0);
+    assert!(u_cmd_node(&d.advance(3.0), "/set").is_none(), "Wert unverändert → nichts senden");
+    // Raum-Effekt hinter dem Hall
+    d.command("/room/fx", &[s("add"), s("Dragonfly Plate Reverb.vst3")], 3.0);
+    let ev = decode(&d.advance(3.0));
+    assert_eq!(count(&ev, "/s_new", "fxRoomVst"), 1);
+    // Szene speichern: Presets schreiben lassen, Pfade in der Szene
+    d.stage.write_presets(true, 4.0);
+    let raw = d.advance(4.0);
+    assert!(u_cmd_node(&raw, "/program_write").is_some());
+    let saved = d.stage.scene_data(false);
+    assert_eq!(saved["objects"][0]["fx"][0]["preset"], "/tmp/presets/obj_bell1_f1.vstpreset");
+    assert_eq!(saved["roomFx"][0]["key"], "Dragonfly Plate Reverb.vst3");
+    // wieder laden: Plugins neu öffnen, nach dem Öffnen das Preset lesen
+    d.stage.set_scene("v", &saved.to_string());
+    d.command("/scene/load", &[s("v"), Val::F(0.5)], 5.0);
+    let raw = d.advance(5.0);
+    let ev = decode(&raw);
+    assert_eq!(count(&ev, "/s_new", "fxVst"), 1);
+    assert_eq!(count(&ev, "/s_new", "fxRoomVst"), 1);
+    let node = u_cmd_node(&raw, "/open").unwrap();
+    d.engine_reply("/vst_open", &[Val::I(node as i64), Val::I(3), Val::F(1.0), Val::F(1.0), Val::F(0.0)], 5.1);
+    assert!(u_cmd_node(&d.advance(5.1), "/program_read").is_some());
+    // Effektkette als Ton-Knoten
+    let g = json!({"nodes": [{"id": "c", "type": "fxchain"}],
+                   "links": [{"from": ["obj:bell1", "snd"], "to": ["c", "snd"]}, {"from": ["c", "snd"], "to": ["out", "snd"]}]});
+    d.command("/graph/set", &[Val::S(g.to_string())], 6.0);
+    d.command("/ag/c/fx", &[s("add"), s("Dragonfly Room Reverb.vst3")], 6.0);
+    let ev = decode(&d.advance(6.0));
+    assert_eq!(count(&ev, "/s_new", "fxVst"), 1);
+    assert!(d.stage.fx_state()["chains"]["ag:c"].as_array().unwrap().len() == 1);
+    // Objekt weg: Plugins schließen
+    d.command("/obj/bell1/remove", &[Val::F(0.1)], 7.0);
+    let raw = d.advance(7.5);
+    assert!(u_cmd_node(&raw, "/close").is_some());
+}

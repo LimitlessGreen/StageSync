@@ -9,9 +9,11 @@
 //!
 //! Lok und Big Ben: Logik in `props.rs`, hier Knoten, Busse und Schläge.
 //! Ton-Graph (aus `audiograph.scd`): Ton-Knoten und -Verbindungen aus dem Graph-Dokument, siehe `ag_build`.
+//! Effekte (VST3, nur nativ): Ketten in `fx.rs`, hier Knoten und Befehle, siehe `fx_cmd`.
 //!
-//! Noch nicht portiert: Effekte (VST3), Abläufe, Mitschnitt.
+//! Noch nicht portiert: Abläufe, Mitschnitt.
 
+use crate::fx::{self, Chain, Fx, PluginInfo};
 use crate::graph::{ag_keys, Graph, V};
 use crate::props::{Act, BigBen, Loco, Mode, ANLAESSE};
 use crate::osc::{self, Arg};
@@ -315,6 +317,26 @@ struct Obj {
     bigben: Option<BigBen>,
     /// Ton-Eingang aus dem Ton-Graphen (Stereo-Bus); dann wird nur dieser verräumlicht
     ag_in: Option<i32>,
+    fx: Chain,
+}
+
+/// Wo eine Effektkette hängt
+#[derive(Clone, Debug, PartialEq)]
+enum Holder {
+    Obj(String),
+    Room,
+    Ag(String),
+}
+
+impl Holder {
+    /// Name in Szenen-Dateien und für die Bedienplätze
+    fn name(&self) -> String {
+        match self {
+            Holder::Obj(id) => format!("obj:{id}"),
+            Holder::Room => "room".into(),
+            Holder::Ag(id) => format!("ag:{id}"),
+        }
+    }
 }
 
 /// Ton-Knoten: eigene Gruppe, Stereo-Bus, ein Verarbeitungs-Synth (außer Effektkette)
@@ -324,6 +346,8 @@ struct AgNode {
     bus: i32,
     synth: Option<i32>,
     last: HashMap<String, f64>,
+    /// Effektkette (Typ „fxchain“)
+    chain: Option<Chain>,
 }
 
 enum Job {
@@ -385,6 +409,19 @@ pub struct Stage {
     ag_patches: Vec<i32>,
     ag_dirty: bool,
     diff_bus: i32,
+    room_fx: Chain,
+    plugins: Vec<PluginInfo>,
+    /// Stelle der VSTPlugin-UGen je Klangdefinition (defs.json „vstIndex“); leer = kein VST3
+    vst_index: HashMap<String, i32>,
+    fx_count: u32,
+    /// Ordner für Plugin-Presets beim Speichern von Szenen (vom Wirt)
+    preset_dir: Option<String>,
+    /// Datei, in die scsynth das Suchergebnis schreibt (vom Wirt)
+    plugin_file: Option<String>,
+    /// Regler-Stand der Effekte geändert (für die Bedienplätze)
+    pub fx_dirty: bool,
+    /// Effektketten der Ton-Knoten aus einer Szene, warten auf den Aufbau des Ton-Graphen
+    ag_fx_pending: Option<Value>,
 }
 
 fn room(t60: f64, size: f64, damp: f64, pre: f64, amp: f64) -> Room {
@@ -443,6 +480,14 @@ impl Stage {
             ag_patches: Vec::new(),
             ag_dirty: false,
             diff_bus: 0,
+            room_fx: Chain::default(),
+            plugins: Vec::new(),
+            vst_index: HashMap::new(),
+            fx_count: 0,
+            preset_dir: None,
+            plugin_file: None,
+            fx_dirty: false,
+            ag_fx_pending: None,
             layout,
             cfg,
         }
@@ -862,7 +907,7 @@ impl Stage {
             return "spatMic".into();
         }
         // mit Ton-Eingang aus dem Graphen immer zweikanalig
-        let st = o.stereo || o.ag_in.is_some();
+        let st = o.stereo || o.ag_in.is_some() || !o.fx.fx.is_empty();
         format!("spat{}{}", if st { "S" } else { "M" }, if o.width > 0.0 { "W" } else { "P" })
     }
 
@@ -954,7 +999,7 @@ impl Stage {
             id: id.to_string(), kind, pos, bus, doppler: 1.0, src_def: src.to_string(), gain_db, mute: false, density,
             width, rev: 1.0, lpf: 20000.0, hpf: 20.0, pitch: 1.0, lfe: 1.0, smode: "synth".into(), stereo: false,
             mic_ch: ch, src: -1, spat: -1, spat_def: String::new(), lib: None, last_buf: None, mover: None, task: None,
-            loco: None, bigben: None, ag_in: None,
+            loco: None, bigben: None, ag_in: None, fx: Chain::default(),
         };
         let node = self.node();
         o.src = node;
@@ -1025,6 +1070,9 @@ impl Stage {
         self.later(done, Job::FreeBus(o.bus));
         if let Some(b) = o.ag_in {
             self.later(done, Job::FreeBus(b));
+        }
+        if !o.fx.fx.is_empty() {
+            self.fx_close_all(o.fx.clone(), done);
         }
         self.ag_refresh();
     }
@@ -1403,7 +1451,13 @@ impl Stage {
                     }
                 }
                 ("trigger", V::B(true)) => self.obj_cmd(id, "trigger", &[], t),
-                (k, _) if k.starts_with("fx.") => {} // Effekte sind noch nicht portiert
+                (k, V::N(x)) if k.starts_with("fx.") => {
+                    let q: Vec<&str> = k.split('.').collect();
+                    if q.len() == 3 {
+                        let h = Holder::Obj(id.to_string());
+                        self.fx_param(&h, q[1], q[2].parse().unwrap_or(usize::MAX), x.clamp(0.0, 1.0), true, t);
+                    }
+                }
                 (k, V::N(x)) => {
                     let o = &self.objects[i];
                     let cur = match k {
@@ -1428,7 +1482,12 @@ impl Stage {
             let V::N(x) = v else { return };
             let Some(a) = self.ag_nodes.get_mut(id) else { return };
             if input.starts_with("fx.") {
-                return; // Plugin-Regler: mit VST3
+                let q: Vec<&str> = input.split('.').collect();
+                if q.len() == 3 {
+                    let h = Holder::Ag(id.to_string());
+                    self.fx_param(&h, q[1], q[2].parse().unwrap_or(usize::MAX), x, true, t);
+                }
+                return;
             }
             if a.last.get(input) != Some(&x) {
                 a.last.insert(input.to_string(), x);
@@ -1448,6 +1507,337 @@ impl Stage {
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------ Effekte (VST3)
+    /// Inhalt von defs.json: Stelle der VSTPlugin-UGen in fxVst/fxRoomVst. Ohne diesen Aufruf gibt es keine Effekte.
+    pub fn set_defs_info(&mut self, json: &str) -> Result<(), String> {
+        let v: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        if let Some(m) = v.get("vstIndex").and_then(Value::as_object) {
+            for (k, x) in m {
+                if let Some(i) = x.as_i64() {
+                    self.vst_index.insert(k.clone(), i as i32);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Suchergebnis von `/vst_search` (Dateiinhalt)
+    pub fn set_plugins(&mut self, text: &str) {
+        self.plugins = fx::parse_plugins(text).into_iter().filter(|p| !p.synth).collect();
+        self.fx_dirty = true;
+    }
+
+    /// Ordner für Presets (Szenen) und Datei für das Suchergebnis – beides liest und schreibt scsynth selbst
+    pub fn set_fx_paths(&mut self, preset_dir: Option<&str>, plugin_file: Option<&str>) {
+        self.preset_dir = preset_dir.map(String::from);
+        self.plugin_file = plugin_file.map(String::from);
+    }
+
+    fn vst_scan(&mut self, t: f64) {
+        match self.plugin_file.clone() {
+            // Optionen 2 = in den Zwischenspeicher; Wirt liest die Datei nach `/done /vst_search`
+            Some(f) => self.emit(t, osc::msg("/cmd", &[Arg::S("/vst_search"), Arg::I(2), Arg::S(&f), Arg::F(0.0),
+                                                       Arg::I(0), Arg::I(0)])),
+            None => self.warn("VST3: keine Datei für das Suchergebnis".into()),
+        }
+    }
+
+    fn chain_mut(&mut self, h: &Holder) -> Option<&mut Chain> {
+        match h {
+            Holder::Obj(id) => {
+                let i = self.idx(id)?;
+                Some(&mut self.objects[i].fx)
+            }
+            Holder::Room => Some(&mut self.room_fx),
+            Holder::Ag(id) => self.ag_nodes.get_mut(id).and_then(|a| a.chain.as_mut()),
+        }
+    }
+
+    fn vst_ugen(&self, h: &Holder) -> i32 {
+        let def = if *h == Holder::Room { "fxRoomVst" } else { "fxVst" };
+        self.vst_index.get(def).copied().unwrap_or(0)
+    }
+
+    /// Plugin in eine Kette hängen und öffnen
+    fn fx_add(&mut self, h: &Holder, key: &str, fid: Option<String>, mix: f64, bypass: f64, preset: Option<String>, t: f64) {
+        if self.vst_index.is_empty() {
+            return self.warn("VST3 nicht verfügbar (fxVst fehlt in defs.json)".into());
+        }
+        // Gruppe und Bus der Kette
+        let (bus, mono, grp) = match h {
+            Holder::Obj(id) => {
+                let Some(i) = self.idx(id) else { return self.warn(format!("unbekanntes Objekt {id}")) };
+                if self.objects[i].fx.grp.is_none() {
+                    let g = self.node();
+                    self.emit(t, osc::msg("/g_new", &[Arg::I(g), Arg::I(1), Arg::I(G_FX)]));
+                    self.objects[i].fx.grp = Some(g);
+                }
+                let o = &self.objects[i];
+                (o.bus, if o.stereo { 0.0 } else { 1.0 }, o.fx.grp)
+            }
+            Holder::Room => (self.rev_bus, 0.0, None),
+            Holder::Ag(id) => match self.ag_nodes.get(id) {
+                Some(a) if a.chain.is_some() => (a.bus, 0.0, a.chain.as_ref().unwrap().grp),
+                _ => return self.warn(format!("kein Effekt-Knoten {id}")),
+            },
+        };
+        let fid = fid.unwrap_or_else(|| loop {
+            self.fx_count += 1;
+            let f = format!("f{}", self.fx_count);
+            if self.chain_mut(h).map(|c| c.find(&f).is_none()).unwrap_or(true) {
+                break f;
+            }
+        });
+        let node = self.node();
+        match grp {
+            Some(g) => self.s_new(t, "fxVst", node, 1, g, &[("bus", bus as f64), ("mix", mix), ("bypass", bypass), ("mono", mono)]),
+            None => self.s_new(t, "fxRoomVst", node, 3, N_REV,
+                               &[("in", bus as f64), ("out", self.atmos_bus as f64), ("mix", mix), ("bypass", bypass)]),
+        }
+        let ugen = self.vst_ugen(h);
+        // Editor anfordern, damit das Plugin-Fenster später geöffnet werden kann; einfädig, ohne Sandbox
+        self.emit(t, fx::u_cmd(node, ugen, "/open", &[Arg::S(key), Arg::I(1), Arg::I(0), Arg::I(0)]));
+        let f = Fx { fid, key: key.to_string(), mix, bypass, node, ready: false, failed: false, editor: false,
+                     names: Vec::new(), vals: Vec::new(), dirty: false, preset };
+        if let Some(c) = self.chain_mut(h) {
+            c.fx.push(f);
+        }
+        if let Holder::Obj(id) = h {
+            // ab jetzt zweikanalig verräumlichen
+            let i = self.idx(id).unwrap();
+            self.update_obj(i, t); // wechselt bei Bedarf auf zweikanalige Verräumlichung
+            self.ag_refresh();
+        }
+        self.fx_dirty = true;
+    }
+
+    fn fx_remove(&mut self, h: &Holder, fid: &str, t: f64) {
+        let ugen = self.vst_ugen(h);
+        let Some(c) = self.chain_mut(h) else { return };
+        let Some(k) = c.fx.iter().position(|f| f.fid == fid) else { return };
+        let f = c.fx.remove(k);
+        self.emit(t, fx::u_cmd(f.node, ugen, "/close", &[]));
+        self.set(t, f.node, &[("gate", 0.0)]);
+        if let Holder::Obj(id) = h {
+            let i = self.idx(id).unwrap();
+            self.update_obj(i, t); // wechselt bei Bedarf auf zweikanalige Verräumlichung
+            self.ag_refresh();
+        }
+        self.fx_dirty = true;
+    }
+
+    /// alle Plugins einer Kette schließen und freigeben (Kette verschwindet)
+    fn fx_close_all(&mut self, c: Chain, t: f64) {
+        for f in &c.fx {
+            self.emit(t, fx::u_cmd(f.node, self.vst_index.get("fxVst").copied().unwrap_or(0), "/close", &[]));
+            self.emit(t, osc::msg("/n_free", &[Arg::I(f.node)]));
+        }
+        if let Some(g) = c.grp {
+            self.emit(t, osc::msg("/n_free", &[Arg::I(g)]));
+        }
+        self.fx_dirty = true;
+    }
+
+    /// Regler eines Plugins; `quiet` = nur senden, wenn sich der Wert ändert (Steuergraph)
+    fn fx_param(&mut self, h: &Holder, fid: &str, idx: usize, val: f64, quiet: bool, t: f64) {
+        let ugen = self.vst_ugen(h);
+        let Some(f) = self.chain_mut(h).and_then(|c| c.find(fid)) else { return };
+        if !f.ready || idx >= f.vals.len() || (quiet && (f.vals[idx] - val).abs() <= 1e-4) {
+            return;
+        }
+        f.vals[idx] = val;
+        f.dirty = true;
+        let node = f.node;
+        self.emit(t, fx::u_cmd(node, ugen, "/set", &[Arg::I(idx as i32), Arg::F(val as f32)]));
+        self.fx_dirty = true;
+    }
+
+    /// /obj/<id>/fx, /room/fx, /ag/<knoten>/fx: [Befehl, fid/Plugin, Werte …]
+    fn fx_cmd(&mut self, h: Holder, args: &[Val], t: f64) {
+        let text = |k: usize| match args.get(k) {
+            Some(Val::S(s)) => s.clone(),
+            Some(Val::I(x)) => x.to_string(),
+            Some(Val::F(x)) => x.to_string(),
+            None => String::new(),
+        };
+        let num = |k: usize| match args.get(k) {
+            Some(Val::I(x)) => *x as f64,
+            Some(Val::F(x)) => *x,
+            Some(Val::S(s)) => s.parse().unwrap_or(0.0),
+            None => 0.0,
+        };
+        let (cmd, fid) = (text(0), text(1));
+        let ugen = self.vst_ugen(&h);
+        match cmd.as_str() {
+            "add" => self.fx_add(&h, &fid, None, 1.0, 0.0, None, t),
+            "remove" => self.fx_remove(&h, &fid, t),
+            "bypass" | "mix" => {
+                let v = num(2).clamp(0.0, 1.0);
+                let Some(f) = self.chain_mut(&h).and_then(|c| c.find(&fid)) else { return };
+                if cmd == "bypass" { f.bypass = v } else { f.mix = v }
+                let node = f.node;
+                self.set(t, node, &[(if cmd == "bypass" { "bypass" } else { "mix" }, v)]);
+                self.fx_dirty = true;
+            }
+            "param" => self.fx_param(&h, &fid, num(2) as usize, num(3).clamp(0.0, 1.0), false, t),
+            "editor" => {
+                let Some(f) = self.chain_mut(&h).and_then(|c| c.find(&fid)) else { return };
+                if f.ready {
+                    let node = f.node;
+                    self.emit(t, fx::u_cmd(node, ugen, "/vis", &[Arg::I((num(2) > 0.0) as i32)]));
+                }
+            }
+            "refresh" => {
+                let Some(f) = self.chain_mut(&h).and_then(|c| c.find(&fid)) else { return };
+                if f.ready {
+                    let (node, n) = (f.node, f.names.len() as i32);
+                    self.emit(t, fx::u_cmd(node, ugen, "/param_query", &[Arg::I(0), Arg::I(n)]));
+                }
+            }
+            "up" => {
+                // in der Kette eins nach vorn (nicht im Raum: dort laufen die Plugins parallel)
+                if h == Holder::Room {
+                    return;
+                }
+                let Some(c) = self.chain_mut(&h) else { return };
+                let Some(k) = c.fx.iter().position(|f| f.fid == fid) else { return };
+                if k == 0 {
+                    return;
+                }
+                c.fx.swap(k, k - 1);
+                let (a, b) = (c.fx[k - 1].node, c.fx[k].node);
+                self.emit(t, osc::msg("/n_before", &[Arg::I(a), Arg::I(b)]));
+                self.fx_dirty = true;
+            }
+            other => self.warn(format!("unbekannter Effekt-Befehl {other}")),
+        }
+    }
+
+    fn fx_locate(&self, node: i32) -> Option<(Holder, usize)> {
+        for o in &self.objects {
+            if let Some(k) = o.fx.fx.iter().position(|f| f.node == node) {
+                return Some((Holder::Obj(o.id.clone()), k));
+            }
+        }
+        if let Some(k) = self.room_fx.fx.iter().position(|f| f.node == node) {
+            return Some((Holder::Room, k));
+        }
+        for (id, a) in &self.ag_nodes {
+            if let Some(k) = a.chain.as_ref().and_then(|c| c.fx.iter().position(|f| f.node == node)) {
+                return Some((Holder::Ag(id.clone()), k));
+            }
+        }
+        None
+    }
+
+    /// Antwort von scsynth (vom Wirt weitergereicht): `/vst_open`, `/vst_param`, `/vst_auto`
+    pub fn engine_reply(&mut self, addr: &str, args: &[Val], now: f64) {
+        let num = |k: usize| match args.get(k) {
+            Some(Val::I(x)) => *x as f64,
+            Some(Val::F(x)) => *x,
+            _ => f64::NAN,
+        };
+        let node = num(0) as i32;
+        let Some((h, k)) = self.fx_locate(node) else { return };
+        let ugen = self.vst_ugen(&h);
+        let plugins = self.plugins.clone();
+        let hname = h.name();
+        let c = self.chain_mut(&h).unwrap();
+        let f = &mut c.fx[k];
+        match addr {
+            "/vst_open" => {
+                if num(2) > 0.0 {
+                    f.ready = true;
+                    f.editor = num(3) > 0.0;
+                    f.names = plugins.iter().find(|p| p.key == f.key || p.name == f.key).map(|p| p.params.clone()).unwrap_or_default();
+                    f.vals = vec![0.0; f.names.len()];
+                    let (n, preset) = (f.names.len() as i32, f.preset.take());
+                    let msg = format!("Effekt {} auf {hname}: {}", f.fid, f.key);
+                    if let Some(p) = preset {
+                        self.emit(now, fx::u_cmd(node, ugen, "/program_read", &[Arg::S(&p), Arg::I(1)]));
+                    }
+                    self.emit(now, fx::u_cmd(node, ugen, "/param_query", &[Arg::I(0), Arg::I(n)]));
+                    self.logs.push(("info".into(), msg));
+                } else {
+                    f.failed = true;
+                    let key = f.key.clone();
+                    self.warn(format!("Plugin {key} ließ sich nicht öffnen"));
+                }
+                self.fx_dirty = true;
+            }
+            "/vst_param" | "/vst_auto" => {
+                let (i, v) = (num(2), num(3));
+                if i >= 0.0 && (i as usize) < f.vals.len() {
+                    f.vals[i as usize] = v;
+                    if addr == "/vst_auto" {
+                        f.dirty = true; // im Plugin-Fenster geändert
+                    }
+                    self.fx_dirty = true;
+                }
+            }
+            "/vst_program_read" => {
+                let n = f.names.len() as i32;
+                self.emit(now, fx::u_cmd(node, ugen, "/param_query", &[Arg::I(0), Arg::I(n)]));
+            }
+            _ => {}
+        }
+    }
+
+    /// Presets aller geöffneten Plugins in `preset_dir` schreiben lassen (beim Speichern einer Szene);
+    /// `force` = auch unveränderte
+    pub fn write_presets(&mut self, force: bool, t: f64) {
+        let Some(dir) = self.preset_dir.clone() else { return };
+        let mut todo = Vec::new();
+        let hs: Vec<Holder> = self.objects.iter().map(|o| Holder::Obj(o.id.clone()))
+            .chain([Holder::Room]).chain(self.ag_nodes.keys().map(|k| Holder::Ag(k.clone()))).collect();
+        for h in hs {
+            let ugen = self.vst_ugen(&h);
+            let name = h.name();
+            if let Some(c) = self.chain_mut(&h) {
+                for f in c.fx.iter_mut().filter(|f| f.ready && (force || f.dirty)) {
+                    f.dirty = false;
+                    todo.push((f.node, ugen, fx::preset_path(&dir, &name, &f.fid)));
+                }
+            }
+        }
+        for (node, ugen, p) in todo {
+            self.emit(t, fx::u_cmd(node, ugen, "/program_write", &[Arg::S(&p), Arg::I(1)]));
+        }
+    }
+
+    fn fx_restore(&mut self, h: &Holder, list: &Value, t: f64) {
+        for d in list.as_array().cloned().unwrap_or_default() {
+            let key = d["key"].as_str().unwrap_or("").to_string();
+            if key.is_empty() {
+                continue;
+            }
+            let fid = d["fid"].as_str().map(String::from);
+            let mix = d["mix"].as_f64().unwrap_or(1.0);
+            let bypass = d["bypass"].as_f64().unwrap_or(0.0);
+            let preset = d["preset"].as_str().map(String::from);
+            self.fx_add(h, &key, fid, mix, bypass, preset, t);
+        }
+    }
+
+    /// Stand aller Effektketten und die Plugin-Liste (für die Bedienplätze)
+    pub fn fx_state(&self) -> Value {
+        let mut m = serde_json::Map::new();
+        m.insert("room".into(), self.room_fx.state());
+        for o in &self.objects {
+            if !o.fx.fx.is_empty() {
+                m.insert(format!("obj:{}", o.id), o.fx.state());
+            }
+        }
+        for (id, a) in &self.ag_nodes {
+            if let Some(c) = &a.chain {
+                m.insert(format!("ag:{id}"), c.state());
+            }
+        }
+        json!({"available": !self.vst_index.is_empty(), "chains": m,
+               "plugins": self.plugins.iter().map(|p| json!({"key": p.key, "name": p.name, "vendor": p.vendor,
+                   "category": p.category, "editor": p.editor})).collect::<Vec<_>>()})
     }
 
     // ------------------------------------------------------------ Ton-Graph
@@ -1487,6 +1877,19 @@ impl Stage {
             self.ag_links = links;
             self.ag_build(t);
         }
+        // Effektketten der Ton-Knoten aus der Szene: alte Plugins raus, gespeicherte rein
+        if let Some(data) = self.ag_fx_pending.take() {
+            let ids: Vec<String> = self.ag_nodes.iter().filter(|(_, a)| a.chain.is_some()).map(|(k, _)| k.clone()).collect();
+            for id in ids {
+                let a = self.ag_nodes.get_mut(&id).unwrap();
+                let c = a.chain.as_mut().unwrap();
+                let old = Chain { fx: std::mem::take(&mut c.fx), grp: None };
+                self.fx_close_all(old, t);
+                if let Some(list) = data.get(&id) {
+                    self.fx_restore(&Holder::Ag(id.clone()), list, t);
+                }
+            }
+        }
     }
 
     fn ag_build(&mut self, t: f64) {
@@ -1505,7 +1908,12 @@ impl Stage {
                     let grp = self.node();
                     self.emit(t, osc::msg("/g_new", &[Arg::I(grp), Arg::I(1), Arg::I(G_AG)]));
                     let bus = self.alloc_bus();
-                    let mut a = AgNode { ty: ty.clone(), grp, bus, synth: None, last: HashMap::new() };
+                    let mut a = AgNode { ty: ty.clone(), grp, bus, synth: None, last: HashMap::new(), chain: None };
+                    if ty == "fxchain" {
+                        let g = self.node();
+                        self.emit(t, osc::msg("/g_new", &[Arg::I(g), Arg::I(1), Arg::I(grp)]));
+                        a.chain = Some(Chain { fx: Vec::new(), grp: Some(g) });
+                    }
                     let def = match ty.as_str() {
                         "verb" => Some("agVerb"),
                         "echo" => Some("agEcho"),
@@ -1580,7 +1988,10 @@ impl Stage {
         }
         for (from, to) in self.ag_links.clone() {
             let src = if let Some(id) = from.strip_prefix("obj:") {
-                self.idx(id).map(|i| (self.objects[i].bus, if self.objects[i].stereo { 0.0 } else { 1.0 }))
+                self.idx(id).map(|i| {
+                    let o = &self.objects[i];
+                    (o.bus, if o.stereo || !o.fx.fx.is_empty() { 0.0 } else { 1.0 })
+                })
             } else {
                 self.ag_nodes.get(&from).map(|a| (a.bus, 0.0))
             };
@@ -1605,6 +2016,9 @@ impl Stage {
     }
 
     fn ag_free(&mut self, a: AgNode, t: f64) {
+        if let Some(c) = &a.chain {
+            self.fx_close_all(c.clone(), t);
+        }
         // erst nach dem Ausblenden der Verbindungen freigeben
         self.later(t + 0.1, Job::Send(osc::msg("/n_free", &[Arg::I(a.grp)])));
         self.later(t + 0.1, Job::FreeBus(a.bus));
@@ -1632,6 +2046,9 @@ impl Stage {
                 if let Some(b) = &o.bigben {
                     d["bigben"] = b.to_json(); // getrennte Glocken sind eigene Einträge
                 }
+                if !o.fx.fx.is_empty() {
+                    d["fx"] = o.fx.data(&format!("obj:{}", o.id), self.preset_dir.as_deref());
+                }
                 d
             })
             .collect();
@@ -1640,7 +2057,15 @@ impl Stage {
         for (i, k) in ROOM_KEYS.iter().enumerate() {
             rp.insert(k.0.into(), json!(self.room_cur.v[i]));
         }
-        json!({"room": self.room_name, "roomParams": rp, "graph": self.graph.doc(), "objects": objs})
+        let mut ag_fx = Map::new();
+        for (id, a) in &self.ag_nodes {
+            if let Some(c) = a.chain.as_ref().filter(|c| !c.fx.is_empty()) {
+                ag_fx.insert(id.clone(), c.data(&format!("ag:{id}"), self.preset_dir.as_deref()));
+            }
+        }
+        json!({"room": self.room_name, "roomParams": rp,
+               "roomFx": self.room_fx.data("room", self.preset_dir.as_deref()),
+               "graph": self.graph.doc(), "agFx": ag_fx, "objects": objs})
     }
 
     pub fn apply_scene(&mut self, json: &str, fade: f64, t: f64) -> Result<(), String> {
@@ -1660,7 +2085,15 @@ impl Stage {
                 }
             }
         }
+        let room = std::mem::take(&mut self.room_fx);
+        if !room.fx.is_empty() {
+            self.fx_close_all(room, t);
+        }
+        if let Some(rf) = j.get("roomFx") {
+            self.fx_restore(&Holder::Room, rf, t);
+        }
         self.graph.set(j.get("graph").cloned(), ""); // Ton-Graph folgt in ag_update, wenn die Objekte stehen
+        self.ag_fx_pending = Some(j.get("agFx").cloned().unwrap_or(Value::Null));
         let mut bells: Vec<(String, Value)> = Vec::new();
         for d in j.get("objects").and_then(Value::as_array).cloned().unwrap_or_default() {
             let id = d["id"].as_str().unwrap_or("").to_string();
@@ -1696,6 +2129,9 @@ impl Stage {
             }
             if let Some(bd) = d.get("bigben") {
                 bells.push((id.clone(), bd.clone()));
+            }
+            if let Some(fd) = d.get("fx") {
+                self.fx_restore(&Holder::Obj(id.clone()), fd, t);
             }
             self.update_obj(i, t);
         }
@@ -1770,6 +2206,10 @@ impl Stage {
                     self.room_set(&text(0), v, now)
                 }
             }
+            ["obj", id, "fx"] => self.fx_cmd(Holder::Obj(id.to_string()), args, now),
+            ["room", "fx"] => self.fx_cmd(Holder::Room, args, now),
+            ["ag", id, "fx"] => self.fx_cmd(Holder::Ag(id.to_string()), args, now),
+            ["vst", "scan"] => self.vst_scan(now),
             ["obj", id, "loco"] => self.loco_cmd(id, &text(0), num(1).unwrap_or(0.0)),
             ["obj", id, "bigben"] => self.bigben_cmd(id, args, now),
             ["obj", id, cmd] => self.obj_cmd(id, cmd, &nums, now),

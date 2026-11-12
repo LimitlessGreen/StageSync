@@ -4,7 +4,7 @@
 //! Offline rendern:  scsynth -N aus.osc _ aus.wav 48000 WAV int16 -o 24 -i 12   (Lautsprecher 1..n, Vorschau auf 23/24)
 use stagecore::desk::Desk;
 use stagecore::osc::{self, Arg};
-use stagecore::show::{parse_args, Out};
+use stagecore::show::{parse_args, Out, Val};
 use stagecore::stage::{Config, Layout};
 use std::{env, fs, path::Path};
 
@@ -39,7 +39,15 @@ fn main() {
                 file.extend_from_slice(&b);
             };
             let info: serde_json::Value = serde_json::from_str(&read(&format!("{defs}/defs.json"))).unwrap();
-            for d in info["defs"].as_array().unwrap() {
+            desk.stage.set_defs_info(&read(&format!("{defs}/defs.json"))).unwrap();
+            // VST3: Plugin-Liste aus einem früheren /vst_search (SC80_PLUGINS=<datei>)
+            if let Ok(p) = env::var("SC80_PLUGINS") {
+                desk.stage.set_plugins(&read(&p));
+                desk.stage.set_fx_paths(None, Some(&p));
+            }
+            let all: Vec<&serde_json::Value> = info["defs"].as_array().unwrap().iter()
+                .chain(info["native"].as_array().map(|a| a.iter()).into_iter().flatten()).collect();
+            for d in all {
                 let bytes = fs::read(Path::new(defs).join(format!("{}.scsyndef", d.as_str().unwrap()))).unwrap();
                 put(0.0, &osc::msg("/d_recv", &[Arg::B(&bytes)]));
             }
@@ -70,9 +78,18 @@ fn main() {
                         eprintln!("[{level}] {text}");
                     }
                 }
+                // offline antwortet scsynth nicht: jedes /open als gelungen melden (ob es klingt, zeigt das Rendern)
+                let opened: Vec<i64> = ev.iter().filter_map(|e| open_node(&e.msg)).collect();
                 for e in ev {
                     n += 1;
                     put(e.t + lead, &e.msg);
+                }
+                for node in opened {
+                    desk.engine_reply("/vst_open", &[Val::I(node), Val::I(0), Val::F(1.0), Val::F(0.0), Val::F(0.0)], t);
+                    for e in desk.advance(t) {
+                        n += 1;
+                        put(e.t + lead, &e.msg);
+                    }
                 }
                 step += 1;
             }
@@ -83,4 +100,17 @@ fn main() {
         }
         _ => eprintln!("unbekannter Befehl"),
     }
+}
+
+/// Knoten eines `/u_cmd <knoten> <ugen> /open …`
+fn open_node(m: &[u8]) -> Option<i64> {
+    if !m.starts_with(b"/u_cmd\0") {
+        return None;
+    }
+    let tags_end = 8 + m[8..].iter().position(|b| *b == 0)?;
+    let data = (tags_end / 4 + 1) * 4;
+    let node = i32::from_be_bytes(m[data..data + 4].try_into().ok()?);
+    let c = &m[data + 8..];
+    let end = c.iter().position(|b| *b == 0)?;
+    (&c[..end] == b"/open").then_some(node as i64)
 }

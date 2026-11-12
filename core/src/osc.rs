@@ -1,5 +1,6 @@
 //! Kleinster OSC-Kodierer: Nachrichten und Bündel mit Zeitstempel.
 
+#[derive(Clone, Copy)]
 pub enum Arg<'a> {
     I(i32),
     F(f32),

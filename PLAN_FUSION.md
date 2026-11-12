@@ -150,6 +150,15 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     (Hafen `816618a65e0e3719`, Testhafen `e4223d2a576da4a6`, nativ = WebAssembly). Offline gerendert: Echo → diffus
     hebt nur die Hall-Lautsprecher (−43…−56 → −26 dB), Insert mit Filter −90 dB senkt das Objekt um genau 90 dB;
     SuperSonic läuft mit allen 30 Klangdefinitionen.
-  - Offen in Schritt 3: · 3e-2 Effekte VST3
-    (`fx.scd`, `fx_vst.scd`; nur nativ) · 3f Abläufe (`/seq/…`), Mitschnitt, automatische Sicherung ·
+  - **3e-2 Effekte VST3 fertig** (`core/src/fx.rs`, aus `fx.scd`/`fx_vst.scd`; nur nativ): Ketten je Objekt, im Raum
+    (hinter dem Hall, parallel) und als Ton-Knoten „fxchain“; add/remove/bypass/mix/param/editor/refresh/up, Regler aus
+    dem Steuergraphen (`fx.<fid>.<nr>`), Presets in Szenen (`/program_write`/`/program_read`), Plugin-Liste aus
+    `/vst_search` (`set_plugins`). Der Wirt reicht Antworten von scsynth mit `engine_reply` herein und liest/schreibt
+    keine Plugin-Dateien selbst – das tut scsynth. `fxVst`/`fxRoomVst` stehen in defs.json unter „native“ (der Browser
+    überspringt sie), mit Stelle der VSTPlugin-UGen („vstIndex“). Offline gegen scsynth mit Dragonfly Hall gerendert:
+    Effekt wirkt (−45,5 → −47,1 dB), „Dry Level“ 0 → nur Hall (−56,3 dB), Mischung 0 → wieder genau trocken (−45,5 dB);
+    Raum-Effekt hebt nur die Hall-Lautsprecher (hinten +6 dB). Offline antwortet scsynth nicht, der native Wirt meldet
+    `/open` deshalb selbst als gelungen. Noch nicht geprüft: Plugin-Fenster (`/vis`), Automation im Fenster
+    (`/vst_auto`) und Presets im Live-Betrieb – das geht erst mit dem Live-Wirt (3g).
+  - Offen in Schritt 3: 3f Abläufe (`/seq/…`), Mitschnitt, automatische Sicherung ·
     3g nativer Live-Wirt (bisher nur Offline-Rendern) – gehört zum Server in Schritt 4.

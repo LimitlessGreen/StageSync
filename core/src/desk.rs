@@ -71,6 +71,12 @@ impl Desk {
         self.stage.advance(now)
     }
 
+    /// Antwort von scsynth (VST3: `/vst_open`, `/vst_param`, …); der Wirt reicht alles herein, was von der Engine kommt
+    pub fn engine_reply(&mut self, addr: &str, args: &[Val], now: f64) {
+        self.stage.engine_reply(addr, args, now);
+        self.pump(now);
+    }
+
     /// Ausgaben an fremde Geräte, Meldungen, Spiegelbefehle
     pub fn take_ext(&mut self) -> Vec<Out> {
         std::mem::take(&mut self.ext)

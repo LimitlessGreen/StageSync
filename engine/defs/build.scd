@@ -29,6 +29,8 @@ var revSpk = {
 }.value;
 var defs = List.new;
 var def = { |name, func| defs.add(SynthDef(name, func)) };
+var vdefs = List.new;   // nur nativ: brauchen die Server-Erweiterung VSTPlugin
+var vdef = { |name, func| vdefs.add(SynthDef(name, func)) };
 File.mkdir(outDir);
 
 // Objekt-Spatializer in 4 Varianten: M/S = Mono-/Stereo-Eingang, P/W = Punkt / breit (4 dekorrelierte Teilquellen)
@@ -378,10 +380,33 @@ def.(\bb_smp, { |out, buf, amp = 1, muffle = 0, dbus|
 	Out.ar(out, sig * env * amp * ~bb.level);
 });
 
-defs.do { |d| d.writeDefFile(outDir) };
-File.use(outDir +/+ "defs.json", "w", { |f|
-	f.write("{\"speakers\":%,\"defs\":[%]}".format(nSpk, defs.collect { |d| d.name.asString.quote }.join(",")))
+// ---------------------------------------------------------------- VST3 (aus fx_vst.scd; nur nativ, Steuerung im Kern: fx.rs)
+if(\VSTPlugin.asClass.notNil) {
+vdef.(\fxVst, { |bus, bypass = 0, mix = 1, mono = 0, gate = 1|
+	var dry = In.ar(bus, 2), env = EnvGen.kr(Env.asr(0.08, 1, 0.08), gate, doneAction: 2), wet;
+	dry = [dry[0], Select.ar(mono, [dry[1], dry[0]])];
+	wet = VSTPlugin.ar(dry, 2, bypass, id: \vst);
+	ReplaceOut.ar(bus, XFade2.ar(dry, wet, (mix.lag(0.1) * env * 2) - 1));
 });
-"% Klangdefinitionen für % Lautsprecher → %".format(defs.size, nSpk, outDir).postln;
+// Hall-Plugin: bekommt die Hall-Summe, Ausgang links/rechts auf die Hall-Lautsprecher der jeweiligen Seite
+vdef.(\fxRoomVst, { |in, out, bypass = 0, mix = 1, gate = 1|
+	var src = In.ar(in, 1), env = EnvGen.kr(Env.asr(0.3, 1, 0.3), gate, doneAction: 2);
+	var wet = VSTPlugin.ar(src ! 2, 2, bypass, id: \vst) * mix.lag(0.1) * env * (1 - bypass);
+	var nl = revSpk.count { |i| speakers[i][1] <= 0 }.max(1), nr = revSpk.count { |i| speakers[i][1] >= 0 }.max(1);
+	revSpk.do { |i|
+		var x = speakers[i][1];
+		Out.ar(out + i, (if(x <= 0) { wet[0] / nl.sqrt } { 0 }) + (if(x >= 0) { wet[1] / nr.sqrt } { 0 }));
+	};
+});
+} { "VSTPlugin fehlt – fxVst/fxRoomVst werden nicht gebaut (tools/install_vstplugin.sh)".postln };
+
+(defs ++ vdefs).do { |d| d.writeDefFile(outDir) };
+// vstIndex: Stelle der VSTPlugin-UGen in der Definition (für /u_cmd)
+File.use(outDir +/+ "defs.json", "w", { |f|
+	f.write("{\"speakers\":%,\"defs\":[%],\"native\":[%],\"vstIndex\":{%}}".format(nSpk,
+		defs.collect { |d| d.name.asString.quote }.join(","), vdefs.collect { |d| d.name.asString.quote }.join(","),
+		vdefs.collect { |d| "%:%".format(d.name.asString.quote, d.children.detectIndex { |u| u.class.name == \VSTPlugin }) }.join(",")))
+});
+"% Klangdefinitionen (+ % nur nativ) für % Lautsprecher → %".format(defs.size, vdefs.size, nSpk, outDir).postln;
 0.exit;
 )

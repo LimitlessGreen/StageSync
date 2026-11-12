@@ -3,6 +3,7 @@
 //! Alle Rechenfunktionen kommen aus `libm`, damit beide Fassungen bitgleich rechnen.
 
 pub mod desk;
+pub mod fx;
 pub mod graph;
 pub mod osc;
 pub mod props;
