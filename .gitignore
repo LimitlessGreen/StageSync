@@ -48,7 +48,7 @@ app/asio_sdk/
 
 # ── Soundscape / Rust-Kern ───────────────────────────────────────────
 renders/*_14ch.wav
-.venv/
+.venv
 samples/raw/
 renders/test_lib.wav
 __pycache__/

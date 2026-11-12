@@ -250,3 +250,7 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
   - **4e Editor** im Flutter-Design: Cue-Inspektor, dann Bühne (Objekte/Lautsprecher), Graph, Timeline; bis dahin bleibt
     das Browser-Pult `ui/` am Server die Bearbeitungsansicht.
   - Prüfung je Teil: App (Linux-Desktop) gegen `stageserver` auf eigenen Ports, Befehle kommen im `/dump` an.
+  - **4a Monorepo fertig**: `~/Workspace/StageSync`, Zweig `fusion` (noch nicht gepusht). App in `app/`, Go-Server in
+    `legacy/stagesync-server/`, Soundscape-Historie per Merge übernommen; Arbeit ab jetzt hier. Ungetrackte Teile als
+    Hardlinks aus dem alten Repo: `samples/`, `engine/defs/out/`; `.venv` als Verweis. `cargo test -p stagecore` grün,
+    `stageserver` startet hier (Hafen, Pult per HTTP). Das alte Repo `soundscape-80tage` bleibt das laufende alte Pult.
