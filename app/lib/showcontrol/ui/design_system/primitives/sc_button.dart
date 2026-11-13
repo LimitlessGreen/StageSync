@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../sc_colors.dart';
 import '../sc_spacing.dart';
 import '../sc_typography.dart';
@@ -100,7 +100,8 @@ class _ScButtonState extends State<ScButton> with TickerProviderStateMixin {
       vsync: this,
       duration: const Duration(milliseconds: 2200),
     )..repeat(reverse: true);
-    _breatheAnim = CurvedAnimation(parent: _breatheCtrl, curve: Curves.easeInOut);
+    _breatheAnim =
+        CurvedAnimation(parent: _breatheCtrl, curve: Curves.easeInOut);
 
     _flashCtrl = AnimationController(
       vsync: this,
@@ -131,15 +132,17 @@ class _ScButtonState extends State<ScButton> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(ScButton old) {
     super.didUpdateWidget(old);
-    final wasLocked = old.lockEndTime != null &&
-        old.lockEndTime!.isAfter(DateTime.now());
+    final wasLocked =
+        old.lockEndTime != null && old.lockEndTime!.isAfter(DateTime.now());
     final isLocked = widget.lockEndTime != null &&
         widget.lockEndTime!.isAfter(DateTime.now());
     if (isLocked && !wasLocked) {
       _lockStartTime = DateTime.now();
       _lockTicker ??= Timer.periodic(
         const Duration(milliseconds: 16),
-        (_) { if (mounted) setState(() {}); },
+        (_) {
+          if (mounted) setState(() {});
+        },
       );
     } else if (!isLocked) {
       _lockTicker?.cancel();
@@ -161,15 +164,14 @@ class _ScButtonState extends State<ScButton> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    final isLocked = widget.lockEndTime != null &&
-        widget.lockEndTime!.isAfter(now);
+    final isLocked =
+        widget.lockEndTime != null && widget.lockEndTime!.isAfter(now);
 
     // Fortschritt 0.0 (gerade gesperrt) → 1.0 (Sperre endet)
     double lockProgress = 0.0;
     if (isLocked && _lockStartTime != null) {
-      final totalMs = widget.lockEndTime!
-          .difference(_lockStartTime!)
-          .inMicroseconds;
+      final totalMs =
+          widget.lockEndTime!.difference(_lockStartTime!).inMicroseconds;
       final elapsedMs = now.difference(_lockStartTime!).inMicroseconds;
       lockProgress = totalMs > 0 ? (elapsedMs / totalMs).clamp(0.0, 1.0) : 0.0;
     }
@@ -218,8 +220,8 @@ class _ScButtonState extends State<ScButton> with TickerProviderStateMixin {
 
   // ── Arc Light (primary large/transport) ───────────────────────────────────
 
-  Widget _buildArcLight(
-      bool enabled, bool isLocked, double lockProgress, double height, double radius) {
+  Widget _buildArcLight(bool enabled, bool isLocked, double lockProgress,
+      double height, double radius) {
     final isTransport = widget.size == ScButtonSize.transport;
     final bracketSize = isTransport ? 8.0 : 14.0;
     final padding = EdgeInsets.symmetric(horizontal: isTransport ? 16 : 20);
@@ -405,12 +407,10 @@ class _ScButtonState extends State<ScButton> with TickerProviderStateMixin {
 
     BoxDecoration buildDeco(double glowT) {
       final isPrimaryEnabled = isFilled && enabled;
-      final blurRadius = isPrimaryEnabled && !_pressed
-          ? 12.0 + glowT * 14.0
-          : 0.0;
-      final glowAlpha = isPrimaryEnabled && !_pressed
-          ? 0.22 + glowT * 0.22
-          : 0.0;
+      final blurRadius =
+          isPrimaryEnabled && !_pressed ? 12.0 + glowT * 14.0 : 0.0;
+      final glowAlpha =
+          isPrimaryEnabled && !_pressed ? 0.22 + glowT * 0.22 : 0.0;
       return BoxDecoration(
         color: isFilled
             ? (enabled ? effectiveColor : ScColors.past)
@@ -532,8 +532,8 @@ class _LockProgressPainter extends CustomPainter {
     if (progress <= 0) return;
 
     final inset = strokeWidth * 2.0;
-    final rect = Rect.fromLTWH(inset, inset,
-        size.width - inset * 2, size.height - inset * 2);
+    final rect = Rect.fromLTWH(
+        inset, inset, size.width - inset * 2, size.height - inset * 2);
     final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
 
     // Umfang des Rounded-Rects
@@ -595,44 +595,50 @@ class _LockProgressPainter extends CustomPainter {
     path.moveTo(r.left + cr, r.top);
     double rem = drawn;
 
-    rem = _addSegment(path, rem, r.right - cr - (r.left + cr),
-        r.left + cr, r.top, 1, 0); // → oben-rechts
+    rem = _addSegment(path, rem, r.right - cr - (r.left + cr), r.left + cr,
+        r.top, 1, 0); // → oben-rechts
     if (rem <= 0) return path;
-    rem = _addArc(path, rem, cr, r.right - cr, r.top + cr, -math.pi / 2, math.pi / 2); // Ecke oben-rechts
+    rem = _addArc(path, rem, cr, r.right - cr, r.top + cr, -math.pi / 2,
+        math.pi / 2); // Ecke oben-rechts
     if (rem <= 0) return path;
-    rem = _addSegment(path, rem, r.bottom - cr - (r.top + cr),
-        r.right, r.top + cr, 0, 1); // → unten-rechts
+    rem = _addSegment(path, rem, r.bottom - cr - (r.top + cr), r.right,
+        r.top + cr, 0, 1); // → unten-rechts
     if (rem <= 0) return path;
-    rem = _addArc(path, rem, cr, r.right - cr, r.bottom - cr, 0, math.pi / 2); // Ecke unten-rechts
+    rem = _addArc(path, rem, cr, r.right - cr, r.bottom - cr, 0,
+        math.pi / 2); // Ecke unten-rechts
     if (rem <= 0) return path;
-    rem = _addSegment(path, rem, r.right - cr - (r.left + cr),
-        r.right - cr, r.bottom, -1, 0); // → unten-links
+    rem = _addSegment(path, rem, r.right - cr - (r.left + cr), r.right - cr,
+        r.bottom, -1, 0); // → unten-links
     if (rem <= 0) return path;
-    rem = _addArc(path, rem, cr, r.left + cr, r.bottom - cr, math.pi / 2, math.pi / 2); // Ecke unten-links
+    rem = _addArc(path, rem, cr, r.left + cr, r.bottom - cr, math.pi / 2,
+        math.pi / 2); // Ecke unten-links
     if (rem <= 0) return path;
-    rem = _addSegment(path, rem, r.bottom - cr - (r.top + cr),
-        r.left, r.bottom - cr, 0, -1); // → oben-links
+    rem = _addSegment(path, rem, r.bottom - cr - (r.top + cr), r.left,
+        r.bottom - cr, 0, -1); // → oben-links
     if (rem <= 0) return path;
-    _addArc(path, rem, cr, r.left + cr, r.top + cr, math.pi, math.pi / 2); // Ecke oben-links
+    _addArc(path, rem, cr, r.left + cr, r.top + cr, math.pi,
+        math.pi / 2); // Ecke oben-links
     return path;
   }
 
-  double _addSegment(Path path, double rem, double len,
-      double x, double y, double dx, double dy) {
+  double _addSegment(Path path, double rem, double len, double x, double y,
+      double dx, double dy) {
     if (rem <= 0) return rem;
     final d = rem < len ? rem : len;
     path.lineTo(x + dx * d, y + dy * d);
     return rem - len;
   }
 
-  double _addArc(Path path, double rem, double r,
-      double cx, double cy, double startAngle, double maxSweep) {
+  double _addArc(Path path, double rem, double r, double cx, double cy,
+      double startAngle, double maxSweep) {
     if (rem <= 0) return rem;
     final arcLen = r * maxSweep;
     final sweep = rem < arcLen ? maxSweep * (rem / arcLen) : maxSweep;
     path.arcTo(
       Rect.fromCircle(center: Offset(cx, cy), radius: r),
-      startAngle, sweep, false,
+      startAngle,
+      sweep,
+      false,
     );
     return rem - arcLen;
   }
@@ -644,45 +650,56 @@ class _LockProgressPainter extends CustomPainter {
 
     double seg = r.width - 2 * cr;
     if (rem <= seg) return Offset(r.left + cr + rem, r.top);
-    rem -= seg; pt = Offset(r.right - cr, r.top);
+    rem -= seg;
+    pt = Offset(r.right - cr, r.top);
 
     double arcLen = cr * math.pi / 2;
     if (rem <= arcLen) {
       final a = -math.pi / 2 + (rem / arcLen) * (math.pi / 2);
-      return Offset(r.right - cr + cr * math.cos(a), r.top + cr + cr * math.sin(a));
+      return Offset(
+          r.right - cr + cr * math.cos(a), r.top + cr + cr * math.sin(a));
     }
-    rem -= arcLen; pt = Offset(r.right, r.top + cr);
+    rem -= arcLen;
+    pt = Offset(r.right, r.top + cr);
 
     seg = r.height - 2 * cr;
     if (rem <= seg) return Offset(r.right, r.top + cr + rem);
-    rem -= seg; pt = Offset(r.right, r.bottom - cr);
+    rem -= seg;
+    pt = Offset(r.right, r.bottom - cr);
 
     arcLen = cr * math.pi / 2;
     if (rem <= arcLen) {
       final a = 0.0 + (rem / arcLen) * (math.pi / 2);
-      return Offset(r.right - cr + cr * math.cos(a), r.bottom - cr + cr * math.sin(a));
+      return Offset(
+          r.right - cr + cr * math.cos(a), r.bottom - cr + cr * math.sin(a));
     }
-    rem -= arcLen; pt = Offset(r.right - cr, r.bottom);
+    rem -= arcLen;
+    pt = Offset(r.right - cr, r.bottom);
 
     seg = r.width - 2 * cr;
     if (rem <= seg) return Offset(r.right - cr - rem, r.bottom);
-    rem -= seg; pt = Offset(r.left + cr, r.bottom);
+    rem -= seg;
+    pt = Offset(r.left + cr, r.bottom);
 
     arcLen = cr * math.pi / 2;
     if (rem <= arcLen) {
       final a = math.pi / 2 + (rem / arcLen) * (math.pi / 2);
-      return Offset(r.left + cr + cr * math.cos(a), r.bottom - cr + cr * math.sin(a));
+      return Offset(
+          r.left + cr + cr * math.cos(a), r.bottom - cr + cr * math.sin(a));
     }
-    rem -= arcLen; pt = Offset(r.left, r.bottom - cr);
+    rem -= arcLen;
+    pt = Offset(r.left, r.bottom - cr);
 
     seg = r.height - 2 * cr;
     if (rem <= seg) return Offset(r.left, r.bottom - cr - rem);
-    rem -= seg; pt = Offset(r.left, r.top + cr);
+    rem -= seg;
+    pt = Offset(r.left, r.top + cr);
 
     arcLen = cr * math.pi / 2;
     if (rem <= arcLen) {
       final a = math.pi + (rem / arcLen) * (math.pi / 2);
-      return Offset(r.left + cr + cr * math.cos(a), r.top + cr + cr * math.sin(a));
+      return Offset(
+          r.left + cr + cr * math.cos(a), r.top + cr + cr * math.sin(a));
     }
     return pt;
   }

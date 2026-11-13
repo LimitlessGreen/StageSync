@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Show-Control color palette.
 /// Semantically named — never use hex literals in widgets directly.

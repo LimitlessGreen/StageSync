@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../sc_colors.dart';
 
@@ -128,7 +128,7 @@ class ScThreePaneView extends StatefulWidget {
   final double rightWidth;
 
   /// SharedPreferences key prefix for persisting both divider positions.
-  /// Saves as <persistKey>.left and <persistKey>.right.
+  /// Saves as `<persistKey>.left` and `<persistKey>.right`.
   final String? persistKey;
 
   const ScThreePaneView({

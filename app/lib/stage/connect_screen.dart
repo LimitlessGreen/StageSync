@@ -1,5 +1,5 @@
 // Verbinden mit dem Show-Rechner: Adresse (und PIN, wenn der Server im Netz freigegeben ist).
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../showcontrol/ui/design_system/primitives/sc_button.dart';
@@ -35,19 +35,25 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
               padding: const EdgeInsets.all(24),
               shrinkWrap: true,
               children: [
-                const Icon(Icons.theater_comedy, size: 64, color: ScColors.active),
+                const Icon(Icons.theater_comedy,
+                    size: 64, color: ScColors.active),
                 const SizedBox(height: 12),
-                const Text('StageSync', textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+                const Text('StageSync',
+                    textAlign: TextAlign.center,
+                    style:
+                        TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
-                const Text('Mit dem Show-Rechner verbinden', textAlign: TextAlign.center,
+                const Text('Mit dem Show-Rechner verbinden',
+                    textAlign: TextAlign.center,
                     style: TextStyle(color: ScColors.textSecondary)),
                 const SizedBox(height: 28),
                 TextField(
                   key: const Key('host'),
                   controller: _host,
                   decoration: const InputDecoration(
-                      labelText: 'Adresse', hintText: '192.168.1.20 oder localhost:8080', border: OutlineInputBorder()),
+                      labelText: 'Adresse',
+                      hintText: '192.168.1.20 oder localhost:8080',
+                      border: OutlineInputBorder()),
                   keyboardType: TextInputType.url,
                   autocorrect: false,
                   onSubmitted: (_) => _go(),
@@ -57,15 +63,21 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                   key: const Key('pin'),
                   controller: _pin,
                   decoration: const InputDecoration(
-                      labelText: 'PIN (falls gesetzt)', border: OutlineInputBorder()),
+                      labelText: 'PIN (falls gesetzt)',
+                      border: OutlineInputBorder()),
                   obscureText: true,
                   onSubmitted: (_) => _go(),
                 ),
                 const SizedBox(height: 20),
-                ScButton(label: 'Verbinden', onPressed: busy ? null : _go, isLoading: busy),
+                ScButton(
+                    label: 'Verbinden',
+                    onPressed: busy ? null : _go,
+                    isLoading: busy),
                 if (l.error != null && l.status != LinkStatus.connected) ...[
                   const SizedBox(height: 16),
-                  Text(l.error!, textAlign: TextAlign.center, style: const TextStyle(color: ScColors.error)),
+                  Text(l.error!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: ScColors.error)),
                 ],
               ],
             ),

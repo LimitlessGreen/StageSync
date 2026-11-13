@@ -15,7 +15,8 @@ class StageObj {
   final String id, src, kind, mode;
   final double x, y, gain, density;
   final bool mute;
-  const StageObj(this.id, this.src, this.kind, this.mode, this.x, this.y, this.gain, this.density, this.mute);
+  const StageObj(this.id, this.src, this.kind, this.mode, this.x, this.y,
+      this.gain, this.density, this.mute);
 
   /// Befehlspfad wie im Browser-Pult: Mikroports unter `/mic/<n>`, sonst `/obj/<id>`
   String get path => kind == 'mic' ? '/mic/${id.substring(3)}' : '/obj/$id';
@@ -129,11 +130,15 @@ class StageLink extends ChangeNotifier {
   Future<void> _open() async {
     _retry?.cancel();
     _close();
-    status = status == LinkStatus.connected ? LinkStatus.lost : LinkStatus.connecting;
+    status = status == LinkStatus.connected
+        ? LinkStatus.lost
+        : LinkStatus.connecting;
     notifyListeners();
     try {
       final q = pin.isEmpty ? '' : '?pin=${Uri.encodeQueryComponent(pin)}';
-      final r = await http.get(Uri.parse('http://$host/cfg$q')).timeout(const Duration(seconds: 3));
+      final r = await http
+          .get(Uri.parse('http://$host/cfg$q'))
+          .timeout(const Duration(seconds: 3));
       if (r.statusCode == 403) throw 'PIN fehlt oder ist falsch';
       if (r.statusCode != 200) throw 'Server antwortet mit ${r.statusCode}';
       final cfg = jsonDecode(r.body) as Map<String, dynamic>;
@@ -143,7 +148,8 @@ class StageLink extends ChangeNotifier {
       await ch.ready.timeout(const Duration(seconds: 3));
       _ch = ch;
       if (pin.isNotEmpty) ch.sink.add(jsonEncode({'pin': pin}));
-      _sub = ch.stream.listen(_onText, onDone: _onLost, onError: (_) => _onLost());
+      _sub =
+          ch.stream.listen(_onText, onDone: _onLost, onError: (_) => _onLost());
       status = LinkStatus.connected;
       error = null;
     } catch (e) {
@@ -210,7 +216,8 @@ class StageLink extends ChangeNotifier {
         peers = ((s['peers'] as List?) ?? const []).cast<String>();
         active = ((s['active'] as List?) ?? const []).map((e) {
           final x = e as Map<String, dynamic>;
-          return ActiveCue(x['id'] as String, x['state'] as String? ?? 'run', _d(x['el']), _d(x['pre']), _d(x['dur']));
+          return ActiveCue(x['id'] as String, x['state'] as String? ?? 'run',
+              _d(x['el']), _d(x['pre']), _d(x['dur']));
         }).toList();
         stateAt = DateTime.now();
         return true;
@@ -223,8 +230,16 @@ class StageLink extends ChangeNotifier {
       case '/state/objs':
         final out = <StageObj>[];
         for (var i = 0; i + 16 < a.length; i += 17) {
-          out.add(StageObj(a[i].toString(), a[i + 1].toString(), a[i + 2].toString(), a[i + 15].toString(),
-              _d(a[i + 3]), _d(a[i + 4]), _d(a[i + 5]), _d(a[i + 6]), _d(a[i + 7]) != 0));
+          out.add(StageObj(
+              a[i].toString(),
+              a[i + 1].toString(),
+              a[i + 2].toString(),
+              a[i + 15].toString(),
+              _d(a[i + 3]),
+              _d(a[i + 4]),
+              _d(a[i + 5]),
+              _d(a[i + 6]),
+              _d(a[i + 7]) != 0));
         }
         objs = out;
         return true;
@@ -240,7 +255,8 @@ class StageLink extends ChangeNotifier {
     return false;
   }
 
-  static double _d(Object? v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
+  static double _d(Object? v) =>
+      v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
 
   @override
   void dispose() {
@@ -252,4 +268,5 @@ class StageLink extends ChangeNotifier {
   }
 }
 
-final stageLinkProvider = ChangeNotifierProvider<StageLink>((ref) => StageLink()..loadSaved());
+final stageLinkProvider =
+    ChangeNotifierProvider<StageLink>((ref) => StageLink()..loadSaved());

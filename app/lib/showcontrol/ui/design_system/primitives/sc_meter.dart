@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../sc_colors.dart';
 
 /// Primitive level meter bar — no domain knowledge.

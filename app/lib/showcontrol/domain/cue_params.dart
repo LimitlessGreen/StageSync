@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart' show Color;
+import 'package:material_ui/material_ui.dart' show Color;
 import 'package:meta/meta.dart';
 
 /// Sealed hierarchy of cue-type-specific parameters.
@@ -97,8 +97,9 @@ final class AudioParams extends CueParams {
       );
 
   double? get effectiveDurationMs {
-    if (endTimeMs > startTimeMs && endTimeMs > 0)
+    if (endTimeMs > startTimeMs && endTimeMs > 0) {
       return endTimeMs - startTimeMs;
+    }
     return null;
   }
 }

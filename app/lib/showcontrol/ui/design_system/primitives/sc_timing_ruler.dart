@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../sc_colors.dart';
 import '../sc_typography.dart';
 
@@ -281,12 +281,14 @@ class _RulerPainter extends CustomPainter {
     if (interactive) {
       _drawHandle(
           canvas, startX, h, ScColors.active, dragging == _Handle.start);
-      if (fadeInX > startX)
+      if (fadeInX > startX) {
         _drawHandle(canvas, fadeInX, h, ScColors.active.withValues(alpha: 0.6),
             dragging == _Handle.fadeIn);
-      if (endX > fadeOutX)
+      }
+      if (endX > fadeOutX) {
         _drawHandle(canvas, fadeOutX, h, ScColors.warn.withValues(alpha: 0.6),
             dragging == _Handle.fadeOut);
+      }
       _drawHandle(canvas, endX, h, ScColors.textDim, dragging == _Handle.end);
     }
 

@@ -2,7 +2,7 @@
 // Gegenstück zu ui/remote.html; bearbeitet wird vorerst am Browser-Pult.
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -32,10 +32,12 @@ class _StageShellState extends ConsumerState<StageShell> {
   void initState() {
     super.initState();
     // Zeiten laufender Cues und Uhr 5-mal je Sekunde neu zeichnen
-    _tick = Timer.periodic(const Duration(milliseconds: 200), (_) => setState(() {}));
+    _tick = Timer.periodic(
+        const Duration(milliseconds: 200), (_) => setState(() {}));
     SharedPreferences.getInstance().then((p) {
       final i = p.getInt('stage_pane');
-      if (i != null && i < Pane.values.length && mounted) setState(() => pane = Pane.values[i]);
+      if (i != null && i < Pane.values.length && mounted)
+        setState(() => pane = Pane.values[i]);
     });
     _logSub = ref.read(stageLinkProvider).log.listen((e) {
       if (e.$1 == 'info' || !mounted) return;
@@ -55,7 +57,8 @@ class _StageShellState extends ConsumerState<StageShell> {
 
   void _setPane(Pane p) {
     setState(() => pane = p);
-    SharedPreferences.getInstance().then((s) => s.setInt('stage_pane', p.index));
+    SharedPreferences.getInstance()
+        .then((s) => s.setInt('stage_pane', p.index));
   }
 
   @override
@@ -68,13 +71,21 @@ class _StageShellState extends ConsumerState<StageShell> {
         titleSpacing: 12,
         title: Row(children: [
           Container(
-            width: 10, height: 10,
-            decoration: BoxDecoration(shape: BoxShape.circle, color: l.connected ? ScColors.active : ScColors.error),
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: l.connected ? ScColors.active : ScColors.error),
           ),
           const SizedBox(width: 10),
-          Expanded(child: Text(l.doc?['name']?.toString() ?? 'Show', overflow: TextOverflow.ellipsis)),
-          Text('${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}',
-              style: const TextStyle(color: ScColors.textSecondary, fontFeatures: [FontFeature.tabularFigures()])),
+          Expanded(
+              child: Text(l.doc?['name']?.toString() ?? 'Show',
+                  overflow: TextOverflow.ellipsis)),
+          Text(
+              '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}',
+              style: const TextStyle(
+                  color: ScColors.textSecondary,
+                  fontFeatures: [FontFeature.tabularFigures()])),
         ]),
         actions: [
           IconButton(
@@ -100,7 +111,11 @@ class _StageShellState extends ConsumerState<StageShell> {
         destinations: [
           for (final p in Pane.values)
             NavigationDestination(
-              icon: Icon(switch (p) { Pane.go => Icons.play_arrow, Pane.sm => Icons.list_alt, Pane.mix => Icons.tune }),
+              icon: Icon(switch (p) {
+                Pane.go => Icons.play_arrow,
+                Pane.sm => Icons.list_alt,
+                Pane.mix => Icons.tune
+              }),
               label: _paneNames[p]!,
             ),
         ],
@@ -117,17 +132,31 @@ class _RoleBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     if (l.connected && l.role != 'backup') return const SizedBox.shrink();
     final (bg, fg, text) = !l.connected
-        ? (const Color(0xFF4A3A14), const Color(0xFFFFD27A), 'Verbindung verloren – suche den Rechner …')
+        ? (
+            const Color(0xFF4A3A14),
+            const Color(0xFFFFD27A),
+            'Verbindung verloren – suche den Rechner …'
+          )
         : l.standby
-            ? (const Color(0xFF243044), const Color(0xFFCFE0FF), 'BACKUP im Mitlauf – tippen für den Hauptrechner')
-            : (ScColors.error, Colors.white, 'BACKUP AKTIV – dieser Rechner fährt die Show');
+            ? (
+                const Color(0xFF243044),
+                const Color(0xFFCFE0FF),
+                'BACKUP im Mitlauf – tippen für den Hauptrechner'
+              )
+            : (
+                ScColors.error,
+                Colors.white,
+                'BACKUP AKTIV – dieser Rechner fährt die Show'
+              );
     return Material(
       color: bg,
       child: InkWell(
         onTap: l.connected && l.standby ? l.hopToPeer : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-          child: Center(child: Text(text, style: TextStyle(color: fg, fontWeight: FontWeight.w600))),
+          child: Center(
+              child: Text(text,
+                  style: TextStyle(color: fg, fontWeight: FontWeight.w600))),
         ),
       ),
     );
@@ -157,21 +186,30 @@ class _GoPane extends StatelessWidget {
     final running = l.active.where((a) => l.cue(a.id) != null).toList();
     final canGo = n != null && !l.standby && l.connected;
 
-    final info = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    final info =
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('ALS NÄCHSTES', style: TextStyle(color: ScColors.textSecondary, fontSize: 11, letterSpacing: 1)),
+          const Text('ALS NÄCHSTES',
+              style: TextStyle(
+                  color: ScColors.textSecondary,
+                  fontSize: 11,
+                  letterSpacing: 1)),
           const SizedBox(height: 2),
           Text(n == null ? 'Ende der Liste' : '${n['number']}  ${cueName(n)}',
-              key: const Key('nextName'), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w600)),
+              key: const Key('nextName'),
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w600)),
           if (n != null) ...[
             const SizedBox(height: 4),
-            Text(notes.isNotEmpty ? notes : cueInfo(l, n), style: const TextStyle(color: ScColors.textSecondary)),
+            Text(notes.isNotEmpty ? notes : cueInfo(l, n),
+                style: const TextStyle(color: ScColors.textSecondary)),
           ],
           if (after != null) ...[
             const SizedBox(height: 10),
-            Text('danach: ${after['number']}  ${cueName(after)}', style: const TextStyle(color: ScColors.textDim)),
+            Text('danach: ${after['number']}  ${cueName(after)}',
+                style: const TextStyle(color: ScColors.textDim)),
           ],
         ]),
       ),
@@ -183,42 +221,55 @@ class _GoPane extends StatelessWidget {
       ),
     ]);
 
-    final controls = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-        child: Row(children: [
-          IconButton.outlined(
-              key: const Key('prev'), tooltip: 'Zeiger zurück', icon: const Icon(Icons.keyboard_arrow_up),
-              onPressed: () => l.send('/show/prev')),
-          const SizedBox(width: 4),
-          IconButton.outlined(
-              key: const Key('next'), tooltip: 'Zeiger vor', icon: const Icon(Icons.keyboard_arrow_down),
-              onPressed: () => l.send('/show/next')),
-          const SizedBox(width: 8),
-          Expanded(
-              flex: 4,
-              child: ScButton(label: 'Stopp', variant: ScButtonVariant.secondary, onPressed: () => l.send('/show/stop'))),
-          const SizedBox(width: 8),
-          Expanded(
-              flex: 4,
-              child: ScButton(label: 'Alles aus', variant: ScButtonVariant.danger, onPressed: () => _panic(context))),
-        ]),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
-        child: ScButton(
-          key: const Key('go'),
-          label: 'GO',
-          size: ScButtonSize.large,
-          onPressed: canGo
-              ? () {
-                  l.send('/show/go');
-                  HapticFeedback.mediumImpact();
-                }
-              : null,
-        ),
-      ),
-    ]);
+    final controls = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+            child: Row(children: [
+              IconButton.outlined(
+                  key: const Key('prev'),
+                  tooltip: 'Zeiger zurück',
+                  icon: const Icon(Icons.keyboard_arrow_up),
+                  onPressed: () => l.send('/show/prev')),
+              const SizedBox(width: 4),
+              IconButton.outlined(
+                  key: const Key('next'),
+                  tooltip: 'Zeiger vor',
+                  icon: const Icon(Icons.keyboard_arrow_down),
+                  onPressed: () => l.send('/show/next')),
+              const SizedBox(width: 8),
+              Expanded(
+                  flex: 4,
+                  child: ScButton(
+                      label: 'Stopp',
+                      variant: ScButtonVariant.secondary,
+                      onPressed: () => l.send('/show/stop'))),
+              const SizedBox(width: 8),
+              Expanded(
+                  flex: 4,
+                  child: ScButton(
+                      label: 'Alles aus',
+                      variant: ScButtonVariant.danger,
+                      onPressed: () => _panic(context))),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
+            child: ScButton(
+              key: const Key('go'),
+              label: 'GO',
+              size: ScButtonSize.large,
+              onPressed: canGo
+                  ? () {
+                      l.send('/show/go');
+                      HapticFeedback.mediumImpact();
+                    }
+                  : null,
+            ),
+          ),
+        ]);
 
     return LayoutBuilder(builder: (context, c) {
       if (c.maxWidth > c.maxHeight && c.maxHeight < 520) {
@@ -236,9 +287,12 @@ class _GoPane extends StatelessWidget {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Alles aus?'),
-        content: const Text('Cues, Abläufe und Szene werden ausgeblendet (Mikroports bleiben offen).'),
+        content: const Text(
+            'Cues, Abläufe und Szene werden ausgeblendet (Mikroports bleiben offen).'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Abbrechen')),
           FilledButton(
               style: FilledButton.styleFrom(backgroundColor: ScColors.error),
               onPressed: () => Navigator.pop(c, true),
@@ -263,7 +317,8 @@ class _RunRow extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         color: p.pre ? const Color(0xFF2A2415) : const Color(0xFF16301B),
-        border: Border.all(color: p.pre ? const Color(0xFF5A4A1E) : const Color(0xFF2C5A36)),
+        border: Border.all(
+            color: p.pre ? const Color(0xFF5A4A1E) : const Color(0xFF2C5A36)),
         borderRadius: BorderRadius.circular(10),
       ),
       clipBehavior: Clip.antiAlias,
@@ -271,17 +326,22 @@ class _RunRow extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
           child: Row(children: [
-            Text('${c['number']} ', style: const TextStyle(fontWeight: FontWeight.bold)),
+            Text('${c['number']} ',
+                style: const TextStyle(fontWeight: FontWeight.bold)),
             Expanded(child: Text(cueName(c), overflow: TextOverflow.ellipsis)),
-            Text(timeText(l, a), style: ScText.numberSmall.copyWith(color: col)),
-            IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => l.send('/show/stop', [a.id, 0.5])),
+            Text(timeText(l, a),
+                style: ScText.numberSmall.copyWith(color: col)),
+            IconButton(
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: () => l.send('/show/stop', [a.id, 0.5])),
           ]),
         ),
         Positioned.fill(
           child: Align(
             alignment: Alignment.bottomLeft,
             child: FractionallySizedBox(
-                widthFactor: p.open ? 0 : p.frac, child: Container(height: 3, color: col)),
+                widthFactor: p.open ? 0 : p.frac,
+                child: Container(height: 3, color: col)),
           ),
         ),
       ]),
@@ -312,9 +372,12 @@ class _SmPaneState extends State<_SmPane> {
       if (i >= 0) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!_scroll.hasClients) return;
-          final target = (i * _rowH - _scroll.position.viewportDimension / 2 + _rowH / 2)
-              .clamp(0.0, _scroll.position.maxScrollExtent);
-          _scroll.animateTo(target, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+          final target =
+              (i * _rowH - _scroll.position.viewportDimension / 2 + _rowH / 2)
+                  .clamp(0.0, _scroll.position.maxScrollExtent);
+          _scroll.animateTo(target,
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOut);
         });
       }
     }
@@ -322,17 +385,29 @@ class _SmPaneState extends State<_SmPane> {
     return Column(children: [
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: ScColors.divider))),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-          Text('${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}',
-              style: const TextStyle(fontSize: 38, fontWeight: FontWeight.w300, fontFeatures: [FontFeature.tabularFigures()])),
-          const SizedBox(width: 14),
-          if (l.tc.isNotEmpty) Text('TC ${l.tc}', style: const TextStyle(color: Color(0xFF8FA3C8))),
-        ]),
+        decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: ScColors.divider))),
+        child: Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                  '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}',
+                  style: const TextStyle(
+                      fontSize: 38,
+                      fontWeight: FontWeight.w300,
+                      fontFeatures: [FontFeature.tabularFigures()])),
+              const SizedBox(width: 14),
+              if (l.tc.isNotEmpty)
+                Text('TC ${l.tc}',
+                    style: const TextStyle(color: Color(0xFF8FA3C8))),
+            ]),
       ),
       Expanded(
         child: cues.isEmpty
-            ? const Padding(padding: EdgeInsets.all(20), child: Text('Die Cue-Liste ist leer.'))
+            ? const Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('Die Cue-Liste ist leer.'))
             : ListView.builder(
                 controller: _scroll,
                 itemCount: cues.length,
@@ -387,23 +462,34 @@ class _SmRow extends StatelessWidget {
           const SizedBox(width: 10),
           if (kid) const SizedBox(width: 16),
           Expanded(
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: '${ty.ico} ', style: TextStyle(color: ty.col)),
-                  TextSpan(text: '${cueName(c)} ${contMark[c['cont']] ?? ''}'),
+            child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text.rich(
+                    TextSpan(children: [
+                      TextSpan(
+                          text: '${ty.ico} ', style: TextStyle(color: ty.col)),
+                      TextSpan(
+                          text: '${cueName(c)} ${contMark[c['cont']] ?? ''}'),
+                    ]),
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: play ? 19 : 15,
+                        fontWeight: play ? FontWeight.bold : FontWeight.w500),
+                  ),
+                  if (notes.isNotEmpty)
+                    Text(notes,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: ScColors.textSecondary, fontSize: 12)),
                 ]),
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: play ? 19 : 15, fontWeight: play ? FontWeight.bold : FontWeight.w500),
-              ),
-              if (notes.isNotEmpty)
-                Text(notes, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: ScColors.textSecondary, fontSize: 12)),
-            ]),
           ),
           if (a != null)
             Text(timeText(l, a),
-                style: ScText.numberSmall.copyWith(color: a.state == 'pre' ? ScColors.warn : ScColors.active)),
+                style: ScText.numberSmall.copyWith(
+                    color: a.state == 'pre' ? ScColors.warn : ScColors.active)),
         ]),
       ),
     );
@@ -429,7 +515,10 @@ class _MixPane extends StatelessWidget {
           bold: true,
           onChanged: (v) => l.send('/master/gain', [v]),
         ),
-        if (l.objs.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('Keine Objekte in der Szene.')),
+        if (l.objs.isEmpty)
+          const Padding(
+              padding: EdgeInsets.all(20),
+              child: Text('Keine Objekte in der Szene.')),
         for (final o in l.objs)
           _Fader(
             key: Key('obj-${o.id}'),
@@ -478,17 +567,30 @@ class _FaderState extends State<_Fader> {
     final v = (_drag ?? widget.value).clamp(widget.min, widget.max);
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 6),
-      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF1A1D22)))),
+      decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: Color(0xFF1A1D22)))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Expanded(
-            child: Text.rich(TextSpan(children: [
-              TextSpan(text: widget.name, style: TextStyle(fontWeight: widget.bold ? FontWeight.bold : FontWeight.normal)),
-              if (widget.sub.isNotEmpty)
-                TextSpan(text: '  ${widget.sub}', style: const TextStyle(color: ScColors.textSecondary, fontSize: 12)),
-            ]), overflow: TextOverflow.ellipsis),
+            child: Text.rich(
+                TextSpan(children: [
+                  TextSpan(
+                      text: widget.name,
+                      style: TextStyle(
+                          fontWeight: widget.bold
+                              ? FontWeight.bold
+                              : FontWeight.normal)),
+                  if (widget.sub.isNotEmpty)
+                    TextSpan(
+                        text: '  ${widget.sub}',
+                        style: const TextStyle(
+                            color: ScColors.textSecondary, fontSize: 12)),
+                ]),
+                overflow: TextOverflow.ellipsis),
           ),
-          Text('${v.toStringAsFixed(1)} dB', style: ScText.numberSmall.copyWith(color: ScColors.textSecondary)),
+          Text('${v.toStringAsFixed(1)} dB',
+              style:
+                  ScText.numberSmall.copyWith(color: ScColors.textSecondary)),
         ]),
         Row(children: [
           Expanded(
@@ -511,8 +613,10 @@ class _FaderState extends State<_Fader> {
               width: 52,
               child: TextButton(
                 style: TextButton.styleFrom(
-                  backgroundColor: widget.muted! ? ScColors.warn : ScColors.surface2,
-                  foregroundColor: widget.muted! ? Colors.black : ScColors.textPrimary,
+                  backgroundColor:
+                      widget.muted! ? ScColors.warn : ScColors.surface2,
+                  foregroundColor:
+                      widget.muted! ? Colors.black : ScColors.textPrimary,
                 ),
                 onPressed: widget.onMute,
                 child: const Text('M'),

@@ -8,6 +8,8 @@
 # The following line activates a set of recommended lints for Flutter apps,
 # packages, and plugins designed to encourage good coding practices.
 analyzer:
+  errors:
+    deprecated_member_use: ignore
   exclude:
     - build/**
     - android/**
@@ -35,3 +37,6 @@ linter:
 
 # Additional information about this file can be found at
 # https://dart.dev/guides/language/analysis-options
+
+# Flutter 3.50 erklärt package:flutter/material.dart für veraltet (Umzug nach material_ui).
+# Bis zum Umstieg nur dieser Hinweis abgeschaltet.

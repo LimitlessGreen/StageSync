@@ -1,5 +1,5 @@
 // Anzeige-Texte für Cues, wie im Browser-Pult (ui/js/showcore.js).
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'stage_link.dart';
 
@@ -27,7 +27,8 @@ const cueTypes = <String, CueType>{
   'goto': CueType('Gehe zu', '↪', Color(0xFF8FA3C8)),
 };
 
-CueType typeOf(Map<String, dynamic> c) => cueTypes[c['type']] ?? const CueType('?', '?', Colors.grey);
+CueType typeOf(Map<String, dynamic> c) =>
+    cueTypes[c['type']] ?? const CueType('?', '?', Colors.grey);
 
 const contMark = {'none': '', 'continue': '↓', 'follow': '⤓'};
 
@@ -55,7 +56,8 @@ String cueInfo(StageLink l, Map<String, dynamic> c) {
   }
 
   String patch(Object? id) {
-    final ps = ((l.doc?['settings']?['patches'] as List?) ?? const []).cast<Map>();
+    final ps =
+        ((l.doc?['settings']?['patches'] as List?) ?? const []).cast<Map>();
     for (final p in ps) {
       if (p['id'] == id) return _s(p['name']);
     }
@@ -65,14 +67,20 @@ String cueInfo(StageLink l, Map<String, dynamic> c) {
   num n(Object? v) => v is num ? v : num.tryParse(_s(v)) ?? 0;
   switch (c['type']) {
     case 'audio':
-      return _s(c['src']).isEmpty ? 'kein Klang gewählt' : '${_src(_s(c['src']))} · ${n(c['gain']).toStringAsFixed(0)} dB';
+      return _s(c['src']).isEmpty
+          ? 'kein Klang gewählt'
+          : '${_src(_s(c['src']))} · ${n(c['gain']).toStringAsFixed(0)} dB';
     case 'scene':
-      return _s(c['scene']).isEmpty ? 'keine Szene gewählt' : '${c['scene']} · ${c['fade']} s';
+      return _s(c['scene']).isEmpty
+          ? 'keine Szene gewählt'
+          : '${c['scene']} · ${c['fade']} s';
     case 'fade':
       final o = _s(c['obj']);
       return '${o.isNotEmpty ? o : ref(c['target'])} → ${c['gain']} dB in ${c['time']} s${c['stop'] == true ? ', dann Stopp' : ''}';
     case 'stop':
-      return _s(c['target']).isNotEmpty ? '${ref(c['target'])} · ${c['time']} s' : 'alle Cues · ${c['time']} s';
+      return _s(c['target']).isNotEmpty
+          ? '${ref(c['target'])} · ${c['time']} s'
+          : 'alle Cues · ${c['time']} s';
     case 'engine':
       return '${c['addr']} ${c['args']}';
     case 'seq':
@@ -82,7 +90,13 @@ String cueInfo(StageLink l, Map<String, dynamic> c) {
     case 'osc':
       return '${patch(c['patch'])}: ${c['addr']} ${c['args']}';
     case 'midi':
-      final k = {'note_on': 'Note an', 'note_off': 'Note aus', 'cc': 'Controller', 'pc': 'Programm'}[c['kind']] ?? '';
+      final k = {
+            'note_on': 'Note an',
+            'note_off': 'Note aus',
+            'cc': 'Controller',
+            'pc': 'Programm'
+          }[c['kind']] ??
+          '';
       return '$k Kanal ${c['ch']} · ${c['d1']}${c['kind'] == 'pc' ? '' : ' / ${c['d2']}'}';
     case 'msc':
       final cue = _s(c['cue']), list = _s(c['list']);
@@ -105,12 +119,25 @@ String fmtT(double s) {
 }
 
 /// Fortschritt eines laufenden Cues, zwischen zwei Meldungen hochgerechnet.
-({bool pre, bool open, double el, double total, double frac}) progress(StageLink l, ActiveCue a) {
+({bool pre, bool open, double el, double total, double frac}) progress(
+    StageLink l, ActiveCue a) {
   final el = a.el + DateTime.now().difference(l.stateAt).inMilliseconds / 1000;
   if (a.state == 'pre') {
-    return (pre: true, open: false, el: el, total: a.pre, frac: a.pre > 0 ? (el / a.pre).clamp(0.0, 1.0) : 1.0);
+    return (
+      pre: true,
+      open: false,
+      el: el,
+      total: a.pre,
+      frac: a.pre > 0 ? (el / a.pre).clamp(0.0, 1.0) : 1.0
+    );
   }
-  return (pre: false, open: a.dur < 0, el: el, total: a.dur, frac: a.dur > 0 ? (el / a.dur).clamp(0.0, 1.0) : 0.0);
+  return (
+    pre: false,
+    open: a.dur < 0,
+    el: el,
+    total: a.dur,
+    frac: a.dur > 0 ? (el / a.dur).clamp(0.0, 1.0) : 0.0
+  );
 }
 
 String timeText(StageLink l, ActiveCue a) {

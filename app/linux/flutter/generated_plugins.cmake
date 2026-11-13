@@ -3,15 +3,9 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
-  bluetooth_low_energy_linux
-  desktop_drop
-  flutter_midi_command_linux
-  record_linux
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST
-  flutter_soloud
-  jni
 )
 
 set(PLUGIN_BUNDLED_LIBRARIES)

@@ -1,6 +1,6 @@
 // StageSync am Rust-Server (stageserver). Der alte Einstieg mit Go-Server liegt in main_legacy.dart,
 // bis dessen Teile entfernt sind.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'showcontrol/ui/design_system/sc_theme.dart';

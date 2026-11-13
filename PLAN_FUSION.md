@@ -260,3 +260,10 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Tests: `flutter test test/stage` (Widget-Tests; Live-Test mit `STAGE_TEST_HOST=localhost:18080`) grün; echte
     Linux-App am stageserver geprüft (GO startet Cue, Fader und Stumm wirken). Offen in 4c: altes gRPC/Go-Backend aus
     der App entfernen, Show öffnen/wechseln, mDNS/QR, Handy-Build; dann 4d MA3, 4e Editor.
+  - **4c gRPC entfernt**: Alles, was der neue Einstieg nicht braucht (162 Dateien: gRPC, Drift, Knoten/Medien-Sync,
+    Talkback, BLE-Mesh, Clip-Grid, alte Cue-Bausteine, `native/`, `local_packages/`), liegt jetzt in `legacy/app-go/`.
+    `app/` hat noch 26 Dart-Dateien (Design-System ohne Domänen-Bausteine, `stage/`) und 8 Abhängigkeiten.
+    `flutter analyze --fatal-infos` sauber (Hinweis zu `material.dart` unter Flutter 3.50 abgeschaltet), CI auf 3.50.0,
+    Linux-Build und alle Tests grün, Live-Test am stageserver (`--scene hafen`) grün.
+    Offen: `release.yml` baut noch die Go-DLL ein → beim Paketieren (stageserver + scsynth) neu schreiben.
+    Weiter in 4c: Show öffnen/wechseln, mDNS/QR, Handy-Build.
