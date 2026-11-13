@@ -10,6 +10,8 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'motion.dart';
+
 /// Ein Klangobjekt aus `/state/objs` (17 Felder je Objekt).
 class StageObj {
   final String id, src, kind, mode;
@@ -133,6 +135,27 @@ class StageLink extends ChangeNotifier {
 
   /// Objekte, deren Position der Steuergraph bewegt (Verbindung auf `obj:<id>` / `pos`)
   Set<String> driven = const {};
+
+  /// Steuergraph der Szene (Bewegungen). Änderungen über [commitGraph].
+  GraphDoc graph = GraphDoc();
+  bool _graphReady = false; // erst nach dem ersten Stand vom Server senden
+  bool graphBusy = false; // während des Ziehens fremde Stände nicht übernehmen
+  int _graphRev = 0;
+  Timer? _graphTimer;
+
+  /// Geänderten Graphen zeigen und (leicht verzögert, beim Loslassen sofort) an den Server.
+  void commitGraph({bool now = false}) {
+    driven = graph.driven;
+    notifyListeners();
+    if (!_graphReady) return;
+    _graphTimer?.cancel();
+    void push() => send('/graph/set', [graph.toJson(), '$tag:${++_graphRev}']);
+    if (now) {
+      push();
+    } else {
+      _graphTimer = Timer(const Duration(milliseconds: 60), push);
+    }
+  }
 
   StageObj? obj(String id) {
     for (final o in objs) {
@@ -353,6 +376,8 @@ class StageLink extends ChangeNotifier {
   }
 
   void _close() {
+    _graphReady = false;
+    _graphTimer?.cancel();
     _sub?.cancel();
     _sub = null;
     _ch?.sink.close();
@@ -480,18 +505,19 @@ class StageLink extends ChangeNotifier {
         spkTest = [for (var i = 2 * n; i < 3 * n; i++) _d(a[i]) != 0];
         return true;
       case '/graph/state':
+        final from = a.length > 1 ? '${a[1]}' : '';
+        if (from.startsWith('$tag:')) {
+          _graphReady = true; // eigenes Echo
+          return false;
+        }
+        if (graphBusy) return false;
         try {
-          final g = jsonDecode(a[0] as String) as Map<String, dynamic>;
-          driven = {
-            for (final k in (g['links'] as List?) ?? const [])
-              if (k['to'] is List &&
-                  k['to'][1] == 'pos' &&
-                  '${k['to'][0]}'.startsWith('obj:'))
-                '${k['to'][0]}'.substring(4)
-          };
+          graph = GraphDoc.parse(a[0] as String);
         } catch (_) {
           return false;
         }
+        _graphReady = true;
+        driven = graph.driven;
         return true;
       case '/meters':
         meters = a.map(_d).toList();

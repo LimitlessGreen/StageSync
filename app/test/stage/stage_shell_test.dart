@@ -684,7 +684,7 @@ void main() {
         at(t, -8, 20), const Offset(60, 0), const Duration(milliseconds: 300));
     await settle(t);
     expect(find.text('wellen'), findsOneWidget);
-    expect(find.textContaining('vom Steuergraphen bewegt'), findsOneWidget);
+    expect(find.textContaining('folgt der Bewegung'), findsOneWidget);
     expect(find.byKey(const Key('objX')), findsNothing);
     expect(l.sent, isEmpty);
 
@@ -723,6 +723,148 @@ void main() {
     await t.tap(find.byKey(const Key('src:lib:hafen')));
     await settle(t);
     expect(l.sent, ['/add ["lib:hafen",0.0,10.0,0]']);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Bühne: Bewegungen wählen, formen, verschieben; Abhörplatz',
+      (t) async {
+    final l = stageFed();
+    l.handle('/graph/state', [
+      jsonEncode({
+        'len': 60,
+        'nodes': [
+          {
+            'id': 'n1',
+            'type': 'orbit',
+            'p': {'cx': -8, 'cy': 20, 'rx': 8, 'ry': 8, 'period': 20},
+            'ux': 40
+          },
+          {'id': 'n2', 'type': 'lfo', 'p': {}}
+        ],
+        'links': [
+          {
+            'from': ['n1', 'pos'],
+            'to': ['obj:wellen', 'pos']
+          },
+          {
+            'from': ['n2', 'val'],
+            'to': ['obj:moewen', 'gain']
+          }
+        ],
+        'ui': {
+          'obj:wellen': [1, 2]
+        }
+      }),
+      'anderer:1'
+    ]);
+    l.monitor = (5, 5);
+    await pump(t, l, size: const Size(1200, 900));
+    await t.tap(find.text('Bühne'));
+    await settle(t);
+    Map<String, dynamic> lastGraph() {
+      final m = l.sent.lastWhere((m) => m.startsWith('/graph/set '));
+      final a = jsonDecode(m.substring('/graph/set '.length)) as List;
+      expect(a[1], startsWith('${l.tag}:'));
+      return jsonDecode(a[0] as String) as Map<String, dynamic>;
+    }
+
+    Map<String, dynamic> nodeOf(Map<String, dynamic> g, String obj) {
+      final k = (g['links'] as List)
+          .firstWhere((k) => k['to'][0] == 'obj:$obj' && k['to'][1] == 'pos');
+      return (g['nodes'] as List).firstWhere((n) => n['id'] == k['from'][0]);
+    }
+
+    // Kreisen: Inspektor zeigt die Bewegung, Radius im Feld ändern
+    await t.tapAt(at(t, -8, 20));
+    await settle(t);
+    expect(find.text('Kreisen'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('m:rx')), '12');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await settle(t);
+    var g = lastGraph();
+    expect(nodeOf(g, 'wellen')['p']['rx'], 12);
+    expect(nodeOf(g, 'wellen')['ux'], 40); // unbekannte Felder bleiben
+    expect(g['ui'], {
+      'obj:wellen': [1, 2]
+    });
+    // Griff „Radius quer“ ziehen
+    l.sent.clear();
+    await t.timedDragFrom(at(t, 4, 20), at(t, 10, 20) - at(t, 4, 20),
+        const Duration(milliseconds: 300));
+    await settle(t);
+    expect(nodeOf(lastGraph(), 'wellen')['p']['rx'], closeTo(18, 0.6));
+    expect(l.graphBusy, isFalse);
+    // Objekt ziehen = ganze Bewegung verschieben (hier liegt es auf dem Mittelpunkt)
+    await t.timedDragFrom(at(t, -8, 20), at(t, -8, 25) - at(t, -8, 20),
+        const Duration(milliseconds: 300));
+    await settle(t);
+    expect(nodeOf(lastGraph(), 'wellen')['p']['cy'], closeTo(25, 0.6));
+    expect(l.sent.where((m) => m.startsWith('/obj/wellen/pos')), isEmpty);
+
+    // Pfad: zwei Punkte, anhängen, zweimal auf die Linie tippen, Punkt löschen
+    await t.tap(find.byKey(const Key('motion')));
+    await settle(t);
+    await t.tap(find.text('Pfad abfahren').last);
+    await settle(t);
+    g = lastGraph();
+    var n = nodeOf(g, 'wellen');
+    expect(n['type'], 'path');
+    expect((g['nodes'] as List).any((q) => q['type'] == 'orbit'), isFalse);
+    expect(n['p']['pts'], [
+      [-8, 20],
+      [2, 20]
+    ]);
+    await t.tap(find.byKey(const Key('addPoint')));
+    await settle(t);
+    expect(nodeOf(lastGraph(), 'wellen')['p']['pts'].length, 3);
+    await t.tapAt(at(t, -3, 20));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.tapAt(at(t, -3, 20));
+    await settle(t);
+    n = nodeOf(lastGraph(), 'wellen');
+    expect(n['p']['pts'].length, 4);
+    expect(n['p']['pts'][1], [-3, 20]);
+    expect(find.text('wellen'), findsOneWidget); // Auswahl bleibt
+    final st = t.state<StagePaneState>(find.byType(StagePane));
+    final r = t.getRect(find.byKey(const Key('stageMap')));
+    await t.tapAt(r.topLeft + st.view.toPx(-3, 20, r.size),
+        buttons: kSecondaryButton);
+    await settle(t);
+    expect(nodeOf(lastGraph(), 'wellen')['p']['pts'].length, 3);
+
+    // fest: Bewegung weg, Objekt wieder frei
+    await t.tap(find.byKey(const Key('motion')));
+    await settle(t);
+    await t.tap(find.text('fest (von Hand)').last);
+    await settle(t);
+    g = lastGraph();
+    expect(
+        (g['links'] as List).where((k) => k['to'][0] == 'obj:wellen'), isEmpty);
+    expect(l.driven, isEmpty);
+    expect(find.byKey(const Key('objX')), findsOneWidget);
+
+    // Zufallspositionen schalten den Doppler ab
+    l.sent.clear();
+    await t.tap(find.byKey(const Key('motion')));
+    await settle(t);
+    await t.tap(find.text('Zufallspositionen').last);
+    await settle(t);
+    expect(l.sent, contains('/obj/wellen/doppler [0]'));
+    expect(nodeOf(lastGraph(), 'wellen')['type'], 'randpos');
+
+    // Abhörplatz ziehen
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(t);
+    l.sent.clear();
+    await t.timedDragFrom(at(t, 5, 5), at(t, 10, 8) - at(t, 5, 5),
+        const Duration(milliseconds: 300));
+    await settle(t);
+    expect(l.sent.length, 1);
+    final mp = jsonDecode(l.sent.single.substring('/monitor/pos '.length));
+    expect(l.sent.single, startsWith('/monitor/pos '));
+    expect(mp[0], closeTo(10, 0.6));
+    expect(mp[1], closeTo(8, 0.6));
+    await t.pump(const Duration(milliseconds: 500));
     await t.pumpWidget(const SizedBox());
   });
 

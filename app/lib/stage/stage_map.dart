@@ -1,6 +1,7 @@
 // Bühnen-Ansicht: Gelände von oben wie im Browser-Pult (ui/js/map.js). Objekte ziehen, Objekt und
-// Lautsprecher im Inspektor einstellen, Klang aus der Bibliothek als neues Objekt setzen.
-// Bewegungen (Pfad, Kreis, Fläche), Effekte und das Einrichten des Geländes bleiben vorerst im Browser-Pult.
+// Lautsprecher im Inspektor einstellen, Klang aus der Bibliothek als neues Objekt setzen, Bewegungen
+// (Pfad, Kreis, Fläche, Wandern, Folgen) wählen und mit Griffen auf der Karte formen, Abhörplatz 🎧 ziehen.
+// Effekte, Raumhall und das Einrichten des Geländes bleiben vorerst im Browser-Pult.
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -10,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
 import 'fields.dart';
+import 'motion.dart';
 import 'stage_link.dart';
 
 // ------------------------------------------------------------------ Namen, Farben, Regler
@@ -134,6 +136,68 @@ class MapView {
 /// Was in der Bühnen-Ansicht gewählt ist.
 typedef StageSel = ({bool spk, String id});
 
+/// Griff einer Bewegung auf der Karte (Ort in Metern); [point] = Nummer des Pfadpunkts.
+class MotionHandle {
+  final double x, y;
+  final bool square;
+  final int? point;
+  final void Function(double x, double y) move;
+  const MotionHandle(this.x, this.y, this.move,
+      {this.square = false, this.point});
+}
+
+/// Griffe der Bewegung [n] (wie `drawGizmo` im Browser-Pult)
+List<MotionHandle> motionHandles(GraphDoc g, GNode n) {
+  final p = n['p'] as Map<String, dynamic>;
+  final id = '${n['id']}';
+  if (n['type'] == 'path') {
+    final pts = pathPts(n);
+    return [
+      for (var i = 0; i < pts.length; i++)
+        MotionHandle(pts[i][0], pts[i][1], (x, y) {
+          pts[i][0] = _r1(x);
+          pts[i][1] = _r1(y);
+        }, square: i == 0, point: i)
+    ];
+  }
+  final cx = gnum(p['cx']), cy = gnum(p['cy']);
+  final out = <MotionHandle>[];
+  switch (n['type']) {
+    case 'orbit':
+      out.add(MotionHandle(cx + gnum(p['rx']), cy,
+          (x, _) => p['rx'] = _r1((x - gnum(p['cx'])).abs())));
+      out.add(MotionHandle(cx, cy - gnum(p['ry']),
+          (_, y) => p['ry'] = _r1((y - gnum(p['cy'])).abs())));
+    case 'randpos':
+      out.add(
+          MotionHandle(cx + gnum(p['w']) / 2, cy + gnum(p['h']) / 2, (x, y) {
+        p['w'] = _r1((x - gnum(p['cx'])).abs() * 2);
+        p['h'] = _r1((y - gnum(p['cy'])).abs() * 2);
+      }));
+    case 'wander':
+      out.add(MotionHandle(cx + gnum(p['radius']), cy,
+          (x, _) => p['radius'] = _r1((x - gnum(p['cx'])).abs())));
+    default:
+      return out;
+  }
+  if (g.linkInto(id, 'center') == null) {
+    out.add(MotionHandle(cx, cy, (x, y) {
+      p['cx'] = _r1(x);
+      p['cy'] = _r1(y);
+    }, square: true));
+  }
+  return out;
+}
+
+/// Linienzug eines Pfads in Metern, wie er gefahren wird (weich oder eckig)
+List<List<double>> pathLine(GNode n) {
+  final p = n['p'] as Map<String, dynamic>;
+  final pts = pathPts(n);
+  final closed = p['closed'] == true;
+  if (p['smooth'] != false && pts.length > 2) return catmull(pts, closed);
+  return closed && pts.isNotEmpty ? [...pts, pts.first] : pts;
+}
+
 // ------------------------------------------------------------------ Ansicht
 class StagePane extends StatefulWidget {
   final StageLink l;
@@ -157,6 +221,16 @@ class StagePaneState extends State<StagePane> {
   (double, double) _grab = (0, 0);
   bool _noPan = false;
   Offset? _down;
+
+  // Ziehen einer Bewegung: Griff, oder das getriebene Objekt verschiebt die ganze Bewegung
+  MotionHandle? _dragHandle;
+  (double, double)? _shiftAt;
+  // Abhörplatz ziehen
+  (double, double)? _mon;
+  bool _monDrag = false;
+  // zweimaliges Tippen auf eine Pfadlinie erkennen (ohne onDoubleTap, das jeden Tipp verzögert)
+  DateTime _lastTap = DateTime(0);
+  Offset _lastTapAt = Offset.zero;
 
   StageLink get l => widget.l;
   bool get _locked => !l.connected;
@@ -209,6 +283,81 @@ class StagePaneState extends State<StagePane> {
 
   StageObj? get _selObj => _sel == null || _sel!.spk ? null : l.obj(_sel!.id);
 
+  /// Bewegung des gewählten Objekts (für die Griffe)
+  GNode? get _gizmo {
+    final o = _selObj;
+    return o == null || o.isMic ? null : l.graph.driver(o.id);
+  }
+
+  MotionHandle? _hitHandle(Offset p) {
+    final n = _gizmo;
+    if (n == null) return null;
+    MotionHandle? best;
+    var bd = 16.0;
+    for (final h in motionHandles(l.graph, n)) {
+      final d = (view.toPx(h.x, h.y, _size) - p).distance;
+      if (d < bd) {
+        bd = d;
+        best = h;
+      }
+    }
+    return best;
+  }
+
+  bool _hitMonitor(Offset p) {
+    final m = _mon ?? l.monitor;
+    return m != null && (view.toPx(m.$1, m.$2, _size) - p).distance < 16;
+  }
+
+  /// Liegt [p] auf der Pfadlinie der gewählten Bewegung?
+  bool _onPath(Offset p) {
+    final n = _gizmo;
+    if (n == null || n['type'] != 'path') return false;
+    final line = pathLine(n).map((q) => view.toPx(q[0], q[1], _size)).toList();
+    for (var i = 0; i + 1 < line.length; i++) {
+      final a = line[i], b = line[i + 1], v = b - a;
+      final l2 = v.distanceSquared;
+      final t = l2 == 0
+          ? 0.0
+          : (((p - a).dx * v.dx + (p - a).dy * v.dy) / l2).clamp(0.0, 1.0);
+      if ((a + v * t - p).distance < 12) return true;
+    }
+    return false;
+  }
+
+  void _tap(TapUpDetails d) {
+    final p = d.localPosition;
+    final now = DateTime.now();
+    final twice =
+        now.difference(_lastTap) < const Duration(milliseconds: 400) &&
+            (p - _lastTapAt).distance < 20;
+    _lastTap = now;
+    _lastTapAt = p;
+    if (!_locked && _onPath(p) && _hitHandle(p) == null) {
+      if (twice) {
+        final (x, y) = view.toM(p, _size);
+        insertPathPoint(_gizmo!, x, y);
+        l.commitGraph(now: true);
+        _lastTap = DateTime(0);
+      }
+      return; // Tipp auf die Linie hebt die Auswahl nicht auf
+    }
+    if (_hitHandle(p) != null) return;
+    setState(() => _sel = _hit(p));
+  }
+
+  /// Pfadpunkt löschen (lange drücken oder Rechtsklick); mindestens zwei bleiben.
+  void _deletePoint(Offset p) {
+    if (_locked) return;
+    final h = _hitHandle(p);
+    final n = _gizmo;
+    if (h?.point == null || n == null) return;
+    final pts = pathPts(n);
+    if (pts.length <= 2) return;
+    pts.removeAt(h!.point!);
+    l.commitGraph(now: true);
+  }
+
   (double, double) _posOf(StageObj o) =>
       o.id == _dragObj && _hold != null ? _hold! : (o.x, o.y);
 
@@ -240,17 +389,39 @@ class StagePaneState extends State<StagePane> {
     _span0 = view.span;
     _grab = view.toM(d.localFocalPoint, _size);
     _dragObj = null;
+    _dragHandle = null;
+    _shiftAt = null;
+    _monDrag = false;
     _noPan = false;
     if (d.pointerCount != 1 || _locked) return;
     // Treffer dort prüfen, wo der Finger aufgesetzt hat: die Geste beginnt erst nach den
     // ersten Pixeln Bewegung, bei schnellem Ziehen schon neben dem Objekt
-    final h = _hit(_down ?? d.localFocalPoint);
-    if (h == null || h.spk) return;
+    final at = _down ?? d.localFocalPoint;
+    final gh = _hitHandle(at);
+    if (gh != null) {
+      _dragHandle = gh;
+      l.graphBusy = true;
+      return;
+    }
+    final h = _hit(at);
+    if (h == null || h.spk) {
+      if (_hitMonitor(at)) {
+        _monDrag = true;
+        _mon = l.monitor;
+      }
+      return;
+    }
     setState(() => _sel = h);
-    // vom Graphen bewegte Objekte folgen ihrer Bewegung, nicht dem Finger –
-    // und die Karte soll dabei auch nicht wegrutschen
+    // vom Graphen bewegte Objekte: Ziehen verschiebt die ganze Bewegung (Pfad, Mittelpunkt);
+    // Bewegungen ohne festen Ort (Folgen …) bleiben stehen, die Karte rutscht dabei nicht weg
     if (l.driven.contains(h.id)) {
       _noPan = true;
+      final n = l.graph.driver(h.id);
+      if (n != null &&
+          const {'path', 'orbit', 'randpos', 'wander'}.contains(n['type'])) {
+        _shiftAt = view.toM(at, _size);
+        l.graphBusy = true;
+      }
       return;
     }
     final o = l.obj(h.id)!;
@@ -260,6 +431,25 @@ class StagePaneState extends State<StagePane> {
   }
 
   void _update(ScaleUpdateDetails d) {
+    if (_dragHandle != null) {
+      final (x, y) = view.toM(d.localFocalPoint, _size);
+      _dragHandle!.move(x, y);
+      l.commitGraph();
+      return;
+    }
+    final n = _shiftAt == null ? null : _gizmo;
+    if (n != null) {
+      final (x, y) = view.toM(d.localFocalPoint, _size);
+      if (shiftMotion(n, x - _shiftAt!.$1, y - _shiftAt!.$2)) {
+        _shiftAt = (x, y);
+        l.commitGraph();
+      }
+      return;
+    }
+    if (_monDrag) {
+      setState(() => _mon = view.toM(d.localFocalPoint, _size));
+      return;
+    }
     final o = _dragObj == null ? null : l.obj(_dragObj!);
     if (o != null) {
       final (x, y) = view.toM(d.localFocalPoint, _size);
@@ -282,6 +472,25 @@ class StagePaneState extends State<StagePane> {
   }
 
   void _end(ScaleEndDetails d) {
+    if (_dragHandle != null || _shiftAt != null) {
+      _dragHandle = null;
+      _shiftAt = null;
+      l.graphBusy = false;
+      l.commitGraph(now: true);
+      return;
+    }
+    if (_monDrag) {
+      _monDrag = false;
+      final m = _mon;
+      if (m != null) {
+        l.send('/monitor/pos', [_r2(m.$1), _r2(m.$2)]);
+        // kurz halten, bis der Stand des Servers den neuen Platz zeigt
+        _release = Timer(const Duration(milliseconds: 400), () {
+          if (mounted) setState(() => _mon = null);
+        });
+      }
+      return;
+    }
     final o = _dragObj == null ? null : l.obj(_dragObj!);
     if (o != null && _hold != null) {
       l.send('${o.path}/pos', [_r2(_hold!.$1), _r2(_hold!.$2)]);
@@ -337,13 +546,21 @@ class StagePaneState extends State<StagePane> {
         child: GestureDetector(
           key: const Key('stageMap'),
           behavior: HitTestBehavior.opaque,
-          onTapUp: (d) => setState(() => _sel = _hit(d.localPosition)),
+          onTapUp: _tap,
+          // lange drücken löscht erst beim Loslassen und nur ohne Bewegung
+          onLongPressEnd: (d) {
+            if ((d.localPosition - (_down ?? d.localPosition)).distance < 8) {
+              _deletePoint(d.localPosition);
+            }
+          },
+          onSecondaryTapUp: (d) => _deletePoint(d.localPosition),
           onScaleStart: _start,
           onScaleUpdate: _update,
           onScaleEnd: _end,
           child: CustomPaint(
             size: Size.infinite,
-            painter: _MapPainter(l, view, sel, _dragObj, _hold),
+            painter: _MapPainter(l, view, sel, _dragObj, _hold,
+                gizmo: _gizmo, monitor: _mon ?? l.monitor),
           ),
         ),
       );
@@ -380,7 +597,7 @@ class StagePaneState extends State<StagePane> {
                     padding: EdgeInsets.all(20),
                     child: Text(
                         'Objekt ziehen = Position. Objekt oder Lautsprecher antippen = einstellen. '
-                        'Mausrad oder zwei Finger = Zoom.',
+                        '🎧 ziehen = Abhörplatz der Kopfhörer-Vorschau. Mausrad oder zwei Finger = Zoom.',
                         style: TextStyle(color: ScColors.textSecondary))),
           ),
         ]);
@@ -438,7 +655,11 @@ Future<void> removeObj(BuildContext context, StageLink l, StageObj o) async {
       ],
     ),
   );
-  if (ok == true) l.send('/obj/${o.id}/remove', [2]);
+  if (ok != true) return;
+  // Bewegungen und andere Verbindungen des Objekts mit entfernen (wie im Browser-Pult)
+  l.graph.removeObjLinks(o.id);
+  l.commitGraph(now: true);
+  l.send('/obj/${o.id}/remove', [2]);
 }
 
 class _MapButton extends StatelessWidget {
@@ -507,7 +728,92 @@ class _MapPainter extends CustomPainter {
   final StageSel? sel;
   final String? dragObj;
   final (double, double)? hold;
-  _MapPainter(this.l, this.v, this.sel, this.dragObj, this.hold);
+  final GNode? gizmo;
+  final (double, double)? monitor;
+  _MapPainter(this.l, this.v, this.sel, this.dragObj, this.hold,
+      {this.gizmo, this.monitor});
+
+  static const _gizmoColor = Color(0xFF5CC46A);
+
+  /// Gestrichelte Linie durch [pts] (Bildpunkte)
+  static void _dashed(Canvas c, List<Offset> pts, Paint paint) {
+    const on = 5.0, off = 4.0;
+    var draw = true, left = on;
+    for (var i = 0; i + 1 < pts.length; i++) {
+      var a = pts[i];
+      final b = pts[i + 1];
+      var seg = (b - a).distance;
+      while (seg > 0) {
+        final st = math.min(left, seg);
+        final nb = a + (b - a) * (st / seg);
+        if (draw) c.drawLine(a, nb, paint);
+        seg -= st;
+        left -= st;
+        a = nb;
+        if (left <= 0) {
+          draw = !draw;
+          left = draw ? on : off;
+        }
+      }
+    }
+  }
+
+  static List<Offset> _ellipse(Offset m, double rx, double ry) => [
+        for (var i = 0; i <= 64; i++)
+          m +
+              Offset(rx * math.cos(i / 64 * 2 * math.pi),
+                  ry * math.sin(i / 64 * 2 * math.pi))
+      ];
+
+  void _paintGizmo(Canvas c, Size s, GNode n) {
+    final k = v.scale(s);
+    final p = n['p'] as Map<String, dynamic>;
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..color = _gizmoColor;
+    final fill = Paint()..color = _gizmoColor.withValues(alpha: 0.06);
+    final m = v.toPx(gnum(p['cx']), gnum(p['cy']), s);
+    switch (n['type']) {
+      case 'path':
+        _dashed(c, [for (final q in pathLine(n)) v.toPx(q[0], q[1], s)], line);
+      case 'orbit':
+        _dashed(c, _ellipse(m, gnum(p['rx']) * k, gnum(p['ry']) * k), line);
+      case 'randpos':
+        final w = gnum(p['w']) * k, h = gnum(p['h']) * k;
+        if (p['shape'] == 'circle') {
+          c.drawOval(Rect.fromCenter(center: m, width: w, height: h), fill);
+          _dashed(c, _ellipse(m, w / 2, h / 2), line);
+        } else {
+          final r = Rect.fromCenter(center: m, width: w, height: h);
+          c.drawRect(r, fill);
+          _dashed(
+              c,
+              [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft, r.topLeft],
+              line);
+        }
+      case 'wander':
+        final r = gnum(p['radius']) * k;
+        c.drawCircle(m, r, fill);
+        _dashed(c, _ellipse(m, r, r), line);
+    }
+    final hFill = Paint()..color = const Color(0xFF0C0E11);
+    final hLine = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..color = _gizmoColor;
+    for (final h in motionHandles(l.graph, n)) {
+      final q = v.toPx(h.x, h.y, s);
+      if (h.square) {
+        final r = Rect.fromCenter(center: q, width: 10, height: 10);
+        c.drawRect(r, hFill);
+        c.drawRect(r, hLine);
+      } else {
+        c.drawCircle(q, 5.5, hFill);
+        c.drawCircle(q, 5.5, hLine);
+      }
+    }
+  }
 
   static const _zoneStyle = {
     'area': (Color(0xFF141D17), Color(0xFF2D4A33)),
@@ -619,12 +925,15 @@ class _MapPainter extends CustomPainter {
     }
 
     // Abhörplatz der Kopfhörer-Vorschau
-    final m = l.monitor;
+    final m = monitor;
     if (m != null) {
       _text(c, '🎧', v.toPx(m.$1, m.$2, s) - const Offset(10, 12),
           const Color(0xFFFFFFFF),
           size: 18);
     }
+
+    // Bewegung des gewählten Objekts mit ihren Griffen
+    if (gizmo != null) _paintGizmo(c, s, gizmo!);
 
     // Objekte
     for (final o in l.objs) {
@@ -761,8 +1070,9 @@ class ObjInspector extends StatelessWidget {
           ]),
           const StageHead('Position'),
           if (driven)
-            const StageNote(
-                'Wird vom Steuergraphen bewegt. Die Bewegung ändert man vorerst im Browser-Pult.')
+            StageNote(
+                'x / y ${o.x.toStringAsFixed(1)} / ${o.y.toStringAsFixed(1)} m – '
+                'folgt der Bewegung.')
           else
             Row(children: [
               const SizedBox(width: 44, child: Text('x / y')),
@@ -784,6 +1094,7 @@ class ObjInspector extends StatelessWidget {
               const SizedBox(width: 6),
               const Text('m', style: TextStyle(color: ScColors.textSecondary)),
             ]),
+          if (!o.isMic) ..._motion(context, locked),
           const StageHead('Pegel & Klang'),
           for (final p in objParams)
             if (!_hidden(o, p.key))
@@ -805,6 +1116,126 @@ class ObjInspector extends StatelessWidget {
               ),
         ]);
   }
+
+  /// Auswahl „Bewegung“ und die Einstellungen der gewählten Bewegung
+  List<Widget> _motion(BuildContext context, bool locked) {
+    final g = l.graph;
+    final n = g.driver(o.id);
+    final type = n == null ? '' : '${n['type']}';
+    final others = [
+      for (final q in l.objs)
+        if (q.id != o.id) q.id
+    ];
+    final out = <Widget>[
+      StageRow(
+        'Bewegung',
+        IgnorePointer(
+          ignoring: locked,
+          child: StageSelect(
+            key: const Key('motion'),
+            value: type,
+            options: [
+              ('', 'fest (von Hand)'),
+              for (final e in motionNames.entries) (e.key, e.value),
+              if (n != null && !motionNames.containsKey(type))
+                (type, 'vom Graphen (${motionNodeNames[type] ?? type})'),
+            ],
+            onChanged: (k) {
+              if (!motionNames.containsKey(k) && k.isNotEmpty) return;
+              final extra = g.setMotion(
+                  objId: o.id,
+                  x: o.x,
+                  y: o.y,
+                  kind: k,
+                  trig: o.trig,
+                  smode: o.mode,
+                  others: others);
+              l.commitGraph(now: true);
+              for (final (addr, args) in extra) {
+                l.send(addr, args);
+              }
+            },
+          ),
+        ),
+      ),
+    ];
+    if (n == null) return out;
+    final p = n['p'] as Map<String, dynamic>;
+    final id = '${n['id']}';
+    void set(String key, Object v) {
+      p[key] = v;
+      l.commitGraph(now: true);
+    }
+
+    for (final f in motionFields[type] ?? const <MotionField>[]) {
+      if (f.input && g.linkInto(id, f.key) != null) {
+        out.add(StageRow(
+            f.label,
+            const Text('aus dem Graphen',
+                style: TextStyle(color: ScColors.textSecondary))));
+        continue;
+      }
+      final Widget w = switch (f.kind) {
+        'sel' => StageSelect(
+            key: Key('m:${f.key}'),
+            value: '${p[f.key] ?? f.def}',
+            options: [for (final e in f.options.entries) (e.key, e.value)],
+            onChanged: (v) => set(f.key, f.def is num ? num.parse(v) : v)),
+        'bool' => Align(
+            alignment: Alignment.centerLeft,
+            child: Switch(
+                key: Key('m:${f.key}'),
+                value: p[f.key] is bool ? p[f.key] as bool : f.def == true,
+                onChanged: locked ? null : (v) => set(f.key, v))),
+        'obj' => StageSelect(
+            key: Key('m:${f.key}'),
+            value: '${p[f.key] ?? ''}',
+            options: [('', '– wählen –'), for (final q in others) (q, q)],
+            onChanged: (v) => set(f.key, v)),
+        _ => Row(children: [
+            Expanded(
+              child: StageField(
+                  key: Key('m:${f.key}'),
+                  value: _fmtNum(gnum(p[f.key], (f.def as num).toDouble())),
+                  number: true,
+                  onCommit: (t) {
+                    final v = double.tryParse(t.trim().replaceAll(',', '.'));
+                    if (v != null) set(f.key, v.clamp(f.min, f.max));
+                  }),
+            ),
+            if (f.unit.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              SizedBox(
+                  width: 14,
+                  child: Text(f.unit,
+                      style: const TextStyle(color: ScColors.textSecondary))),
+            ],
+          ]),
+      };
+      out.add(StageRow(f.label, IgnorePointer(ignoring: locked, child: w)));
+    }
+    if (type == 'path') {
+      out.add(Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+            key: const Key('addPoint'),
+            icon: const Icon(Icons.add, size: 18),
+            label: Text('Punkt anhängen (${pathPts(n).length} Punkte)'),
+            onPressed: locked
+                ? null
+                : () {
+                    appendPathPoint(n);
+                    l.commitGraph(now: true);
+                  }),
+      ));
+    }
+    final tip = motionTip(type, trig: o.trig);
+    if (tip.isNotEmpty) out.add(StageNote(tip));
+    return out;
+  }
+
+  static String _fmtNum(double v) =>
+      v == v.roundToDouble() ? v.toStringAsFixed(0) : '${_r2(v)}';
 
   void _pos(String? x, String? y) {
     double? num(String? t) =>

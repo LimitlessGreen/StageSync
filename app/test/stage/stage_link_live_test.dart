@@ -155,8 +155,7 @@ void main() {
         'group': ''
       });
       await until(() => l.cues.last['id'] == id, 'Cue ans Ende');
-      final undo = l.undo;
-      expect(undo, greaterThan(0));
+      await until(() => l.undo > 0, 'rücknehmbar');
       l.send('/show/undo');
       await until(() => l.cues[1]['id'] == id, 'Verschieben zurückgenommen');
       l.op({
@@ -208,6 +207,32 @@ void main() {
       await until(() => !l.shows.contains(copy) && !l.shows.contains(empty),
           'gelöscht');
       await sub.cancel();
+    }
+
+    // Bewegung: Kreisen setzen, das Objekt wandert; fest = steht; Abhörplatz
+    {
+      final o = l.objs.firstWhere((x) => !x.isMic && !l.driven.contains(x.id));
+      final (x0, y0) = (o.x, o.y);
+      l.graph.setMotion(objId: o.id, x: x0, y: y0, kind: 'orbit');
+      l.commitGraph(now: true);
+      await until(() {
+        final q = l.obj(o.id)!;
+        return (q.x - x0).abs() + (q.y - y0).abs() > 1;
+      }, 'Objekt kreist');
+      final q = l.obj(o.id)!;
+      print(
+          '${o.id} kreist: ${q.x.toStringAsFixed(1)} / ${q.y.toStringAsFixed(1)}');
+      l.graph.setMotion(objId: o.id, x: x0, y: y0, kind: '');
+      l.commitGraph(now: true);
+      expect(l.driven.contains(o.id), isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      final a = (l.obj(o.id)!.x, l.obj(o.id)!.y);
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(l.obj(o.id)!.x, a.$1, reason: 'steht nach „fest“');
+      expect(l.obj(o.id)!.y, a.$2);
+      l.send('${o.path}/pos', [x0, y0]);
+      l.send('/monitor/pos', [3.5, 7.0]);
+      await until(() => l.monitor == (3.5, 7.0), 'Abhörplatz');
     }
 
     // Verbindung bricht ab → Wiederverbinden nach Neustart wird im zweiten Lauf geprüft

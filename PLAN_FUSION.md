@@ -368,3 +368,26 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Lautsprecher, Hörbezug); Klang hochladen. Beim Entfernen eines Objekts bleiben seine Graph-Verbindungen
     stehen (das Browser-Pult räumt sie mit auf) – kommt mit dem Graph-Teil.
     Weiter in 4e: Bewegungen und Abhörplatz auf der Karte, Szene/Raumhall, dann Graph, Timeline.
+- 2026-11-13: **4e-4 Bewegungen und Abhörplatz in der App** (`app/lib/stage/motion.dart`, `stage_map.dart`):
+  - `StageLink` hält jetzt den ganzen Steuergraphen (`GraphDoc`, roh als JSON, damit unbekannte Knoten und die
+    Lage im Graph-Editor unverändert zurückgehen) und schickt Änderungen als `/graph/set <json> <Marke>:<Nr>`
+    (60 ms verzögert, beim Loslassen sofort). Das eigene Echo wird erkannt; während des Ziehens werden fremde
+    Stände nicht übernommen. Gesendet wird erst nach dem ersten Stand vom Server.
+  - Inspektor: „Bewegung“ wie im Browser-Pult – fest, Pfad abfahren, Kreisen, Zufallspositionen, Umherwandern,
+    Folgen (andere Graph-Knoten erscheinen als „vom Graphen (…)“). Felder je Bewegung (Dauer, Ablauf,
+    geschlossen, weich, Radien, Umlaufzeit, Richtung, Abstand, Gleitzeit, Fläche, Ziel …); im Graphen verbundene
+    Eingänge zeigen „aus dem Graphen“. Zufallspositionen schalten den Doppler ab und verbinden bei Auslöse-Klängen
+    den Sprung mit dem Auslöser (wie `setMotion` im Browser-Pult).
+  - Karte: Bewegung des gewählten Objekts gestrichelt mit Griffen (Pfadpunkte, Mittelpunkt, Radien, Flächengröße).
+    Pfad: zweimal auf die Linie tippen = Punkt einfügen, „Punkt anhängen“ im Inspektor, Punkt lange drücken
+    (ohne Bewegung) oder Rechtsklick = löschen (mindestens zwei bleiben). Getriebenes Objekt ziehen = ganze
+    Bewegung verschieben. 🎧 ziehen = Abhörplatz (`/monitor/pos`).
+  - Objekt entfernen räumt jetzt seine Graph-Verbindungen mit auf (Lücke aus 4e-3 geschlossen).
+  - Geprüft: `flutter analyze --fatal-infos` sauber, `flutter test test/stage` 19 Tests grün (neu: Bewegungen
+    wählen, Feld und Griff ändern, verschieben, Pfadpunkte einfügen/anhängen/löschen, fest, Doppler,
+    Abhörplatz), Linux-Build grün. Live am stageserver (eigene Ports und Datenordner, stumm): Kreisen aus der
+    App gesetzt → Objekt wandert, „fest“ → steht, Abhörplatz kommt zurück. Live-Test wartet jetzt auf den
+    Rückgängig-Zähler (kam gelegentlich nach dem Verschieben an und ließ den Test fehlschlagen).
+    Nicht geprüft: Bedienung von Hand in der echten App (nur Widget-Tests und Live-Test), Touch am Handy.
+  - Noch nicht in der App: Gleiten beim Ziehen, Effekte (VST3), Lok und Big Ben im Inspektor, Raumhall/Szene,
+    „Einrichten“, Klang hochladen. Weiter in 4e: Szene/Raumhall, dann Graph, Timeline.
