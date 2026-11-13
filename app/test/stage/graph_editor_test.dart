@@ -1,0 +1,389 @@
+// Graph-Editor: Knoten aus dem Katalog, Felder, Verbinden, Lösen, Hinzufügen, Löschen, Rückgängig.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:theatre_companion_app/stage/catalog.dart';
+import 'package:theatre_companion_app/stage/graph_editor.dart';
+import 'package:theatre_companion_app/stage/graph_fields.dart';
+import 'package:theatre_companion_app/stage/stage_link.dart';
+
+import 'stage_shell_test.dart' show FakeLink, fed, pump, settle;
+
+FakeLink graphFed() {
+  final l = fed();
+  l.catalog =
+      Catalog.parse(File('../core/src/catalog.json').readAsStringSync());
+  l.handle('/state/objs', [
+    ...['moewen', 'src_gulls', 'atmos', 1, 2, -4.0, 0.3, 0, 1],
+    ...[5, 1, 20000, 20, 1, 0, 'synth', 0],
+    ...['wellen', 'src_waves', 'atmos', -8, 20, -6.0, 0.5, 1, 0],
+    ...[0, 1, 8000, 20, 1, 0, 'textur', 0],
+  ]);
+  l.handle('/state/room', [
+    jsonEncode({
+      'name': 'salon',
+      'p': {'t60': 1.5, 'size': 1, 'damp': 6000, 'pre': 0.02, 'amp': 1}
+    })
+  ]);
+  l.handle('/graph/state', [
+    jsonEncode({
+      'len': 60,
+      'nodes': [
+        {
+          'id': 'n1',
+          'type': 'orbit',
+          'p': {
+            'cx': 0,
+            'cy': 10,
+            'rx': 8,
+            'ry': 8,
+            'period': 20,
+            'dir': 1,
+            'phase': 0
+          },
+          'ux': 0,
+          'uy': 0
+        },
+        {
+          'id': 'n2',
+          'type': 'lfo',
+          'p': {'period': 10, 'min': 0, 'max': 1, 'shape': 'sine', 'phase': 0},
+          'ux': 0,
+          'uy': 260
+        },
+      ],
+      'links': [
+        {
+          'from': ['n1', 'pos'],
+          'to': ['obj:moewen', 'pos']
+        }
+      ],
+      'ui': {
+        'obj:moewen': [320, 0],
+        'master': [320, 300]
+      }
+    }),
+    ''
+  ]);
+  return l;
+}
+
+Map<String, dynamic> lastDoc(FakeLink l) {
+  final m = l.sent.lastWhere((s) => s.startsWith('/graph/set '));
+  final args = jsonDecode(m.substring('/graph/set '.length)) as List;
+  return jsonDecode(args[0] as String) as Map<String, dynamic>;
+}
+
+Map<String, dynamic> nodeOf(Map<String, dynamic> doc, String id) =>
+    (doc['nodes'] as List).firstWhere((n) => n['id'] == id)
+        as Map<String, dynamic>;
+
+void main() {
+  late GraphPaneState st;
+  late Offset origin;
+  Future<void> open(WidgetTester t, FakeLink l,
+      {Size size = const Size(1300, 800)}) async {
+    await pump(t, l, size: size);
+    await t.tap(find.text('Graph'));
+    await settle(t);
+    st = t.state<GraphPaneState>(find.byType(GraphPane));
+    origin = t.getTopLeft(find.byKey(const Key('graphCanvas')));
+  }
+
+  Offset sock(String id, bool out, String key) =>
+      origin + st.sockAt(id, out, key)!;
+
+  testWidgets('Graph: Knoten aus dem Katalog, Felder ziehen und eintippen',
+      (t) async {
+    final l = graphFed();
+    await open(t, l);
+    expect(find.text('Kreisen'), findsOneWidget);
+    expect(find.text('Schwingung'), findsOneWidget);
+    expect(find.text('Master'), findsOneWidget);
+    expect(find.byKey(const ValueKey('node:obj:moewen')), findsOneWidget);
+    // nicht verbundene, nicht abgelegte Ziele liegen nicht im Graphen
+    expect(find.byKey(const ValueKey('node:obj:wellen')), findsNothing);
+    expect(find.byKey(const ValueKey('node:room')), findsNothing);
+    // Feld im Knoten: ziehen ändert den Wert
+    l.sent.clear();
+    await t.drag(find.byKey(const Key('f:n1:rx')), const Offset(60, 0));
+    await settle(t);
+    final rx = nodeOf(lastDoc(l), 'n1')['p']['rx'] as num;
+    expect(rx, greaterThan(8));
+    // antippen und eintippen
+    await t.tap(find.byKey(const Key('f:n1:period')));
+    await t.pump();
+    await t.enterText(
+        find.descendant(
+            of: find.byKey(const Key('f:n1:period')),
+            matching: find.byType(TextField)),
+        '12,5');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await settle(t);
+    expect(nodeOf(lastDoc(l), 'n1')['p']['period'], 12.5);
+    // Auswahl ohne Anschluss
+    await t.tap(find.byKey(const Key('f:n2:shape')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('opt:tri')));
+    await settle(t);
+    expect(nodeOf(lastDoc(l), 'n2')['p']['shape'], 'tri');
+    // Regler am Klang gehen als Befehl an den Server, nicht in den Graphen
+    l.sent.clear();
+    await t.drag(
+        find.byKey(const Key('f:obj:moewen:gain')), const Offset(40, 0));
+    await settle(t);
+    expect(l.sent.where((s) => s.startsWith('/obj/moewen/gain')), isNotEmpty);
+    expect(l.sent.where((s) => s.startsWith('/graph/set')), isEmpty);
+    await t.drag(find.byKey(const Key('f:master:gain')), const Offset(-30, 0));
+    expect(l.sent.where((s) => s.startsWith('/master/gain')), isNotEmpty);
+  });
+
+  testWidgets('Graph: verbinden, Feld weicht der Verbindung, lösen, Gruppen',
+      (t) async {
+    final l = graphFed();
+    await open(t, l);
+    l.sent.clear();
+    // Ausgang auf Eingang ziehen
+    final a = sock('n2', true, 'val'), b = sock('obj:moewen', false, 'gain');
+    await t.timedDragFrom(a, b - a, const Duration(milliseconds: 300));
+    await settle(t);
+    expect(l.graph.linkInto('obj:moewen', 'gain')?['from'], ['n2', 'val']);
+    expect((lastDoc(l)['links'] as List).length, 2);
+    expect(find.byKey(const Key('f:obj:moewen:gain')),
+        findsNothing); // verbunden: kein Feld mehr
+    // falscher Typ wird nicht verbunden (Zahl auf Position)
+    final p = sock('obj:moewen', false, 'pos');
+    await t.timedDragFrom(a, p - a, const Duration(milliseconds: 300));
+    await settle(t);
+    expect(l.graph.linkInto('obj:moewen', 'pos')?['from'], ['n1', 'pos']);
+    // vom Eingang wegziehen löst die Verbindung
+    final b2 = sock('obj:moewen', false, 'gain');
+    await t.timedDragFrom(
+        b2, const Offset(-60, 150), const Duration(milliseconds: 300));
+    await settle(t);
+    expect(l.graph.linkInto('obj:moewen', 'gain'), isNull);
+    expect(find.byKey(const Key('f:obj:moewen:gain')), findsOneWidget);
+    // Gruppe aufklappen: weitere Regler erscheinen
+    expect(find.byKey(const Key('f:obj:moewen:width')), findsNothing);
+    await t.tap(find.descendant(
+        of: find.byKey(const ValueKey('node:obj:moewen')),
+        matching: find.text('Raum')));
+    await settle(t);
+    expect(find.byKey(const Key('f:obj:moewen:width')), findsOneWidget);
+    // Rückgängig holt die Verbindung zurück
+    await t.tap(find.byKey(const Key('graphUndo')));
+    await settle(t);
+    expect(l.graph.linkInto('obj:moewen', 'gain')?['from'], ['n2', 'val']);
+  });
+
+  testWidgets('Graph: hinzufügen, ins Leere ziehen, wählen, löschen, Tasten',
+      (t) async {
+    final l = graphFed();
+    await open(t, l);
+    l.sent.clear();
+    // „＋ Knoten“ mit Suche
+    await t.tap(find.byKey(const Key('graphAdd')));
+    await settle(t);
+    await t.enterText(find.byKey(const Key('addSearch')), 'rech');
+    await settle(t);
+    expect(find.byKey(const Key('add:lfo')), findsNothing);
+    await t.tap(find.byKey(const Key('add:math')));
+    await settle(t);
+    expect(nodeOf(lastDoc(l), 'n3')['type'], 'math');
+    expect(nodeOf(lastDoc(l), 'n3')['p']['op'], 'add');
+    expect(st.sel, {'n3'});
+    expect(find.byKey(const Key('nodeName')),
+        findsOneWidget); // Inspektor zeigt den Knoten
+    // X löscht die Auswahl, Strg+Z holt sie zurück
+    await t.sendKeyEvent(LogicalKeyboardKey.keyX);
+    await settle(t);
+    expect(l.graph.node('n3'), isNull);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(t);
+    expect(l.graph.node('n3'), isNotNull);
+    // Ausgang ins Leere ziehen: nur passende Knoten, gleich verbunden
+    final a = sock('n2', true, 'val');
+    await t.timedDragFrom(
+        a, const Offset(120, 160), const Duration(milliseconds: 300));
+    await settle(t);
+    expect(find.byKey(const Key('addSearch')), findsOneWidget);
+    expect(find.byKey(const Key('add:time')),
+        findsNothing); // „Zeit“ hat keinen Zahlen-Eingang
+    await t.enterText(find.byKey(const Key('addSearch')), 'Bereich');
+    await settle(t);
+    await t.tap(find.byKey(const Key('add:map')));
+    await settle(t);
+    final id = st.sel.single;
+    expect(l.graph.node(id)?['type'], 'map');
+    expect(l.graph.linkInto(id, 'val')?['from'], ['n2', 'val']);
+    // Klang in den Graphen legen
+    await t.tap(find.byKey(const Key('graphAdd')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('add:obj:wellen')));
+    await settle(t);
+    expect(find.byKey(const ValueKey('node:obj:wellen')), findsOneWidget);
+    expect(l.graph.ui['obj:wellen'], isA<List>());
+    // Knoten am Kopf ziehen
+    final head = t.getTopLeft(find.byKey(const ValueKey('node:n1'))) +
+        const Offset(80, 8);
+    final before = l.graph.node('n1')!['ux'] as num;
+    await t.timedDragFrom(
+        head, const Offset(-50, 0), const Duration(milliseconds: 300));
+    await settle(t);
+    expect(l.graph.node('n1')!['ux'] as num, lessThan(before));
+    expect(st.sel, {'n1'});
+    // H klappt ein, Umschalt+D verdoppelt samt eingehender Verbindungen
+    await t.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await settle(t);
+    expect(l.graph.node('n1')!['uc'], true);
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey('node:n1')),
+            matching: find.byKey(const Key('f:n1:rx'))),
+        findsNothing);
+    await t.tapAt(
+        t.getTopLeft(find.byKey(ValueKey('node:$id'))) + const Offset(80, 8));
+    await settle(t);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await settle(t);
+    final copy = st.sel.single;
+    expect(copy, isNot(id));
+    expect(l.graph.linkInto(copy, 'val')?['from'], ['n2', 'val']);
+    // Ziel löschen nimmt es nur aus dem Graphen
+    await t.tapAt(t.getTopLeft(find.byKey(const ValueKey('node:obj:moewen'))) +
+        const Offset(80, 8));
+    await settle(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.delete);
+    await settle(t);
+    expect(find.byKey(const ValueKey('node:obj:moewen')), findsNothing);
+    expect(l.graph.linkInto('obj:moewen', 'pos'), isNull);
+    expect(l.sent.where((s) => s.startsWith('/obj/moewen/remove')), isEmpty);
+  });
+
+  testWidgets('Graph: Ton-Eingänge addieren, Schleifen werden abgelehnt',
+      (t) async {
+    final l = graphFed();
+    final doc = jsonDecode(l.graph.toJson()) as Map<String, dynamic>;
+    (doc['nodes'] as List).addAll([
+      {
+        'id': 'n5',
+        'type': 'verb',
+        'p': {'t60': 2},
+        'ux': 320,
+        'uy': 420
+      },
+      {'id': 'n6', 'type': 'echo', 'p': {}, 'ux': 620, 'uy': 420},
+    ]);
+    (doc['ui'] as Map)['obj:wellen'] = [0, 480];
+    l.handle('/graph/state', [jsonEncode(doc), '']);
+    await open(t, l);
+    Future<void> wire(String a, String b) async {
+      final p = sock(a, true, 'snd'), q = sock(b, false, 'snd');
+      await t.timedDragFrom(p, q - p, const Duration(milliseconds: 300));
+      await settle(t);
+    }
+
+    await wire('obj:moewen', 'n5');
+    await wire('obj:wellen', 'n5');
+    expect(l.graph.linksInto('n5', 'snd').length, 2);
+    await wire('n5', 'n6');
+    await wire('n6', 'n5'); // Schleife
+    expect(l.graph.linksInto('n5', 'snd').length, 2);
+    expect(l.graph.linksInto('n6', 'snd').length, 1);
+  });
+
+  testWidgets('Graph: Gruppe über Filter/Pegel zur Bühne, Summe nicht, Trim',
+      (t) async {
+    final l = graphFed();
+    final doc = jsonDecode(l.graph.toJson()) as Map<String, dynamic>;
+    (doc['nodes'] as List).addAll([
+      {
+        'id': 'n5',
+        'type': 'filter',
+        'p': {'gain': -6, 'lpf': 20000, 'hpf': 20},
+        'ux': 620,
+        'uy': 0
+      },
+      {'id': 'n6', 'type': 'verb', 'p': {}, 'ux': 620, 'uy': 200},
+    ]);
+    (doc['ui'] as Map).addAll(<String, dynamic>{
+      'obj:wellen': [320, 420],
+      'stage': [900, 0]
+    });
+    (doc['links'] as List).add({
+      'from': ['n2', 'val'],
+      'to': ['obj:moewen', 'gain']
+    });
+    l.handle('/graph/state', [jsonEncode(doc), '']);
+    await open(t, l);
+    expect(find.text('Bühne'), findsWidgets);
+    // verbundener Pegel: der eigene Regler bleibt als Trim sichtbar
+    expect(find.text('Trim -4.0 dB'), findsOneWidget);
+    Future<void> wire(String a, String b) async {
+      final p = sock(a, true, 'snd'), q = sock(b, false, 'snd');
+      await t.timedDragFrom(p, q - p, const Duration(milliseconds: 300));
+      await settle(t);
+    }
+
+    // Klang nur in den Hall: an seiner Stelle nicht mehr zu hören → Hinweis am Knoten
+    await wire('obj:wellen', 'n6');
+    expect(find.text('nicht auf der Bühne'), findsOneWidget);
+    // Summe aus dem Hall hat keine Position: die Bühne nimmt sie nicht
+    await wire('n6', 'stage');
+    expect(l.graph.linksInto('stage', 'snd'), isEmpty);
+    // Gruppe: beide Klänge → Filter/Pegel → Bühne
+    await wire('obj:moewen', 'n5');
+    await wire('obj:wellen', 'n5');
+    await wire('n5', 'stage');
+    expect(l.graph.linksInto('n5', 'snd').length, 2);
+    expect(l.graph.linksInto('stage', 'snd').single['from'], ['n5', 'snd']);
+    expect(find.text('nicht auf der Bühne'), findsNothing);
+    // Mischer zeigt den Fader als Trim
+    await t.tap(find.text('Mischer'));
+    await settle(t);
+    expect(find.textContaining('Trim zum Graphen'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Graph (Handy): ohne Seitenleiste, Fläche schieben, getrennt gesperrt',
+      (t) async {
+    final l = graphFed();
+    await open(t, l, size: const Size(420, 860));
+    expect(find.byType(DragField), findsWidgets);
+    expect(find.textContaining('Umschalt+A hinzufügen'), findsNothing);
+    final tx = st.tx;
+    await t.timedDragFrom(
+      origin + const Offset(380, 700),
+      const Offset(-80, 0),
+      const Duration(milliseconds: 300),
+    );
+    await settle(t);
+    expect(st.tx, lessThan(tx));
+    // Mausrad zoomt
+    final k = st.k;
+    final ptr = TestPointer(1, PointerDeviceKind.mouse);
+    await t.sendEventToBinding(ptr.hover(origin + const Offset(200, 300)));
+    await t.sendEventToBinding(ptr.scroll(const Offset(0, -200)));
+    await settle(t);
+    expect(st.k, greaterThan(k));
+    // ohne Verbindung: nichts lässt sich ändern
+    l.status = LinkStatus.idle;
+    l.notifyListeners();
+    await settle(t);
+    st.fit();
+    await settle(t);
+    l.sent.clear();
+    await t.drag(find.byKey(const Key('f:n1:rx')), const Offset(60, 0));
+    await settle(t);
+    expect(l.sent, isEmpty);
+    expect(l.graph.node('n1')!['p']['rx'], 8);
+  });
+}

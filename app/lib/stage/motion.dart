@@ -203,13 +203,58 @@ class GraphDoc {
     links.removeWhere((k) => _s(k['from'][0]) == id || _s(k['to'][0]) == id);
   }
 
+  /// Verbinden. Steuerwerte: je Eingang nur eine Verbindung; Ton (`snd`) wird addiert.
   void link(String from, String fromSock, String target, String sock) {
-    links
-        .removeWhere((k) => _s(k['to'][0]) == target && _s(k['to'][1]) == sock);
+    links.removeWhere((k) =>
+        _s(k['to'][0]) == target &&
+        _s(k['to'][1]) == sock &&
+        (sock != 'snd' ||
+            (_s(k['from'][0]) == from && _s(k['from'][1]) == fromSock)));
     links.add({
       'from': [from, fromSock],
       'to': [target, sock]
     });
+  }
+
+  /// Alle Verbindungen in einen Eingang (bei Ton können es mehrere sein)
+  List<Map<String, dynamic>> linksInto(String target, String sock) => [
+        for (final k in links)
+          if (_s(k['to'][0]) == target && _s(k['to'][1]) == sock) k
+      ];
+
+  /// Würde from → target eine Ton-Schleife über Knoten bilden? Objekte unterbrechen
+  /// (ihr Ausgang ist die Quelle, ihr Eingang die Verräumlichung).
+  bool sndCycle(String from, String target) {
+    if (node(from) == null || node(target) == null) return false;
+    final seen = <String>{};
+    final stack = [target];
+    while (stack.isNotEmpty) {
+      final cur = stack.removeLast();
+      if (cur == from) return true;
+      if (!seen.add(cur)) continue;
+      for (final k in links) {
+        final to = _s(k['to'][0]);
+        if (_s(k['from'][0]) == cur &&
+            _s(k['to'][1]) == 'snd' &&
+            node(to) != null) {
+          stack.add(to);
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Neuer Knoten mit fertigen Werten (der Graph-Editor nimmt die Vorgaben aus dem Katalog)
+  GNode addRaw(String type, Map<String, dynamic> p, double x, double y) {
+    final n = <String, dynamic>{
+      'id': _newId(),
+      'type': type,
+      'p': p,
+      'ux': x.roundToDouble(),
+      'uy': y.roundToDouble()
+    };
+    nodes.add(n);
+    return n;
   }
 
   /// Verbindung lösen; ein Steuer-Knoten ohne weitere Abnehmer fliegt mit raus.

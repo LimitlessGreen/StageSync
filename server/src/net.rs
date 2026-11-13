@@ -415,6 +415,7 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
             return reply_json(req, 200, v);
         }
         "/midiports" => return reply_json(req, 200, crate::showio::port_names()),
+        "/catalog" => return reply(req, 200, stagecore::catalog::CATALOG.as_bytes().to_vec(), "application/json; charset=utf-8"),
         "/layout" => return reply_json(req, 200, read_layout(root)),
         "/audio" => {
             let n = read_layout(root)["speakers"].as_array().map(|a| a.len()).unwrap_or(0);

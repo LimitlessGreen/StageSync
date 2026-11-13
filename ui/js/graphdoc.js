@@ -141,6 +141,7 @@ export function targetLabel(n) {
     if (t.startsWith('obj:')) return t.slice(4) + ' · ' + s;
     if (t === 'room') return 'Hall · ' + s;
     if (t === 'out') return 'Lautsprecher diffus';
+    if (t === 'stage') return 'Bühne';
     if (t === 'master') return 'Master';
     const m = node(t); return (m ? NODES[m.type].name : t) + ' · ' + s;
   });

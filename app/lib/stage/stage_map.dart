@@ -93,7 +93,7 @@ final objParams = <ObjParam>[
 ];
 
 /// Welche Regler ein Objekt nicht hat (Regel aus dem Browser-Pult).
-bool _hidden(StageObj o, String k) {
+bool objParamHidden(StageObj o, String k) {
   if (o.isMic) return k != 'gain';
   if (k == 'density') {
     return o.src == 'src_loco' ||
@@ -1097,10 +1097,14 @@ class ObjInspector extends StatelessWidget {
           if (!o.isMic) ..._motion(context, locked),
           const StageHead('Pegel & Klang'),
           for (final p in objParams)
-            if (!_hidden(o, p.key))
+            if (!objParamHidden(o, p.key))
               ParamSlider(
                 key: Key('p:${p.key}'),
-                name: p.name,
+                // verbunden liefert der Graph den Pegel, der Regler ist dann der Trim dazu
+                name: p.key == 'gain' &&
+                        l.graph.linkInto(GraphDoc.tgt(o.id), 'gain') != null
+                    ? 'Trim'
+                    : p.name,
                 tip: p.tip,
                 value: o.param(p.key),
                 min: p.min,

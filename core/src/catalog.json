@@ -1,0 +1,246 @@
+{
+  "cats": ["Ton","Bewegung","Zeit","Wert","Rechnen"],
+  "nodes": {
+    "fxchain": {"name": "Effekte (VST3)", "cat": "Ton", "tip": "Kette aus VST3-Plugins. Plugins im Inspektor hinzufügen; ◆ an einem Regler automatisiert ihn.",
+      "ins": [
+        {"k":"snd","t":"snd","name":"Ton ein"}
+      ],
+      "outs": [{"k":"snd","t":"snd","name":"Ton aus"}],
+      "params": []},
+    "verb": {"name": "Hall", "cat": "Ton", "tip": "Eigener Hall (Stereo). Z. B. mehrere Objekte → Hall → „Lautsprecher diffus“ oder in ein Objekt (dann hat der Hall eine Position).",
+      "ins": [
+        {"k":"snd","t":"snd","name":"Ton ein"},
+        {"k":"t60","t":"num","name":"Nachhall","def":2,"min":0.1,"max":20,"step":0.1,"unit":"s"},
+        {"k":"size","t":"num","name":"Raumgröße","def":1,"min":0.2,"max":3,"step":0.05},
+        {"k":"damp","t":"num","name":"Dämpfung ab","def":6000,"min":200,"max":20000,"step":100,"unit":"Hz"},
+        {"k":"pre","t":"num","name":"Vorverzögerung","def":0.02,"min":0,"max":0.25,"step":0.005,"unit":"s"},
+        {"k":"mix","t":"num","name":"Anteil Hall","def":1,"min":0,"max":1,"step":0.05}
+      ],
+      "outs": [{"k":"snd","t":"snd","name":"Ton aus"}],
+      "params": []},
+    "echo": {"name": "Echo", "cat": "Ton", "tip": "Wiederholungen (Ping-Pong links/rechts), z. B. Felswand, Hafenbecken.",
+      "ins": [
+        {"k":"snd","t":"snd","name":"Ton ein"},
+        {"k":"time","t":"num","name":"Abstand","def":0.35,"min":0.02,"max":2,"step":0.01,"unit":"s"},
+        {"k":"fb","t":"num","name":"Rückkopplung","def":0.4,"min":0,"max":0.95,"step":0.05},
+        {"k":"damp","t":"num","name":"Dämpfung ab","def":5000,"min":200,"max":20000,"step":100,"unit":"Hz"},
+        {"k":"mix","t":"num","name":"Anteil Echo","def":0.5,"min":0,"max":1,"step":0.05},
+        {"k":"spread","t":"num","name":"Breite","def":0.5,"min":0,"max":1,"step":0.05}
+      ],
+      "outs": [{"k":"snd","t":"snd","name":"Ton aus"}],
+      "params": []},
+    "filter": {"name": "Filter / Pegel", "cat": "Ton", "voices": true, "tip": "Tiefpass, Hochpass und Pegel je Klang – die Klänge behalten ihre Position. Mehrere Klänge hinein und weiter zur „Bühne“ = Gruppe mit gemeinsamem Regler.",
+      "ins": [
+        {"k":"snd","t":"snd","name":"Ton ein"},
+        {"k":"gain","t":"num","name":"Pegel","def":0,"min":-90,"max":24,"step":0.5,"unit":"dB"},
+        {"k":"lpf","t":"num","name":"Tiefpass","def":20000,"min":100,"max":20000,"step":100,"unit":"Hz"},
+        {"k":"hpf","t":"num","name":"Hochpass","def":20,"min":20,"max":8000,"step":10,"unit":"Hz"}
+      ],
+      "outs": [{"k":"snd","t":"snd","name":"Ton aus"}],
+      "params": []},
+    "path": {"name": "Pfad", "cat": "Bewegung", "tip": "Fährt eine gezeichnete Strecke ab. Punkte auf der Karte ziehen; Doppelklick auf die Linie = neuer Punkt.",
+      "ins": [
+        {"k":"phase","t":"num","name":"Stelle 0–1"}
+      ],
+      "outs": [{"k":"pos","t":"pos","name":"Position"}, {"k":"phase","t":"num","name":"Stelle"}],
+      "params": [
+        {"k":"dur","kind":"num","name":"Dauer je Runde","def":20,"min":0.5,"max":3600,"step":0.5,"unit":"s"},
+        {"k":"mode","kind":"sel","name":"Ablauf","def":"pingpong","options":{"loop":"im Kreis","pingpong":"hin und zurück","once":"einmal"}},
+        {"k":"closed","kind":"bool","name":"geschlossen","def":false},
+        {"k":"smooth","kind":"bool","name":"weiche Kurven","def":true}
+      ]},
+    "orbit": {"name": "Kreisen", "cat": "Bewegung", "tip": "Kreis- oder Ellipsenbahn um einen Mittelpunkt.",
+      "ins": [
+        {"k":"center","t":"pos","name":"Mittelpunkt"},
+        {"k":"rx","t":"num","name":"Radius quer","def":10,"min":0,"max":500,"step":0.5,"unit":"m"},
+        {"k":"ry","t":"num","name":"Radius tief","def":10,"min":0,"max":500,"step":0.5,"unit":"m"},
+        {"k":"period","t":"num","name":"Umlaufzeit","def":20,"min":0.5,"max":3600,"step":0.5,"unit":"s"}
+      ],
+      "outs": [{"k":"pos","t":"pos","name":"Position"}],
+      "params": [
+        {"k":"dir","kind":"sel","name":"Richtung","def":1,"options":{"1":"im Uhrzeigersinn","-1":"gegen den Uhrzeigersinn"}},
+        {"k":"phase","kind":"num","name":"Startstelle 0–1","def":0,"min":0,"max":1,"step":0.05}
+      ]},
+    "randpos": {"name": "Zufallsposition", "cat": "Bewegung", "tip": "Springt (oder gleitet) in Abständen an eine zufällige Stelle der Fläche. „Sprung“ kann ein Objekt auslösen.",
+      "ins": [
+        {"k":"center","t":"pos","name":"Mittelpunkt"},
+        {"k":"trig","t":"trig","name":"Sprung jetzt"},
+        {"k":"interval","t":"num","name":"Abstand","def":8,"min":0.1,"max":600,"step":0.1,"unit":"s"},
+        {"k":"glide","t":"num","name":"Gleitzeit","def":0,"min":0,"max":120,"step":0.1,"unit":"s"}
+      ],
+      "outs": [{"k":"pos","t":"pos","name":"Position"}, {"k":"trig","t":"trig","name":"Sprung"}],
+      "params": [
+        {"k":"shape","kind":"sel","name":"Fläche","def":"rect","options":{"rect":"Rechteck","circle":"Ellipse"}},
+        {"k":"w","kind":"num","name":"Breite","def":20,"min":0,"max":2000,"step":0.5,"unit":"m"},
+        {"k":"h","kind":"num","name":"Tiefe","def":20,"min":0,"max":2000,"step":0.5,"unit":"m"},
+        {"k":"jitter","kind":"num","name":"Unregelmäßigkeit","def":0.3,"min":0,"max":1,"step":0.05}
+      ]},
+    "wander": {"name": "Umherwandern", "cat": "Bewegung", "tip": "Treibt weich und ziellos um einen Mittelpunkt.",
+      "ins": [
+        {"k":"center","t":"pos","name":"Mittelpunkt"},
+        {"k":"radius","t":"num","name":"Radius","def":8,"min":0,"max":500,"step":0.5,"unit":"m"},
+        {"k":"period","t":"num","name":"Zeit je Abschnitt","def":8,"min":0.5,"max":600,"step":0.5,"unit":"s"}
+      ],
+      "outs": [{"k":"pos","t":"pos","name":"Position"}],
+      "params": []},
+    "follow": {"name": "Folgen", "cat": "Bewegung", "tip": "Position eines anderen Objekts oder Mikroports (Tracking).",
+      "ins": [
+        {"k":"lag","t":"num","name":"Trägheit","def":0.5,"min":0,"max":20,"step":0.1,"unit":"s"}
+      ],
+      "outs": [{"k":"pos","t":"pos","name":"Position"}],
+      "params": [
+        {"k":"target","kind":"obj","name":"Ziel","def":""}
+      ]},
+    "offset": {"name": "Versetzen", "cat": "Bewegung", "tip": "Verschiebt, dreht und skaliert eine Position.",
+      "ins": [
+        {"k":"pos","t":"pos","name":"Position"},
+        {"k":"dx","t":"num","name":"quer","def":0,"step":0.5,"unit":"m"},
+        {"k":"dy","t":"num","name":"tief","def":0,"step":0.5,"unit":"m"},
+        {"k":"scale","t":"num","name":"Maßstab","def":1,"step":0.05},
+        {"k":"rot","t":"num","name":"Drehung","def":0,"step":1,"unit":"°"}
+      ],
+      "outs": [{"k":"pos","t":"pos","name":"Position"}],
+      "params": []},
+    "xy": {"name": "x/y → Position", "cat": "Bewegung",
+      "ins": [
+        {"k":"x","t":"num","name":"x quer","def":0,"step":0.5,"unit":"m"},
+        {"k":"y","t":"num","name":"y tief","def":0,"step":0.5,"unit":"m"}
+      ],
+      "outs": [{"k":"pos","t":"pos","name":"Position"}],
+      "params": []},
+    "split": {"name": "Position → x/y", "cat": "Bewegung",
+      "ins": [
+        {"k":"pos","t":"pos","name":"Position"}
+      ],
+      "outs": [{"k":"x","t":"num","name":"x quer"}, {"k":"y","t":"num","name":"y tief"}],
+      "params": []},
+    "curve": {"name": "Kurve", "cat": "Zeit", "tip": "Verlauf über die Schleife – wird in der Timeline gezeichnet.",
+      "ins": [
+        {"k":"phase","t":"num","name":"Stelle 0–1"}
+      ],
+      "outs": [{"k":"val","t":"num","name":"Wert"}],
+      "params": [
+        {"k":"wrap","kind":"bool","name":"über das Schleifenende verbinden","def":true},
+        {"k":"lo","kind":"num","name":"Anzeige von","def":0,"step":0.1},
+        {"k":"hi","kind":"num","name":"Anzeige bis","def":1,"step":0.1}
+      ]},
+    "time": {"name": "Zeit", "cat": "Zeit", "tip": "Abspielposition der Schleife.",
+      "ins": [],
+      "outs": [{"k":"t","t":"num","name":"Sekunden"}, {"k":"phase","t":"num","name":"Stelle 0–1"}],
+      "params": []},
+    "clock": {"name": "Takt", "cat": "Zeit", "tip": "Löst regelmäßig (oder unregelmäßig) aus.",
+      "ins": [
+        {"k":"interval","t":"num","name":"Abstand","def":5,"min":0.1,"max":600,"step":0.1,"unit":"s"}
+      ],
+      "outs": [{"k":"trig","t":"trig","name":"Auslöser"}],
+      "params": [
+        {"k":"jitter","kind":"num","name":"Unregelmäßigkeit","def":0,"min":0,"max":1,"step":0.05}
+      ]},
+    "lfo": {"name": "Schwingung", "cat": "Wert", "tip": "Gleichmäßiges Auf und Ab zwischen zwei Werten.",
+      "ins": [
+        {"k":"period","t":"num","name":"Dauer","def":10,"min":0.05,"max":3600,"step":0.5,"unit":"s"},
+        {"k":"min","t":"num","name":"von","def":0,"step":0.1},
+        {"k":"max","t":"num","name":"bis","def":1,"step":0.1}
+      ],
+      "outs": [{"k":"val","t":"num","name":"Wert"}],
+      "params": [
+        {"k":"shape","kind":"sel","name":"Form","def":"sine","options":{"sine":"Sinus","tri":"Dreieck","saw":"Rampe","square":"Rechteck"}},
+        {"k":"phase","kind":"num","name":"Startstelle 0–1","def":0,"min":0,"max":1,"step":0.05}
+      ]},
+    "noise": {"name": "Zufall weich", "cat": "Wert", "tip": "Wandert zufällig und weich zwischen zwei Werten (z. B. Wind, Brandung).",
+      "ins": [
+        {"k":"period","t":"num","name":"Zeit je Abschnitt","def":5,"min":0.05,"max":600,"step":0.5,"unit":"s"},
+        {"k":"min","t":"num","name":"von","def":0,"step":0.1},
+        {"k":"max","t":"num","name":"bis","def":1,"step":0.1}
+      ],
+      "outs": [{"k":"val","t":"num","name":"Wert"}],
+      "params": []},
+    "rand": {"name": "Zufall Stufen", "cat": "Wert", "tip": "Wählt in Abständen einen neuen Zufallswert.",
+      "ins": [
+        {"k":"trig","t":"trig","name":"neu jetzt"},
+        {"k":"interval","t":"num","name":"Abstand","def":5,"min":0.1,"max":600,"step":0.1,"unit":"s"},
+        {"k":"min","t":"num","name":"von","def":0,"step":0.1},
+        {"k":"max","t":"num","name":"bis","def":1,"step":0.1},
+        {"k":"glide","t":"num","name":"Gleitzeit","def":0,"min":0,"max":120,"step":0.1,"unit":"s"}
+      ],
+      "outs": [{"k":"val","t":"num","name":"Wert"}, {"k":"trig","t":"trig","name":"Wechsel"}],
+      "params": [
+        {"k":"jitter","kind":"num","name":"Unregelmäßigkeit","def":0.3,"min":0,"max":1,"step":0.05}
+      ]},
+    "num": {"name": "Zahl", "cat": "Wert",
+      "ins": [
+        {"k":"value","t":"num","name":"Wert","def":0,"step":0.1}
+      ],
+      "outs": [{"k":"val","t":"num","name":"Wert"}],
+      "params": []},
+    "math": {"name": "Rechnen", "cat": "Rechnen",
+      "ins": [
+        {"k":"a","t":"num","name":"A","def":0,"step":0.1},
+        {"k":"b","t":"num","name":"B","def":0,"step":0.1}
+      ],
+      "outs": [{"k":"val","t":"num","name":"Ergebnis"}],
+      "params": [
+        {"k":"op","kind":"sel","name":"Rechenart","def":"add","options":{"add":"A + B","sub":"A − B","mul":"A × B","div":"A ÷ B","min":"kleinerer","max":"größerer","pow":"A hoch B","mod":"Rest","gt":"A > B → 1"}}
+      ]},
+    "map": {"name": "Bereich umrechnen", "cat": "Rechnen", "tip": "Rechnet einen Wertebereich in einen anderen um (z. B. 0–1 → −30…0 dB).",
+      "ins": [
+        {"k":"val","t":"num","name":"Wert","def":0,"step":0.1},
+        {"k":"inMin","t":"num","name":"von (ein)","def":0,"step":0.1},
+        {"k":"inMax","t":"num","name":"bis (ein)","def":1,"step":0.1},
+        {"k":"outMin","t":"num","name":"von (aus)","def":0,"step":0.1},
+        {"k":"outMax","t":"num","name":"bis (aus)","def":1,"step":0.1}
+      ],
+      "outs": [{"k":"val","t":"num","name":"Wert"}],
+      "params": [
+        {"k":"clamp","kind":"bool","name":"begrenzen","def":true}
+      ]}
+  },
+  "targets": {
+    "obj": {"name": "Klang",
+      "ins": [
+        {"k":"snd","t":"snd","name":"Ton ein"},
+        {"k":"pos","t":"pos","name":"Position"},
+        {"k":"gain","t":"num","name":"Pegel","min":-60,"max":24,"step":0.5,"fmt":"db","tip":"Lautstärke des Objekts (gilt für 10 m Abstand)"},
+        {"k":"density","t":"num","name":"Dichte","min":0,"max":1,"step":0.01,"fmt":"pct","group":"Klang","tip":"Häufigkeit der Ereignisse bzw. Körnung"},
+        {"k":"width","t":"num","name":"Breite","min":0,"max":80,"step":0.5,"fmt":"m","group":"Raum","tip":"Radius der Klangfläche: 0 = Punkt, groß = umhüllend"},
+        {"k":"rev","t":"num","name":"Hall","min":0,"max":3,"step":0.05,"fmt":"pct","group":"Raum","tip":"Anteil im Raumhall (100 % = normal, wächst zusätzlich mit der Entfernung)"},
+        {"k":"lpf","t":"num","name":"Höhen","min":200,"max":20000,"log":true,"fmt":"hz","group":"Filter","tip":"Tiefpass: dumpfer = weiter weg / hinter einer Wand"},
+        {"k":"hpf","t":"num","name":"Tiefen","min":20,"max":4000,"log":true,"fmt":"hz","group":"Filter","tip":"Hochpass: dünner"},
+        {"k":"pitch","t":"num","name":"Tonhöhe","min":0.5,"max":2,"step":0.01,"fmt":"x","group":"Klang","tip":"Abspieltempo/Tonhöhe (nur Aufnahmen)"},
+        {"k":"lfe","t":"num","name":"Sub","min":0,"max":2,"step":0.05,"fmt":"pct","group":"Raum","tip":"Anteil auf dem Subwoofer"},
+        {"k":"doppler","t":"num","name":"Doppler","min":0,"max":1.5,"step":0.05,"fmt":"pct","group":"Raum","tip":"Laufzeit-Effekt bei Bewegung (Tonhöhenverschiebung beim Vorbeifahren/Kreisen): 0 = aus, 100 % = physikalisch"},
+        {"k":"trigger","t":"trig","name":"Auslösen"}
+      ],
+      "outs": [{"k":"snd","t":"snd","name":"Ton aus"}]},
+    "mic": {"name": "Mikroport",
+      "ins": [
+        {"k":"gain","t":"num","name":"Pegel","min":-60,"max":24,"step":0.5,"fmt":"db"}
+      ],
+      "outs": [{"k":"snd","t":"snd","name":"Ton aus"}]},
+    "stage": {"name": "Bühne", "tip": "Hier ankommende Klänge spielen an ihrer Position. Ein Klang, dessen Ton verbunden ist, ist nur zu hören, wenn er hier (oder in einem Hall, Echo …) ankommt.",
+      "ins": [
+        {"k":"snd","t":"snd","name":"Klänge (mit Position)"}
+      ],
+      "outs": []},
+    "room": {"name": "Hall",
+      "ins": [
+        {"k":"snd","t":"snd","name":"Ton → Raumhall"},
+        {"k":"t60","t":"num","name":"Nachhall","min":0.1,"max":8,"step":0.05,"fmt":"s","tip":"Nachhallzeit"},
+        {"k":"size","t":"num","name":"Größe","min":0.2,"max":4,"step":0.05,"fmt":"x","tip":"Raumgröße (Abstand der Reflexionen)"},
+        {"k":"damp","t":"num","name":"Dämpfung","min":500,"max":16000,"log":true,"fmt":"hz","tip":"Höhen im Nachhall: niedrig = dumpf (Holz, Stoff), hoch = hart (Glas, Stein)"},
+        {"k":"pre","t":"num","name":"Vorlauf","min":0,"max":0.2,"step":0.002,"fmt":"ms","tip":"Zeit bis zum ersten Hall"},
+        {"k":"amp","t":"num","name":"Pegel","min":0,"max":2,"step":0.01,"fmt":"pct","tip":"Lautstärke des eingebauten Halls (0 = aus, z. B. wenn ein Hall-Plugin übernimmt)"}
+      ],
+      "outs": []},
+    "out": {"name": "Lautsprecher diffus",
+      "ins": [
+        {"k":"snd","t":"snd","name":"Ton"}
+      ],
+      "outs": []},
+    "master": {"name": "Master",
+      "ins": [
+        {"k":"gain","t":"num","name":"Pegel","min":-60,"max":12,"step":0.5,"fmt":"db"}
+      ],
+      "outs": []}
+  }
+}

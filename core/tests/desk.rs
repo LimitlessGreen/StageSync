@@ -268,9 +268,9 @@ fn ton_graph_routet_ueber_hall_und_echo() {
     let ev = decode(&d.advance(0.0));
     assert_eq!(count(&ev, "/s_new", "agVerb"), 1);
     assert_eq!(count(&ev, "/s_new", "agEcho"), 1);
-    assert_eq!(count(&ev, "/s_new", "agPatch"), 4, "a→Hall, Hall→Echo, Echo→b, Echo→diffus");
+    assert_eq!(count(&ev, "/s_new", "agPatch"), 5, "a→Hall, Hall→Echo, Echo→b, Echo→diffus, a→Bühne (alte Szene ergänzt)");
     assert_eq!(count(&ev, "/s_new", "agPatchMono"), 1, "b → Raumhall");
-    assert_eq!(count(&ev, "/s_new", "spatSP"), 2, "b hat jetzt einen Ton-Eingang und wird zweikanalig");
+    assert_eq!(count(&ev, "/s_new", "spatSP"), 3, "a (zweikanalig) wechselt auf den Graph-Eingang, b wird dafür zweikanalig");
     // Hall vor Echo: Gruppen in Verarbeitungsreihenfolge
     let tails: Vec<usize> = ev.iter().enumerate().filter(|e| e.1 .1 == "/g_tail").map(|e| e.0).collect();
     assert_eq!(tails.len(), 2);
@@ -566,4 +566,153 @@ fn midi_fader_master_und_objekte() {
     assert_eq!(obj(&st, "b")["gain"], 10.0);
     assert_eq!(obj(&st, "a")["gain"], -20.0);
     assert_eq!(obj(&st, "m")["gain"], 0.0);
+}
+
+/// Alle (Regler, Wert)-Paare der /n_set-Befehle, in Reihenfolge
+fn sets(ev: &[stagecore::Event]) -> Vec<(String, f64)> {
+    let mut out = Vec::new();
+    for e in ev {
+        let m = &e.msg;
+        if !m.starts_with(b"/n_set\0") {
+            continue;
+        }
+        let tags_at = 8;
+        let tags_end = tags_at + m[tags_at..].iter().position(|b| *b == 0).unwrap();
+        let mut at = (tags_end / 4 + 1) * 4;
+        let mut key = String::new();
+        for tag in &m[tags_at + 1..tags_end] {
+            match tag {
+                b's' => {
+                    let n = m[at..].iter().position(|b| *b == 0).unwrap();
+                    key = String::from_utf8_lossy(&m[at..at + n]).to_string();
+                    at += (n / 4 + 1) * 4;
+                }
+                b'f' => {
+                    out.push((std::mem::take(&mut key), f32::from_be_bytes(m[at..at + 4].try_into().unwrap()) as f64));
+                    at += 4;
+                }
+                b'i' => at += 4,
+                _ => break,
+            }
+        }
+    }
+    out
+}
+
+fn last_gain(ev: &[stagecore::Event]) -> Option<f64> {
+    sets(ev).iter().rev().find(|s| s.0 == "gain").map(|s| 20.0 * s.1.log10())
+}
+
+/// Der Graph liefert den Pegel, der Fader bleibt als Trim obendrauf; ohne Verbindung gilt der Fader allein.
+#[test]
+fn fader_ist_trim_hinter_dem_graphen() {
+    let mut d = desk();
+    d.advance(0.0);
+    let scene = json!({"objects": [{"id": "a", "src": "lib:atmo", "x": 0, "y": 5, "gain": -6}],
+        "graph": {"nodes": [{"id": "n", "type": "num", "p": {"value": -10}}],
+                  "links": [{"from": ["n", "val"], "to": ["obj:a", "gain"]}, {"from": ["n", "val"], "to": ["master", "gain"]}]}});
+    d.stage.set_scene("g", &scene.to_string());
+    d.command("/scene/load", &[Val::S("g".into()), Val::F(0.1)], 0.0);
+    let ev = d.advance(0.5);
+    let gains: Vec<f64> = sets(&ev).iter().filter(|s| s.0 == "gain").map(|s| 20.0 * s.1.log10()).collect();
+    assert!(gains.iter().any(|g| (g + 16.0).abs() < 0.01), "Klang: Graph −10 plus Fader −6: {gains:?}");
+    assert!(gains.iter().any(|g| (g + 10.0).abs() < 0.01), "Master: Graph −10 plus Fader 0: {gains:?}");
+    // der Fader wirkt weiter und wird nicht vom Graphen zurückgestellt
+    d.command("/obj/a/gain", &[Val::F(-3.0)], 0.5);
+    let g = last_gain(&d.advance(1.0)).unwrap();
+    assert!((g + 13.0).abs() < 0.01, "{g}");
+    assert_eq!(obj(&state(&d), "a")["gain"], -3.0);
+    assert!(sets(&d.advance(2.0)).iter().all(|s| s.0 != "gain"), "gleichbleibender Pegel wird nicht wiederholt");
+    // Stumm bleibt stumm, auch wenn der Graph weiter Pegel liefert
+    d.command("/obj/a/mute", &[Val::I(1)], 2.0);
+    d.command("/graph/set", &[Val::S(json!({"nodes": [{"id": "n", "type": "num", "p": {"value": -20}}],
+        "links": [{"from": ["n", "val"], "to": ["obj:a", "gain"]}]}).to_string())], 2.0);
+    let ev = d.advance(2.5);
+    let own: Vec<f64> = sets(&ev).iter().filter(|s| s.0 == "gain").map(|s| s.1).collect();
+    assert!(own.contains(&0.0) && own.iter().all(|g| *g == 0.0 || (20.0 * g.log10()).abs() < 0.01), "{own:?}");
+    d.command("/obj/a/mute", &[Val::I(0)], 2.5);
+    let g = last_gain(&d.advance(3.0)).unwrap();
+    assert!((g + 23.0).abs() < 0.01, "{g}");
+    // Verbindung gelöst: zurück auf den Fader allein
+    d.command("/graph/set", &[Val::S("{}".into())], 3.0);
+    let g = last_gain(&d.advance(3.5)).unwrap();
+    assert!((g + 3.0).abs() < 0.01, "{g}");
+    assert_eq!(d.stage.scene_data(false)["objects"][0]["gain"], -3.0);
+}
+
+/// Gruppe: mehrere Klänge durch einen Filter/Pegel-Knoten zur „Bühne“ – je Klang eine eigene Instanz, damit
+/// jeder an seiner Stelle bleibt. Ein Klang mit verbundenem Ton spielt nur noch über den Graphen.
+#[test]
+fn stimmen_buendel_gruppe_und_buehne() {
+    let mut d = desk();
+    d.advance(0.0);
+    let scene = json!({"objects": [{"id": "a", "src": "lib:atmo", "x": -5, "y": 5}, {"id": "b", "src": "src_bell", "x": 5, "y": 5},
+                                   {"id": "c", "src": "src_bell", "x": 0, "y": 9}],
+        "graph": {"v": 2, "nodes": [{"id": "f", "type": "filter", "p": {"gain": -6, "lpf": 4000}}, {"id": "v", "type": "verb"},
+                                    {"id": "l", "type": "lfo", "p": {"min": -12, "max": 0, "period": 2}}],
+          "links": [{"from": ["obj:a", "snd"], "to": ["f", "snd"]}, {"from": ["obj:b", "snd"], "to": ["f", "snd"]},
+                    {"from": ["f", "snd"], "to": ["stage", "snd"]}, {"from": ["f", "snd"], "to": ["v", "snd"]},
+                    {"from": ["v", "snd"], "to": ["out", "snd"]}, {"from": ["l", "val"], "to": ["f", "gain"]}]}});
+    d.stage.set_scene("g", &scene.to_string());
+    d.command("/scene/load", &[Val::S("g".into()), Val::F(0.1)], 0.0);
+    let raw = d.advance(0.0);
+    let ev = decode(&raw);
+    assert_eq!(count(&ev, "/s_new", "agFilter"), 3, "Summen-Instanz des Knotens und je eine für a und b");
+    // a→f(a), b→f(b), f(a)→Bühne a, f(b)→Bühne b, f(a)→Hall, f(b)→Hall, Hall→diffus
+    assert_eq!(count(&ev, "/s_new", "agPatch"), 7);
+    // a und b lesen jetzt ihren Graph-Eingang (zweikanalig), c spielt direkt weiter
+    assert_eq!(count(&ev, "/s_new", "spatMP"), 2, "b und c zuerst einkanalig");
+    assert!(count(&ev, "/s_new", "spatSP") >= 2, "a und b aus dem Graphen");
+    let warns = |d: &mut Desk| d.take_ext().iter()
+        .filter(|o| matches!(o, stagecore::show::Out::Log { level, text } if level == "warn" && text.contains("Bühne"))).count();
+    assert_eq!(warns(&mut d), 0);
+    // der Regler des Knotens wirkt auf alle Instanzen: /n_set geht an die Gruppe des Knotens
+    let gains: Vec<f64> = sets(&d.advance(0.5)).iter().filter(|s| s.0 == "gain").map(|s| s.1).collect();
+    assert!(gains.len() > 5 && gains.iter().all(|g| (-12.0..=0.0).contains(g)), "{gains:?}");
+    // b aus der Gruppe nehmen: seine Instanz verschwindet, b spielt wieder direkt
+    let mut doc = d.stage.scene_data(false)["graph"].clone();
+    assert_eq!(doc["v"], 2);
+    doc["links"].as_array_mut().unwrap().retain(|l| l["from"][0] != "obj:b");
+    d.command("/graph/set", &[Val::S(doc.to_string())], 1.0);
+    let ev = decode(&d.advance(1.5));
+    assert_eq!(count(&ev, "/s_new", "agFilter"), 0);
+    assert_eq!(count(&ev, "/s_new", "agPatch"), 4, "a→f(a), f(a)→Bühne, f(a)→Hall, Hall→diffus");
+    assert_eq!(count(&ev, "/s_new", "spatMP"), 1, "b wieder direkt");
+    assert_eq!(count(&ev, "/n_free", ""), 1, "Instanz von b");
+    // nur Send, keine Bühne: a ist an seiner Stelle still (liest den leeren Graph-Eingang), der Hall bekommt ihn
+    doc["links"].as_array_mut().unwrap().retain(|l| l["to"][0] != "stage");
+    d.command("/graph/set", &[Val::S(doc.to_string())], 2.0);
+    let ev = decode(&d.advance(2.5));
+    assert_eq!(count(&ev, "/s_new", "agPatch"), 3);
+    assert_eq!(count(&ev, "/s_new", "spatSP") + count(&ev, "/s_new", "spatMP"), 0, "a bleibt am Graph-Eingang");
+    // eine Summe an der Bühne hat keine Position: Hinweis statt Verbindung
+    doc["links"].as_array_mut().unwrap().push(json!({"from": ["v", "snd"], "to": ["stage", "snd"]}));
+    d.command("/graph/set", &[Val::S(doc.to_string())], 3.0);
+    let ev = decode(&d.advance(3.5));
+    assert_eq!(count(&ev, "/s_new", "agPatch"), 3);
+    assert_eq!(warns(&mut d), 1);
+}
+
+/// Alte Szenen: Klang mit Hall-Send spielte weiter direkt – beim Laden kommt die Verbindung zur Bühne dazu.
+#[test]
+fn alte_szene_bekommt_verbindung_zur_buehne() {
+    let mut d = desk();
+    d.advance(0.0);
+    let scene = json!({"objects": [{"id": "a", "src": "src_bell", "x": 0, "y": 5}, {"id": "b", "src": "src_bell", "x": 3, "y": 5}],
+        "graph": {"nodes": [{"id": "v", "type": "verb"}, {"id": "e", "type": "echo"}],
+          "links": [{"from": ["obj:a", "snd"], "to": ["v", "snd"]}, {"from": ["v", "snd"], "to": ["out", "snd"]},
+                    {"from": ["obj:b", "snd"], "to": ["e", "snd"]}, {"from": ["e", "snd"], "to": ["obj:b", "snd"]}]}});
+    d.stage.set_scene("alt", &scene.to_string());
+    d.command("/scene/load", &[Val::S("alt".into()), Val::F(0.1)], 0.0);
+    d.advance(0.5);
+    let g = d.stage.scene_data(false)["graph"].clone();
+    let to_stage: Vec<&str> = g["links"].as_array().unwrap().iter().filter(|l| l["to"][0] == "stage")
+        .map(|l| l["from"][0].as_str().unwrap()).collect();
+    assert_eq!(to_stage, ["obj:a"], "a (Send) ja, b (Insert über das Echo) nein");
+    assert_eq!(g["v"], 2);
+    // noch einmal laden ändert nichts mehr
+    d.stage.set_scene("neu", &json!({"objects": scene["objects"], "graph": g}).to_string());
+    d.command("/scene/load", &[Val::S("neu".into()), Val::F(0.1)], 1.0);
+    d.advance(1.5);
+    assert_eq!(d.stage.scene_data(false)["graph"]["links"].as_array().unwrap().len(), 5);
 }

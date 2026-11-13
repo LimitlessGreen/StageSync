@@ -2,6 +2,7 @@
 //! Kennt weder Uhr noch Netz noch Dateien – deshalb läuft derselbe Code nativ und als WebAssembly.
 //! Alle Rechenfunktionen kommen aus `libm`, damit beide Fassungen bitgleich rechnen.
 
+pub mod catalog;
 pub mod desk;
 pub mod fx;
 pub mod graph;

@@ -19,6 +19,8 @@ class FakeLink extends StageLink {
   Future<void>
       loadLayout() async {} // kein Netz im Test; Zonen setzt der Test selbst
   @override
+  Future<void> loadCatalog() async {} // den Katalog setzt der Test selbst
+  @override
   Future<Map<String, List<String>>> midiPorts() async => {
         'in': ['APC mini'],
         'out': ['APC mini', 'MA onPC']

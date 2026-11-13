@@ -1,5 +1,5 @@
-// Rollen-Ansichten am Rust-Server: GO-Fernbedienung · Inspizienz (nur lesen) · Mischer · Cues bearbeiten · Bühne.
-// Gegenstück zu ui/remote.html; Graph und Timeline bearbeitet man vorerst am Browser-Pult.
+// Rollen-Ansichten am Rust-Server: GO-Fernbedienung · Inspizienz (nur lesen) · Mischer · Cues bearbeiten · Bühne · Graph.
+// Gegenstück zu ui/remote.html; die Timeline bearbeitet man vorerst am Browser-Pult.
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -13,18 +13,20 @@ import '../showcontrol/ui/design_system/sc_typography.dart';
 import 'cue_editor.dart';
 import 'cue_text.dart';
 import 'fields.dart';
+import 'graph_editor.dart';
 import 'stage_link.dart';
 import 'stage_map.dart';
 import 'stage_menu.dart';
 
-enum Pane { go, sm, mix, cues, stage }
+enum Pane { go, sm, mix, cues, stage, graph }
 
 const _paneNames = {
   Pane.go: 'GO',
   Pane.sm: 'Inspizienz',
   Pane.mix: 'Mischer',
   Pane.cues: 'Cues',
-  Pane.stage: 'Bühne'
+  Pane.stage: 'Bühne',
+  Pane.graph: 'Graph'
 };
 
 class StageShell extends ConsumerStatefulWidget {
@@ -62,7 +64,7 @@ class _StageShellState extends ConsumerState<StageShell> {
   }
 
   /// Tastenkürzel am Bedienplatz wie im Browser-Pult: Leertaste GO · Esc Stopp, zweimal kurz
-  /// hintereinander = Alles aus · ↑↓ Zeiger (in GO und Cues) · 1–5 Ansicht.
+  /// hintereinander = Alles aus · ↑↓ Zeiger (in GO und Cues) · 1–6 Ansicht.
   /// Die Tasten zum Bearbeiten (Entf, Enter, Strg+Z/D) behandelt die Cue-Ansicht selbst.
   /// Abgefangen vor dem Fokusbaum: sonst drückte die Leertaste zusätzlich den Knopf mit Fokus.
   KeyEventResult _onKey(KeyEvent e) {
@@ -104,7 +106,8 @@ class _StageShellState extends ConsumerState<StageShell> {
       LogicalKeyboardKey.digit2,
       LogicalKeyboardKey.digit3,
       LogicalKeyboardKey.digit4,
-      LogicalKeyboardKey.digit5
+      LogicalKeyboardKey.digit5,
+      LogicalKeyboardKey.digit6
     ].indexOf(k);
     if (i >= 0 && first) {
       _setPane(Pane.values[i]);
@@ -166,6 +169,7 @@ class _StageShellState extends ConsumerState<StageShell> {
             Pane.mix => _MixPane(l),
             Pane.cues => CuePane(l),
             Pane.stage => StagePane(l),
+            Pane.graph => GraphPane(l),
           },
         ),
       ]),
@@ -180,7 +184,8 @@ class _StageShellState extends ConsumerState<StageShell> {
                 Pane.sm => Icons.list_alt,
                 Pane.mix => Icons.tune,
                 Pane.cues => Icons.edit_note,
-                Pane.stage => Icons.map_outlined
+                Pane.stage => Icons.map_outlined,
+                Pane.graph => Icons.account_tree_outlined
               }),
               label: _paneNames[p]!,
             ),
@@ -589,7 +594,11 @@ class _MixPane extends StatelessWidget {
           _Fader(
             key: Key('obj-${o.id}'),
             name: o.id,
-            sub: o.kind == 'mic' ? 'Mikroport' : o.srcName,
+            // Pegel aus dem Graphen: der Fader ist dann der Trim dazu
+            sub: (o.kind == 'mic' ? 'Mikroport' : o.srcName) +
+                (l.graph.linkInto('obj:${o.id}', 'gain') != null
+                    ? ' · Trim zum Graphen'
+                    : ''),
             value: o.gain,
             min: -60,
             max: 24,

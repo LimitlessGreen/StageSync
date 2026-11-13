@@ -391,3 +391,61 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Nicht geprüft: Bedienung von Hand in der echten App (nur Widget-Tests und Live-Test), Touch am Handy.
   - Noch nicht in der App: Gleiten beim Ziehen, Effekte (VST3), Lok und Big Ben im Inspektor, Raumhall/Szene,
     „Einrichten“, Klang hochladen. Weiter in 4e: Szene/Raumhall, dann Graph, Timeline.
+- 2026-11-13: **4e-5 Graph-Editor in der App, erster Teil** (Bedienung nach Blender; sechste Ansicht „Graph“, Taste 6):
+  - **Knotenkatalog im Kern** (`core/src/catalog.json`, `catalog.rs`): Knotenarten, Ein-/Ausgänge mit Vorgabe und
+    Bereich, feste Ziele (Klang, Mikroport, Hall, Lautsprecher diffus, Master; Regler der Klänge in Gruppen
+    Klang/Filter/Raum). Der Server liefert ihn unter `/catalog` aus. Einmalig aus `ui/js/nodes.js` erzeugt;
+    `nodes.js` liest ihn jetzt vom Server, die App ebenfalls – keine dritte Kopie. Tests im Kern: Ton-Knoten
+    passen zu `AG_KEYS`, jeder Steuer-Knoten des Katalogs wird gerechnet und liefert seine Ausgänge.
+  - **App** (`app/lib/stage/graph_editor.dart`, `graph_layout.dart`, `graph_fields.dart`, `catalog.dart`):
+    Knoten mit Feldern in den Anschlüssen (unverbunden: Zahlenfeld zum Ziehen, Umschalt = fein, Antippen =
+    eintippen; verbunden: nur Name, bei Klängen mit laufendem Wert), Auswahl/Schalter ohne Anschluss oben.
+    Klang-Knoten zeigen Ton, Position, Pegel, Auslösen; die übrigen Regler in einklappbaren Gruppen, verbundene
+    bleiben sichtbar. Ziele liegen nur im Graphen, wenn sie verbunden oder hineingelegt sind (`ui[<ziel>]`).
+    Verbinden: Ausgang auf Eingang (oder umgekehrt) ziehen, vom Eingang wegziehen löst, ins Leere ziehen öffnet
+    das Menü mit passenden Knoten und verbindet gleich. Ton-Eingänge addieren (länglicher Anschluss), Schleifen
+    und falsche Typen werden abgelehnt. Tasten: Umschalt+A hinzufügen (Suche, danach Greifen), G greifen,
+    X/Entf löschen (Ziele nur aus dem Graphen), Umschalt+D duplizieren, H einklappen, A/Alt+A Auswahl, M stumm,
+    Strg+Z / Strg+Umschalt+Z (Rückgängig je Bedienplatz, nur Graph-Dokument), Strg+Rechtsziehen schneidet
+    Verbindungen, Rahmenauswahl, Mausrad Zoom, mittlere Taste schieben, Pos1 alles zeigen, N Seitenleiste.
+    Touch: ein Finger schiebt, zwei zoomen. Seitenleiste (ab 900 px): Felder des gewählten Knotens bzw. der
+    Objekt-Inspektor der Bühne, Verbindung lösen per Knopf. Eingeklappt (`uc` am Knoten, `ui.fold` bei Zielen)
+    wird mit dem Dokument gespeichert; das Format von `/graph/set` ist sonst unverändert.
+  - `StageLink`: `catalog`/`loadCatalog`, Raumhall aus `/state/room`; `GraphDoc`: Ton-Verbindungen addieren,
+    `sndCycle`, `linksInto`, `addRaw`.
+  - Geprüft: `cargo test` grün, `flutter analyze --fatal-infos` sauber, `flutter test` 24 Tests grün (5 neu:
+    Felder, Verbinden/Lösen/Gruppen/Rückgängig, Hinzufügen/Löschen/Tasten, Ton-Summe und Schleife, Handy).
+    Am stageserver (eigene Ports, stumm): `/catalog`, Browser-Pult lädt ohne JS-Fehler und legt Knoten an;
+    Linux-App im unsichtbaren Bildschirm: Graph mit Hall-Send und Schwingung auf Pegel, Feld gezogen,
+    Verbindung mit der Maus gezogen, Umschalt+A mit Suche und Greifen, Rahmenauswahl, H.
+    Nicht geprüft: Touch am Handy, Strg+Rechtsziehen und G von Hand, Hören.
+  - Noch nicht: Plugin-Knoten (Effektkette zeigt nur „Plugins am Browser-Pult“), Kurven (Timeline), Rahmen zum
+    Gruppieren, Knoten stummschalten, Rückgängig über Bedienplätze hinweg.
+- 2026-11-13: **4e-6 Stimmen-Bündel, Ausgang „Bühne“, Fader als Trim** (Nutzer: beiden Empfehlungen gefolgt):
+  - **Fader als Trim** (`core/src/stage.rs`, `Obj::amp`, `master_amp`): Ist „Pegel“ eines Klangs oder des Masters
+    im Graphen verbunden, liefert der Graph den Wert und der Fader (`gain_db`, wie bisher in Szene und
+    `/state/objs`) kommt in dB dazu. Der Graph überschreibt den Fader nicht mehr; ohne Verbindung gilt der
+    Fader allein, Stumm bleibt stumm. App: verbundener Pegel zeigt „Trim …“, Inspektor und Mischer nennen den
+    Regler dann Trim.
+  - **Stimmen-Bündel** (`ag_build`): Auf einer Ton-Verbindung liegen Stimmen (Klänge mit Position) oder eine
+    Summe. Knoten aus `PER_VOICE` (bisher „Filter / Pegel“, im Katalog `"voices": true`) bekommen je Klang eine
+    eigene Instanz samt Bus in der Gruppe des Knotens; Regler gehen als `/n_set` an die Gruppe und wirken auf
+    alle Instanzen. Hall, Echo und Effektkette mischen wie bisher. Engine-Definitionen unverändert.
+  - **Ziel „Bühne“** (`stage`): jede ankommende Stimme wird an der Stelle ihres Klangs verräumlicht; eine Summe
+    wird dort abgewiesen (Hinweis im Protokoll, die App verbindet sie gar nicht erst). Gruppe = „Klänge →
+    Filter/Pegel → Bühne“, ein Abzweig in einen Hall ist der Gruppenhall.
+  - **Regel**: Ein Klang ohne Ton-Verbindung spielt direkt. Sobald sein Ton ab- oder eingehend verbunden ist,
+    liest sein Spatializer nur noch den Graph-Eingang (gilt jetzt auch für Mikroports). Szenen ohne `"v": 2` im
+    Graphen werden beim Laden ergänzt: Klang mit abgehendem, aber ohne eingehenden Ton bekommt eine Verbindung
+    zur Bühne (klingt wie vorher); gespeichert wird mit `"v": 2`.
+  - App: Bündel als Doppelader gezeichnet, Summe einfach; Klang mit verbundenem Ton ohne Weg zur Bühne zeigt
+    „nicht auf der Bühne“. Browser-Pult kennt das Ziel „Bühne“.
+  - Geprüft: `cargo test` grün (neu: Fader-Trim, Gruppe/Bühne/Send/Summe, Migration, Katalog gegen `PER_VOICE`),
+    `flutter analyze` sauber, `flutter test` 25 grün. Am echten scsynth (stumm, eigene Ports): Gruppe aus zwei
+    Klängen mit Schwingung auf dem Gruppen-Pegel, Abzweig in Hall, dritter Klang nur im Hall – keine
+    Engine-Fehler; Pult und Linux-App zeigen den Graphen. Nicht geprüft: Hören (Pegel, Knackser beim Umbau),
+    Mikroport durch einen Filter-Knoten mit echtem Eingang, CPU bei vielen Stimmen.
+  - Noch nicht: Gruppen-Fader im Mischer, Stumm je Gruppe, Rahmen; im Browser-Pult keine Sperre für
+    „Summe → Bühne“ (der Kern weist sie ab).
+  - **Als Nächstes**: VST3 mit echtem Plugin prüfen; dann ein Plugin je Knoten mit freigegebenen Reglern als
+    Anschlüssen und Schalter „auf die Summe / je Stimme“; Latenzausgleich und Sidechain ungeklärt.

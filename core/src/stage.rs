@@ -319,6 +319,16 @@ struct Obj {
     /// Ton-Eingang aus dem Ton-Graphen (Stereo-Bus); dann wird nur dieser verräumlicht
     ag_in: Option<i32>,
     fx: Chain,
+    /// Pegel aus dem Steuergraphen (dB), solange „Pegel“ verbunden ist. Der Fader (`gain_db`) kommt als Trim dazu.
+    graph_gain: Option<f64>,
+    graph_gain_seen: bool,
+}
+
+impl Obj {
+    /// Verstärkung am Spatializer: Fader plus Pegel aus dem Graphen, stumm = 0
+    fn amp(&self) -> f64 {
+        if self.mute { 0.0 } else { dbamp(self.gain_db + self.graph_gain.unwrap_or(0.0)) }
+    }
 }
 
 /// Wo eine Effektkette hängt
@@ -349,6 +359,29 @@ struct AgNode {
     last: HashMap<String, f64>,
     /// Effektkette (Typ „fxchain“)
     chain: Option<Chain>,
+    /// Knoten, die je Stimme rechnen (`PER_VOICE`): eigene Instanz je Klang – Klang-Kennung → (Bus, Synth)
+    voices: HashMap<String, (i32, i32)>,
+}
+
+/// Knotentypen, die jede Stimme einzeln bearbeiten (die Position des Klangs bleibt erhalten).
+/// Alle anderen Ton-Knoten mischen ihre Eingänge zu einer Stereo-Summe.
+pub const PER_VOICE: [&str; 1] = ["filter"];
+
+/// Signal auf einem Ton-Ausgang: Stimme eines Klangs (mit Position) oder eine Summe
+#[derive(Clone)]
+struct Stream {
+    voice: Option<String>,
+    bus: i32,
+    mono: f64,
+}
+
+fn ag_def(ty: &str) -> Option<&'static str> {
+    match ty {
+        "verb" => Some("agVerb"),
+        "echo" => Some("agEcho"),
+        "filter" => Some("agFilter"),
+        _ => None,
+    }
 }
 
 enum Job {
@@ -383,6 +416,9 @@ pub struct Stage {
     spk_mute: Vec<bool>,
     spk_test: Vec<f64>,
     pub master_db: f64,
+    /// Master-Pegel aus dem Steuergraphen (dB); der Master-Fader kommt als Trim dazu
+    master_graph: Option<f64>,
+    master_graph_seen: bool,
     mon_db: f64,
     mon_pos: P,
     current_scene: Option<String>,
@@ -465,6 +501,8 @@ impl Stage {
             spk_mute: vec![false; n],
             spk_test: vec![0.0; n],
             master_db: 0.0,
+            master_graph: None,
+            master_graph_seen: false,
             mon_db: -6.0,
             mon_pos: P::new(0.0, 15.0),
             current_scene: None,
@@ -638,7 +676,7 @@ impl Stage {
         self.s_new(now, "fdn", N_REV, 0, G_REV, &[("in", rev), ("out", atmos)]);
         self.s_new(now, "align", N_ALIGN, 1, G_REV, &[("in", atmos), ("spk", spk)]);
         self.s_new(now, "sub", N_SUB, 1, G_REV, &[("in", sub), ("spk", spk), ("freq", SUB_XOVER)]);
-        self.s_new(now, "master", N_MASTER, 1, G_REV, &[("spk", spk), ("gain", dbamp(self.master_db))]);
+        self.s_new(now, "master", N_MASTER, 1, G_REV, &[("spk", spk), ("gain", self.master_amp())]);
         self.s_new(now, "monitor", N_MON, 1, G_REV, &[("spk", spk), ("out", mon), ("gain", dbamp(self.mon_db))]);
         // Ton-Graph „out“: diffus auf die Hall-Lautsprecher
         self.diff_bus = self.alloc_bus();
@@ -936,7 +974,7 @@ impl Stage {
         let o = &mut self.objects[i];
         o.spat_def = def.clone();
         o.spat = node;
-        let gain = if o.mute { 0.0 } else { dbamp(o.gain_db) };
+        let gain = o.amp();
         let ctl = [("in", o.ag_in.unwrap_or(o.bus) as f64), ("spk", self.cfg.spk_bus as f64), ("revBus", self.rev_bus as f64),
                    ("subBus", self.sub_bus as f64), ("gain", gain), ("fade", fade)];
         self.s_new(t, &def, node, 0, G_SPAT, &ctl);
@@ -1013,7 +1051,7 @@ impl Stage {
             id: id.to_string(), kind, pos, bus, doppler: 1.0, src_def: src.to_string(), gain_db, mute: false, density,
             width, rev: 1.0, lpf: 20000.0, hpf: 20.0, pitch: 1.0, lfe: 1.0, smode: "synth".into(), stereo: false,
             mic_ch: ch, src: -1, spat: -1, spat_def: String::new(), lib: None, last_buf: None, mover: None, task: None,
-            loco: None, bigben: None, ag_in: None, fx: Chain::default(),
+            loco: None, bigben: None, ag_in: None, fx: Chain::default(), graph_gain: None, graph_gain_seen: false,
         };
         let node = self.node();
         o.src = node;
@@ -1137,14 +1175,14 @@ impl Stage {
             "gain" => {
                 self.objects[i].gain_db = a0;
                 if !self.objects[i].mute {
-                    let node = self.objects[i].spat;
-                    self.set(t, node, &[("gfade", a1.unwrap_or(0.3)), ("gain", dbamp(a0))]);
+                    let (node, g) = (self.objects[i].spat, self.objects[i].amp());
+                    self.set(t, node, &[("gfade", a1.unwrap_or(0.3)), ("gain", g)]);
                 }
             }
             "mute" => {
                 let o = &mut self.objects[i];
                 o.mute = a0 > 0.0;
-                let (node, g) = (o.spat, if o.mute { 0.0 } else { dbamp(o.gain_db) });
+                let (node, g) = (o.spat, o.amp());
                 self.set(t, node, &[("gfade", 0.1), ("gain", g)]);
             }
             "density" => {
@@ -1197,6 +1235,10 @@ impl Stage {
     }
 
     // ------------------------------------------------------------ Steuergraph
+    fn master_amp(&self) -> f64 {
+        dbamp((self.master_db + self.master_graph.unwrap_or(0.0)).clamp(-90.0, 6.0))
+    }
+
     /// 30-mal pro Sekunde: Steuergraph, Lok-Physik, kreisende Glocken
     fn control_tick(&mut self, t: f64) {
         if !(self.graph.is_empty() && !self.graph.playing) {
@@ -1206,6 +1248,19 @@ impl Stage {
             for (to, input, v) in vals {
                 self.graph_apply(&to, &input, v, t);
             }
+        }
+        // Pegel, die der Graph nicht mehr liefert (Verbindung gelöst, Graph geleert): zurück auf den Fader allein
+        for i in 0..self.objects.len() {
+            let o = &mut self.objects[i];
+            let seen = std::mem::take(&mut o.graph_gain_seen);
+            if !seen && o.graph_gain.take().is_some() {
+                let (node, g) = (o.spat, o.amp());
+                self.set(t, node, &[("gfade", 0.1), ("gain", g)]);
+            }
+        }
+        let seen = std::mem::take(&mut self.master_graph_seen);
+        if !seen && self.master_graph.take().is_some() {
+            self.set(t, N_MASTER, &[("gain", self.master_amp())]);
         }
         for i in 0..self.objects.len() {
             let o = &mut self.objects[i];
@@ -1472,10 +1527,19 @@ impl Stage {
                         self.fx_param(&h, q[1], q[2].parse().unwrap_or(usize::MAX), x.clamp(0.0, 1.0), true, t);
                     }
                 }
+                // Pegel: der Graph liefert den Wert, der Fader bleibt als Trim obendrauf (`Obj::amp`)
+                ("gain", V::N(x)) => {
+                    let o = &mut self.objects[i];
+                    o.graph_gain_seen = true;
+                    if o.graph_gain.map_or(true, |g| (g - x).abs() > 1e-4) {
+                        o.graph_gain = Some(x);
+                        let (node, g) = (o.spat, o.amp());
+                        self.set(t, node, &[("gfade", 0.1), ("gain", g)]);
+                    }
+                }
                 (k, V::N(x)) => {
                     let o = &self.objects[i];
                     let cur = match k {
-                        "gain" => o.gain_db,
                         "density" => o.density,
                         "width" => o.width,
                         "rev" => o.rev,
@@ -1505,8 +1569,9 @@ impl Stage {
             }
             if a.last.get(input) != Some(&x) {
                 a.last.insert(input.to_string(), x);
-                if let Some(node) = a.synth {
-                    self.set(t, node, &[(input, x)]);
+                if a.synth.is_some() {
+                    let grp = a.grp; // an die Gruppe: gilt für die Instanzen aller Stimmen
+                    self.set(t, grp, &[(input, x)]);
                 }
             }
         } else if to == "room" {
@@ -1515,9 +1580,10 @@ impl Stage {
             }
         } else if to == "master" && input == "gain" {
             if let V::N(x) = v {
-                if (self.master_db - x).abs() > 0.01 {
-                    self.master_db = x.clamp(-90.0, 6.0);
-                    self.set(t, N_MASTER, &[("gain", dbamp(self.master_db))]);
+                self.master_graph_seen = true;
+                if self.master_graph.map_or(true, |g| (g - x).abs() > 0.01) {
+                    self.master_graph = Some(x);
+                    self.set(t, N_MASTER, &[("gain", self.master_amp())]);
                 }
             }
         }
@@ -1926,19 +1992,14 @@ impl Stage {
                     let grp = self.node();
                     self.emit(t, osc::msg("/g_new", &[Arg::I(grp), Arg::I(1), Arg::I(G_AG)]));
                     let bus = self.alloc_bus();
-                    let mut a = AgNode { ty: ty.clone(), grp, bus, synth: None, last: HashMap::new(), chain: None };
+                    let mut a = AgNode { ty: ty.clone(), grp, bus, synth: None, last: HashMap::new(), chain: None,
+                                         voices: HashMap::new() };
                     if ty == "fxchain" {
                         let g = self.node();
                         self.emit(t, osc::msg("/g_new", &[Arg::I(g), Arg::I(1), Arg::I(grp)]));
                         a.chain = Some(Chain { fx: Vec::new(), grp: Some(g) });
                     }
-                    let def = match ty.as_str() {
-                        "verb" => Some("agVerb"),
-                        "echo" => Some("agEcho"),
-                        "filter" => Some("agFilter"),
-                        _ => None,
-                    };
-                    if let Some(def) = def {
+                    if let Some(def) = ag_def(ty) {
                         let mut ctl: Vec<(&str, f64)> = vec![("bus", bus as f64)];
                         for (k, d) in ag_keys(ty).unwrap() {
                             let v = p.get(*k).and_then(Value::as_f64).unwrap_or(*d);
@@ -1981,10 +2042,62 @@ impl Stage {
             self.emit(t, osc::msg("/g_tail", &[Arg::I(G_AG), Arg::I(g)]));
         }
         self.ag_nodes = keep;
-        // 3. Objekte mit verbundenem Ton-Eingang lesen ab jetzt ihren eigenen Eingangs-Bus
+        // 3. Was liegt auf jedem Ton-Ausgang? Ein Klang gibt seine Stimme ab; Knoten aus `PER_VOICE` reichen jede
+        //    Stimme einzeln weiter (eigene Instanz je Klang), alle anderen mischen zu einer Summe.
+        let links = self.ag_links.clone();
+        let mut outs: HashMap<String, Vec<Stream>> = HashMap::new();
+        for o in &self.objects {
+            let mono = if o.stereo || !o.fx.fx.is_empty() { 0.0 } else { 1.0 };
+            outs.insert(format!("obj:{}", o.id), vec![Stream { voice: Some(o.id.clone()), bus: o.bus, mono }]);
+        }
+        for id in &order {
+            let ins: Vec<Stream> = links.iter().filter(|l| &l.1 == id)
+                .flat_map(|l| outs.get(&l.0).cloned().unwrap_or_default()).collect();
+            let (ty, grp, bus) = { let a = &self.ag_nodes[id]; (a.ty.clone(), a.grp, a.bus) };
+            let mut out = Vec::new();
+            let mut want: Vec<String> = Vec::new();
+            if PER_VOICE.contains(&ty.as_str()) {
+                want = ins.iter().filter_map(|s| s.voice.clone()).collect();
+                want.sort();
+                want.dedup();
+                if ins.iter().any(|s| s.voice.is_none()) {
+                    out.push(Stream { voice: None, bus, mono: 0.0 });
+                }
+            } else {
+                out.push(Stream { voice: None, bus, mono: 0.0 });
+            }
+            let have: Vec<String> = self.ag_nodes[id].voices.keys().cloned().collect();
+            for v in have {
+                if !want.contains(&v) {
+                    let (b, n) = self.ag_nodes.get_mut(id).unwrap().voices.remove(&v).unwrap();
+                    self.later(t + 0.1, Job::Send(osc::msg("/n_free", &[Arg::I(n)])));
+                    self.later(t + 0.1, Job::FreeBus(b));
+                }
+            }
+            for v in want {
+                let b = match self.ag_nodes[id].voices.get(&v) {
+                    Some(x) => x.0,
+                    None => {
+                        let b = self.alloc_bus();
+                        let n = self.node();
+                        let mut ctl: Vec<(String, f64)> = vec![("bus".into(), b as f64)];
+                        ctl.extend(self.ag_nodes[id].last.iter().map(|(k, x)| (k.clone(), *x)));
+                        let ctl: Vec<(&str, f64)> = ctl.iter().map(|(k, x)| (k.as_str(), *x)).collect();
+                        self.s_new(t, ag_def(&ty).unwrap(), n, 1, grp, &ctl);
+                        self.ag_nodes.get_mut(id).unwrap().voices.insert(v.clone(), (b, n));
+                        b
+                    }
+                };
+                out.push(Stream { voice: Some(v), bus: b, mono: 0.0 });
+            }
+            outs.insert(id.clone(), out);
+        }
+        // 4. Klänge, deren Ton verbunden ist (ab- oder eingehend), werden nur noch aus dem Graphen verräumlicht:
+        //    sie lesen ihren Eingangs-Bus. Ohne Ton-Verbindung spielt ein Klang wie immer direkt.
         for i in 0..self.objects.len() {
             let target = format!("obj:{}", self.objects[i].id);
-            let need = self.objects[i].kind != Kind::Mic && self.ag_links.iter().any(|l| l.1 == target);
+            let need = links.iter().any(|l| l.0 == target)
+                || (self.objects[i].kind != Kind::Mic && links.iter().any(|l| l.1 == target));
             let has = self.objects[i].ag_in;
             if need && has.is_none() {
                 let b = self.alloc_bus();
@@ -2000,37 +2113,73 @@ impl Stage {
                 }
             }
         }
-        // 4. Verbindungen neu (kurz überblendet)
+        // 5. Verbindungen neu (kurz überblendet)
         for p in std::mem::take(&mut self.ag_patches) {
             self.set(t, p, &[("gate", 0.0)]);
         }
-        for (from, to) in self.ag_links.clone() {
-            let src = if let Some(id) = from.strip_prefix("obj:") {
-                self.idx(id).map(|i| {
-                    let o = &self.objects[i];
-                    (o.bus, if o.stereo || !o.fx.fx.is_empty() { 0.0 } else { 1.0 })
-                })
-            } else {
-                self.ag_nodes.get(&from).map(|a| (a.bus, 0.0))
-            };
-            let (dst, def, grp, act) = if let Some(id) = to.strip_prefix("obj:") {
-                (self.idx(id).and_then(|i| self.objects[i].ag_in), "agPatch", G_AGOUT, 1)
-            } else if to == "room" {
-                (Some(self.rev_bus), "agPatchMono", G_AGOUT, 1)
-            } else if to == "out" {
-                (Some(self.diff_bus), "agPatch", G_AGOUT, 1)
-            } else {
-                match self.ag_nodes.get(&to) {
-                    Some(a) => (Some(a.bus), "agPatch", a.grp, 0),
-                    None => (None, "", 0, 0),
+        let mut lost = false;
+        for (from, to) in links {
+            for s in outs.get(&from).cloned().unwrap_or_default() {
+                let (dst, def, grp, act) = if let Some(id) = to.strip_prefix("obj:") {
+                    (self.idx(id).and_then(|i| self.objects[i].ag_in), "agPatch", G_AGOUT, 1)
+                } else if to == "stage" {
+                    // „Bühne“: jede Stimme an die Stelle ihres Klangs; eine Summe hat keine Position
+                    match &s.voice {
+                        Some(v) => (self.idx(v).and_then(|i| self.objects[i].ag_in), "agPatch", G_AGOUT, 1),
+                        None => {
+                            lost = true;
+                            (None, "", 0, 0)
+                        }
+                    }
+                } else if to == "room" {
+                    (Some(self.rev_bus), "agPatchMono", G_AGOUT, 1)
+                } else if to == "out" {
+                    (Some(self.diff_bus), "agPatch", G_AGOUT, 1)
+                } else {
+                    match self.ag_nodes.get(&to) {
+                        Some(a) => {
+                            let bus = match &s.voice {
+                                Some(v) if PER_VOICE.contains(&a.ty.as_str()) => a.voices.get(v).map(|x| x.0),
+                                _ => Some(a.bus),
+                            };
+                            (bus, "agPatch", a.grp, 0)
+                        }
+                        None => (None, "", 0, 0),
+                    }
+                };
+                if let Some(db) = dst {
+                    let n = self.node();
+                    self.s_new(t, def, n, act, grp, &[("in", s.bus as f64), ("out", db as f64), ("mono", s.mono)]);
+                    self.ag_patches.push(n);
                 }
-            };
-            if let (Some((sb, mono)), Some(db)) = (src, dst) {
-                let n = self.node();
-                self.s_new(t, def, n, act, grp, &[("in", sb as f64), ("out", db as f64), ("mono", mono)]);
-                self.ag_patches.push(n);
             }
         }
+        if lost {
+            self.warn("Graph: eine Summe (Hall, Echo, Effekte) hat keine Position – an „Bühne“ kommen nur Klänge an. \
+                       Summe in „Lautsprecher diffus“, den Raumhall oder den Ton-Eingang eines Klangs leiten.".into());
+        }
+    }
+
+    /// Ältere Szenen (Graph ohne `"v": 2`): dort spielte ein Klang trotz abgehender Ton-Verbindung weiter direkt.
+    /// Damit sie gleich klingen, bekommt jeder solche Klang eine Verbindung zur „Bühne“.
+    fn graph_migrate(doc: &mut Value) {
+        if !doc.is_object() || doc["v"].as_i64().unwrap_or(1) >= 2 {
+            return;
+        }
+        let snd: Vec<(String, String)> = doc["links"].as_array().map(|a| a.iter()
+            .filter(|l| l["to"][1].as_str() == Some("snd"))
+            .filter_map(|l| Some((l["from"][0].as_str()?.to_string(), l["to"][0].as_str()?.to_string())))
+            .collect()).unwrap_or_default();
+        let mut add: Vec<String> = snd.iter().map(|l| l.0.clone())
+            .filter(|f| f.starts_with("obj:") && !snd.iter().any(|l| &l.1 == f)).collect();
+        add.sort();
+        add.dedup();
+        if let Some(links) = doc["links"].as_array_mut() {
+            for f in add {
+                links.push(json!({"from": [f, "snd"], "to": ["stage", "snd"]}));
+            }
+        }
+        doc["v"] = json!(2);
     }
 
     fn ag_free(&mut self, a: AgNode, t: f64) {
@@ -2040,6 +2189,9 @@ impl Stage {
         // erst nach dem Ausblenden der Verbindungen freigeben
         self.later(t + 0.1, Job::Send(osc::msg("/n_free", &[Arg::I(a.grp)])));
         self.later(t + 0.1, Job::FreeBus(a.bus));
+        for (_, (b, _)) in a.voices {
+            self.later(t + 0.1, Job::FreeBus(b));
+        }
     }
 
     // ------------------------------------------------------------ Szenen
@@ -2085,9 +2237,14 @@ impl Stage {
                 ag_fx.insert(id.clone(), c.data(&format!("ag:{id}"), fx_dir));
             }
         }
+        // Stand des Graphen: ab Fassung 2 spielt ein Klang mit verbundenem Ton nur noch über den Graphen
+        let mut graph = self.graph.doc().clone();
+        if graph.is_object() {
+            graph["v"] = json!(2);
+        }
         json!({"room": self.room_name, "roomParams": rp,
                "roomFx": self.room_fx.data("room", fx_dir),
-               "graph": self.graph.doc(), "agFx": ag_fx, "objects": objs})
+               "graph": graph, "agFx": ag_fx, "objects": objs})
     }
 
     pub fn apply_scene(&mut self, json: &str, fade: f64, t: f64) -> Result<(), String> {
@@ -2114,7 +2271,11 @@ impl Stage {
         if let Some(rf) = j.get("roomFx") {
             self.fx_restore(&Holder::Room, rf, t);
         }
-        self.graph.set(j.get("graph").cloned(), ""); // Ton-Graph folgt in ag_update, wenn die Objekte stehen
+        let mut gdoc = j.get("graph").cloned();
+        if let Some(d) = gdoc.as_mut() {
+            Self::graph_migrate(d);
+        }
+        self.graph.set(gdoc, ""); // Ton-Graph folgt in ag_update, wenn die Objekte stehen
         self.ag_fx_pending = Some(j.get("agFx").cloned().unwrap_or(Value::Null));
         let mut bells: Vec<(String, Value)> = Vec::new();
         for d in j.get("objects").and_then(Value::as_array).cloned().unwrap_or_default() {
@@ -2224,7 +2385,7 @@ impl Stage {
         self.spk_apply(t);
         if full {
             self.master_db = j.get("master").and_then(Value::as_f64).unwrap_or(0.0);
-            self.set(t, N_MASTER, &[("gain", dbamp(self.master_db))]);
+            self.set(t, N_MASTER, &[("gain", self.master_amp())]);
             self.apply_scene(json, 1.5, t)?;
             self.current_scene = j.get("scene").and_then(Value::as_str).map(String::from);
             self.ag_update(t);
@@ -2423,7 +2584,7 @@ impl Stage {
             }
             ["master", "gain"] => {
                 self.master_db = num(0).unwrap_or(0.0);
-                self.set(now, N_MASTER, &[("gain", dbamp(self.master_db))]);
+                self.set(now, N_MASTER, &[("gain", self.master_amp())]);
             }
             ["monitor", "pos"] => self.set_monitor(P::new(num(0).unwrap_or(0.0), num(1).unwrap_or(0.0)), now),
             ["monitor", "gain"] => {

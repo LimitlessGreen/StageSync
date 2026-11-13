@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'catalog.dart';
 import 'motion.dart';
 
 /// Ein Klangobjekt aus `/state/objs` (17 Felder je Objekt).
@@ -156,6 +157,24 @@ class StageLink extends ChangeNotifier {
       _graphTimer = Timer(const Duration(milliseconds: 60), push);
     }
   }
+
+  /// Knotenkatalog des Graphen (`/catalog`); null, solange er nicht geladen ist
+  Catalog? catalog;
+
+  Future<void> loadCatalog() async {
+    try {
+      final r = await http
+          .get(Uri.parse('http://$host/catalog'))
+          .timeout(const Duration(seconds: 3));
+      if (r.statusCode != 200) return;
+      catalog = Catalog.parse(utf8.decode(r.bodyBytes));
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Raumhall der Szene aus `/state/room`: Name des Presets und die Werte (t60, size, damp, pre, amp)
+  String roomName = '';
+  Map<String, double> roomP = const {};
 
   StageObj? obj(String id) {
     for (final o in objs) {
@@ -518,6 +537,18 @@ class StageLink extends ChangeNotifier {
         }
         _graphReady = true;
         driven = graph.driven;
+        return true;
+      case '/state/room':
+        try {
+          final m = jsonDecode(a[0] as String) as Map<String, dynamic>;
+          roomName = '${m['name'] ?? ''}';
+          roomP = {
+            for (final e in ((m['p'] as Map?) ?? const {}).entries)
+              '${e.key}': _d(e.value)
+          };
+        } catch (_) {
+          return false;
+        }
         return true;
       case '/meters':
         meters = a.map(_d).toList();

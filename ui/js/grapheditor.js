@@ -4,7 +4,7 @@
 // „Ton → Raumhall“ oder „Lautsprecher diffus“. Ausgang auf Eingang ziehen = verbinden. Unverbundene Eingänge zeigen ihren Wert.
 import { S, $, $$, h, on, esc, select, popover, clamp, objColor, srcName } from './core.js';
 import { G, node, addNode, removeNode, link, removeLink, sndCycle, linkInto, commit, setBusy, tgt } from './graphdoc.js';
-import { NODES, CATS, OBJ_SOCKS, ROOM_SOCKS, MASTER_SOCKS, OUT_SOCKS, OBJ_OUTS } from './nodes.js';
+import { NODES, CATS, OBJ_SOCKS, ROOM_SOCKS, MASTER_SOCKS, OUT_SOCKS, STAGE_SOCKS, OBJ_OUTS } from './nodes.js';
 
 const viewEl = $('#graphView'), layer = $('#gnodes'), svg = $('#glinks'), NS = 'http://www.w3.org/2000/svg';
 const T = {x: 40, y: 30, k: 1};
@@ -25,6 +25,7 @@ function targets() {
     if (o.kind === 'mic') list.push({id: tgt(o.id), title: o.id, sub: 'Mikroport', socks: [['gain', 'num', 'Pegel dB']], outs: OBJ_OUTS, cls: 'obj', col: objColor(o), sel: {kind: 'obj', id: o.id}});
     else list.push({id: tgt(o.id), title: o.id, sub: srcName(o.src), socks: OBJ_SOCKS.concat(fxSocks(tgt(o.id))), outs: OBJ_OUTS, cls: 'obj', col: objColor(o), sel: {kind: 'obj', id: o.id}});
   }
+  list.push({id: 'stage', title: 'Bühne', sub: 'Klänge an ihrer Position', socks: STAGE_SOCKS, outs: [], cls: 'fix'});
   list.push({id: 'room', title: 'Hall', sub: S.room.name, socks: ROOM_SOCKS, outs: [], cls: 'fix'});
   list.push({id: 'out', title: 'Lautsprecher diffus', sub: 'Hall-LS', socks: OUT_SOCKS, outs: [], cls: 'fix'});
   list.push({id: 'master', title: 'Master', sub: '', socks: MASTER_SOCKS, outs: [], cls: 'fix'});
