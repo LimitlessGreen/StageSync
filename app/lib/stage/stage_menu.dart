@@ -1,0 +1,313 @@
+// Menü der Rollen-Ansichten: Shows verwalten (öffnen, neu, Kopie, löschen), weiteres Gerät per QR-Code verbinden, trennen.
+import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+import '../showcontrol/ui/design_system/sc_colors.dart';
+import 'settings_screen.dart';
+import 'stage_link.dart';
+
+enum _Item { shows, settings, phone, disconnect }
+
+class StageMenu extends StatelessWidget {
+  final StageLink l;
+  const StageMenu(this.l, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<_Item>(
+      key: const Key('menu'),
+      tooltip: 'Menü',
+      onSelected: (i) {
+        switch (i) {
+          case _Item.shows:
+            showDialog<void>(context: context, builder: (_) => ShowPicker(l));
+          case _Item.settings:
+            Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => SettingsScreen(l)));
+          case _Item.phone:
+            showDialog<void>(context: context, builder: (_) => PhoneLink(l));
+          case _Item.disconnect:
+            l.disconnect();
+        }
+      },
+      itemBuilder: (_) => [
+        PopupMenuItem(
+            value: _Item.shows,
+            // der Backup-Rechner im Mitlauf bekommt die Show vom Hauptrechner
+            enabled: l.connected && !l.standby,
+            child: const _Entry(Icons.folder_open, 'Shows …')),
+        const PopupMenuItem(
+            value: _Item.settings,
+            child: _Entry(Icons.settings, 'Einstellungen …')),
+        const PopupMenuItem(
+            value: _Item.phone,
+            child: _Entry(Icons.qr_code_2, 'Handy verbinden …')),
+        const PopupMenuItem(
+            value: _Item.disconnect, child: _Entry(Icons.link_off, 'Trennen')),
+      ],
+    );
+  }
+}
+
+class _Entry extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _Entry(this.icon, this.text);
+  @override
+  Widget build(BuildContext context) =>
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 20, color: ScColors.textSecondary),
+        const SizedBox(width: 12),
+        Flexible(child: Text(text, overflow: TextOverflow.ellipsis)),
+      ]);
+}
+
+/// Shows auf dem Server: öffnen, neu anlegen, als Kopie sichern, löschen.
+/// Öffnen, Neu und Kopie stoppen laufende Cues – dann wird nachgefragt.
+class ShowPicker extends StatefulWidget {
+  final StageLink l;
+  const ShowPicker(this.l, {super.key});
+  @override
+  State<ShowPicker> createState() => _ShowPickerState();
+}
+
+class _ShowPickerState extends State<ShowPicker> {
+  final _name = TextEditingController();
+  String? _error;
+
+  StageLink get l => widget.l;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: l,
+      builder: (context, _) {
+        final current = l.doc?['name']?.toString() ?? '';
+        return AlertDialog(
+          title: const Text('Shows'),
+          contentPadding: const EdgeInsets.fromLTRB(0, 12, 0, 0),
+          content: SizedBox(
+            width: 360,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(
+                child: ListView(shrinkWrap: true, children: [
+                  if (l.shows.isEmpty)
+                    const Padding(
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+                        child: Text('Keine Shows auf dem Server.')),
+                  for (final n in l.shows)
+                    ListTile(
+                      key: Key('show:$n'),
+                      contentPadding:
+                          const EdgeInsets.only(left: 24, right: 12),
+                      leading: Icon(
+                          n == current
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_off,
+                          color: n == current
+                              ? ScColors.active
+                              : ScColors.textDim),
+                      title: Text(n),
+                      subtitle: n == current ? const Text('geöffnet') : null,
+                      trailing: n == current
+                          ? null
+                          : IconButton(
+                              key: Key('del:$n'),
+                              tooltip: 'Show löschen',
+                              icon: const Icon(Icons.delete_outline, size: 20),
+                              onPressed: () => _delete(n)),
+                      onTap: n == current
+                          ? null
+                          : () => _switch(
+                              '„$n“ öffnen?', 'Öffnen', () => l.openShow(n)),
+                    ),
+                ]),
+              ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          key: const Key('showName'),
+                          controller: _name,
+                          decoration: InputDecoration(
+                              isDense: true,
+                              labelText: 'Name für Neu / Kopie',
+                              errorText: _error,
+                              errorMaxLines: 2),
+                          onChanged: (_) {
+                            if (_error != null) setState(() => _error = null);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Tooltip(
+                        message: 'Leere Show anlegen und öffnen',
+                        child: OutlinedButton(
+                            key: const Key('showNew'),
+                            onPressed: () => _create(copy: false),
+                            child: const Text('Neu')),
+                      ),
+                      const SizedBox(width: 6),
+                      Tooltip(
+                        message: '„$current“ unter dem neuen Namen sichern',
+                        child: OutlinedButton(
+                            key: const Key('showCopy'),
+                            onPressed: () => _create(copy: true),
+                            child: const Text('Kopie')),
+                      ),
+                    ]),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Schließen')),
+          ],
+        );
+      },
+    );
+  }
+
+  void _create({required bool copy}) {
+    final n = _name.text.trim();
+    final err = StageLink.showNameError(n) ??
+        (l.shows.contains(n) ? 'Diese Show gibt es schon' : null);
+    if (err != null) {
+      setState(() => _error = err);
+      return;
+    }
+    _switch(copy ? 'Kopie „$n“ anlegen?' : 'Neue Show „$n“ anlegen?', 'Anlegen',
+        () => copy ? l.copyShow(n) : l.newShow(n));
+  }
+
+  /// Zu einer anderen Show wechseln; laufen Cues, erst nachfragen. Schließt danach den Dialog.
+  Future<void> _switch(String title, String yes, VoidCallback run) async {
+    if (l.active.isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(title),
+          content: const Text(
+              'Es laufen noch Cues. Beim Wechsel der Show werden sie gestoppt.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: const Text('Abbrechen')),
+            FilledButton(
+                onPressed: () => Navigator.pop(c, true), child: Text(yes)),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    run();
+    if (mounted) Navigator.pop(context);
+  }
+
+  Future<void> _delete(String name) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Show „$name“ löschen?'),
+        content: const Text(
+            'Die Datei wird auf dem Show-Rechner gelöscht. Das lässt sich nicht zurücknehmen.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Abbrechen')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: ScColors.error),
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Löschen')),
+        ],
+      ),
+    );
+    if (ok == true) l.deleteShow(name);
+  }
+}
+
+/// QR-Code mit Adresse (und PIN) dieses Servers für die Handy-App.
+class PhoneLink extends StatefulWidget {
+  final StageLink l;
+  const PhoneLink(this.l, {super.key});
+  @override
+  State<PhoneLink> createState() => _PhoneLinkState();
+}
+
+class _PhoneLinkState extends State<PhoneLink> {
+  int _i = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = widget.l;
+    final links = l.phoneLinks;
+    if (links.isEmpty) {
+      return AlertDialog(
+        title: const Text('Handy verbinden'),
+        content: const Text(
+            'Der Server ist nur auf dem Show-Rechner selbst erreichbar.\n\n'
+            'Für andere Geräte den Server mit Netz-Freigabe und PIN starten:\n'
+            'PULT_HOST=0.0.0.0 PULT_PIN=… stageserver'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Schließen')),
+        ],
+      );
+    }
+    final i = _i.clamp(0, links.length - 1);
+    return AlertDialog(
+      title: const Text('Handy verbinden'),
+      content: SizedBox(
+        width: 280,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            color: Colors.white,
+            padding: const EdgeInsets.all(10),
+            child: QrImageView(
+                key: const Key('qr'), data: links[i], size: 240, gapless: true),
+          ),
+          const SizedBox(height: 12),
+          Text(
+              '${l.serverName.isEmpty ? '' : '${l.serverName} · '}${l.addrs[i]}:${l.httpPort}',
+              textAlign: TextAlign.center),
+          const SizedBox(height: 4),
+          Text(
+              l.pin.isEmpty
+                  ? 'In der App auf „QR-Code scannen“ tippen.'
+                  : 'In der App auf „QR-Code scannen“ tippen. Der Code enthält die PIN.',
+              textAlign: TextAlign.center,
+              style:
+                  const TextStyle(color: ScColors.textSecondary, fontSize: 12)),
+          if (links.length > 1) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 6, children: [
+              for (var k = 0; k < links.length; k++)
+                ChoiceChip(
+                    label: Text(l.addrs[k]),
+                    selected: k == i,
+                    onSelected: (_) => setState(() => _i = k)),
+            ]),
+          ],
+        ]),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Schließen')),
+      ],
+    );
+  }
+}

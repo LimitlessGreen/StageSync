@@ -4,6 +4,7 @@
 //!               [--cmd-port 57150] [--synth-port 57140] [--scene <name>]
 //!   Umgebung: SC80_HTTP_PORT (8080), SC80_WS_PORT (8765), PULT_HOST (127.0.0.1), PULT_PIN
 //!             SC80_TRACKING (andere Datei statt config/tracking.json)
+//!             SC80_MDNS=0 (im Netz nicht als `_stagesync._tcp` ankündigen)
 //!             Backup-Rechner: SHOW_ROLE=backup SHOW_PRIMARY=<Hauptrechner>[:8765] [SHOW_TAKEOVER=2.5]
 //!
 //! Show-Ein-/Ausgänge: OSC-Fernsteuerung, MIDI, MSC, MTC (`showio.rs`), PSN-Tracking (`psn.rs`), Backup (`mirror.rs`).
@@ -20,6 +21,7 @@
 //! Daten des Wirts unter `<data>` (Vorgabe `<root>/kerndata`): state/autosave.json, state/fx/, state/plugins.ini,
 //! seq/<name>.json, shows/show.json, rec/. Endet scsynth, startet der Wirt es neu und spielt die Sicherung ein.
 
+mod find;
 mod mirror;
 mod net;
 mod psn;
@@ -362,6 +364,13 @@ impl Host {
         }
         let net = Net::start(NetCfg { root: opt.root.clone(), host: opt.host.clone(), http_port: opt.http_port,
                                       ws_port: opt.ws_port, pin: opt.pin.clone() })?;
+        if opt.host != "127.0.0.1" && env::var("SC80_MDNS").map(|v| v != "0").unwrap_or(true) {
+            match find::announce(opt.http_port, opt.ws_port, !opt.pin.is_empty(), opt.backup) {
+                // läuft in eigenen Threads weiter, bis der Server endet
+                Ok(d) => std::mem::forget(d),
+                Err(e) => log("warn", &format!("mDNS: {e}")),
+            }
+        }
         // SC80_WIRE=0: nichts verkabeln (stumm testen, Verkabelung von Hand)
         if opt.audio == "pw" && env::var("SC80_WIRE").map(|v| v != "0").unwrap_or(true) {
             let root = opt.root.clone();
@@ -772,6 +781,9 @@ impl Host {
                 self.desk.open_show("{}", name, now)?;
             }
             "saveas" => {
+                if file.exists() {
+                    return Err("Diese Show gibt es schon".into());
+                }
                 self.save_show();
                 self.desk.runner.doc["name"] = json!(name);
                 self.save_show();

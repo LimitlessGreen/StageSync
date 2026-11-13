@@ -1,5 +1,5 @@
-// Rollen-Ansichten am Rust-Server: GO-Fernbedienung · Inspizienz (nur lesen) · Mischer.
-// Gegenstück zu ui/remote.html; bearbeitet wird vorerst am Browser-Pult.
+// Rollen-Ansichten am Rust-Server: GO-Fernbedienung · Inspizienz (nur lesen) · Mischer · Cues bearbeiten · Bühne.
+// Gegenstück zu ui/remote.html; Graph und Timeline bearbeitet man vorerst am Browser-Pult.
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -10,12 +10,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../showcontrol/ui/design_system/primitives/sc_button.dart';
 import '../showcontrol/ui/design_system/sc_colors.dart';
 import '../showcontrol/ui/design_system/sc_typography.dart';
+import 'cue_editor.dart';
 import 'cue_text.dart';
+import 'fields.dart';
 import 'stage_link.dart';
+import 'stage_map.dart';
+import 'stage_menu.dart';
 
-enum Pane { go, sm, mix }
+enum Pane { go, sm, mix, cues, stage }
 
-const _paneNames = {Pane.go: 'GO', Pane.sm: 'Inspizienz', Pane.mix: 'Mischer'};
+const _paneNames = {
+  Pane.go: 'GO',
+  Pane.sm: 'Inspizienz',
+  Pane.mix: 'Mischer',
+  Pane.cues: 'Cues',
+  Pane.stage: 'Bühne'
+};
 
 class StageShell extends ConsumerStatefulWidget {
   const StageShell({super.key});
@@ -27,6 +37,7 @@ class _StageShellState extends ConsumerState<StageShell> {
   Pane pane = Pane.go;
   Timer? _tick;
   StreamSubscription? _logSub;
+  DateTime _escAt = DateTime(0);
 
   @override
   void initState() {
@@ -36,8 +47,9 @@ class _StageShellState extends ConsumerState<StageShell> {
         const Duration(milliseconds: 200), (_) => setState(() {}));
     SharedPreferences.getInstance().then((p) {
       final i = p.getInt('stage_pane');
-      if (i != null && i < Pane.values.length && mounted)
+      if (i != null && i < Pane.values.length && mounted) {
         setState(() => pane = Pane.values[i]);
+      }
     });
     _logSub = ref.read(stageLinkProvider).log.listen((e) {
       if (e.$1 == 'info' || !mounted) return;
@@ -46,10 +58,64 @@ class _StageShellState extends ConsumerState<StageShell> {
         backgroundColor: e.$1 == 'err' ? ScColors.error : ScColors.surface2,
       ));
     });
+    FocusManager.instance.addEarlyKeyEventHandler(_onKey);
+  }
+
+  /// Tastenkürzel am Bedienplatz wie im Browser-Pult: Leertaste GO · Esc Stopp, zweimal kurz
+  /// hintereinander = Alles aus · ↑↓ Zeiger (in GO und Cues) · 1–5 Ansicht.
+  /// Die Tasten zum Bearbeiten (Entf, Enter, Strg+Z/D) behandelt die Cue-Ansicht selbst.
+  /// Abgefangen vor dem Fokusbaum: sonst drückte die Leertaste zusätzlich den Knopf mit Fokus.
+  KeyEventResult _onKey(KeyEvent e) {
+    if (e is KeyUpEvent || !mounted || !keysFree(context)) {
+      return KeyEventResult.ignored;
+    }
+    final hw = HardwareKeyboard.instance;
+    if (hw.isControlPressed || hw.isMetaPressed || hw.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    final l = ref.read(stageLinkProvider);
+    final k = e.logicalKey;
+    final first =
+        e is KeyDownEvent; // gehaltene Taste löst GO und Stopp nicht erneut aus
+    final list = pane == Pane.go || pane == Pane.cues;
+    if (k == LogicalKeyboardKey.space && list) {
+      if (first && !l.standby && l.cue(l.playhead) != null) l.send('/show/go');
+      return KeyEventResult
+          .handled; // auch geschluckt, damit die Leertaste keinen Knopf mit Fokus drückt
+    }
+    if (k == LogicalKeyboardKey.escape && list) {
+      if (!first) return KeyEventResult.handled;
+      final now = DateTime.now();
+      final twice = now.difference(_escAt) < const Duration(milliseconds: 600);
+      l.send(twice ? '/show/panic' : '/show/stop');
+      _escAt = twice ? DateTime(0) : now;
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowDown && list) {
+      l.send('/show/next');
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowUp && list) {
+      l.send('/show/prev');
+      return KeyEventResult.handled;
+    }
+    final i = const [
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.digit4,
+      LogicalKeyboardKey.digit5
+    ].indexOf(k);
+    if (i >= 0 && first) {
+      _setPane(Pane.values[i]);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_onKey);
     _tick?.cancel();
     _logSub?.cancel();
     super.dispose();
@@ -88,11 +154,7 @@ class _StageShellState extends ConsumerState<StageShell> {
                   fontFeatures: [FontFeature.tabularFigures()])),
         ]),
         actions: [
-          IconButton(
-            tooltip: 'Trennen',
-            icon: const Icon(Icons.link_off),
-            onPressed: () => ref.read(stageLinkProvider).disconnect(),
-          ),
+          StageMenu(l),
         ],
       ),
       body: Column(children: [
@@ -102,6 +164,8 @@ class _StageShellState extends ConsumerState<StageShell> {
             Pane.go => _GoPane(l),
             Pane.sm => _SmPane(l),
             Pane.mix => _MixPane(l),
+            Pane.cues => CuePane(l),
+            Pane.stage => StagePane(l),
           },
         ),
       ]),
@@ -114,7 +178,9 @@ class _StageShellState extends ConsumerState<StageShell> {
               icon: Icon(switch (p) {
                 Pane.go => Icons.play_arrow,
                 Pane.sm => Icons.list_alt,
-                Pane.mix => Icons.tune
+                Pane.mix => Icons.tune,
+                Pane.cues => Icons.edit_note,
+                Pane.stage => Icons.map_outlined
               }),
               label: _paneNames[p]!,
             ),

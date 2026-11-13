@@ -16,9 +16,10 @@ dependencies:
   http: ^1.2.0
   shared_preferences: ^2.3.2
   meta: ^1.16.0
-  # Server im Netz finden (mDNS) und per QR verbinden – kommen in 4c
+  # Server im Netz finden (mDNS) und per QR verbinden
   multicast_dns: ^0.3.3
   mobile_scanner: ^7.2.0
+  qr_flutter: ^4.1.0
   wakelock_plus: ^1.5.2
 
   material_ui: any

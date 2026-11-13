@@ -780,6 +780,19 @@ impl Runner {
                 self.undo_last();
                 Ok(())
             }
+            // Probe eines Ziels aus den Einstellungen: MA3-Kommandozeile, ohne einen Cue anzulegen
+            "/show/patchtest" => {
+                let (pid, cmd) = (text(args.first()), text(args.get(1)));
+                if cmd.trim().is_empty() {
+                    Err("MA3-Befehl ist leer".to_string())
+                } else {
+                    self.patch(&pid).map(|(host, port, prefix)| {
+                        let addr = if prefix.is_empty() { "/cmd".to_string() } else { format!("/{prefix}/cmd") };
+                        self.log(format!("Probe gesendet an {host}:{port}: {addr} \"{cmd}\""), "info");
+                        self.push(Out::Osc { host, port, addr, args: vec![Val::S(cmd)] });
+                    })
+                }
+            }
             other => Err(format!("unbekannter Befehl {other}")),
         };
         if let Err(e) = res {

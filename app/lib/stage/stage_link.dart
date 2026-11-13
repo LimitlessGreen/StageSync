@@ -14,17 +14,56 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 class StageObj {
   final String id, src, kind, mode;
   final double x, y, gain, density;
-  final bool mute;
+  final bool mute, trig;
+  final double width, rev, lpf, hpf, pitch, lfe, doppler;
   const StageObj(this.id, this.src, this.kind, this.mode, this.x, this.y,
-      this.gain, this.density, this.mute);
+      this.gain, this.density, this.mute,
+      {this.trig = false,
+      this.width = 0,
+      this.rev = 1,
+      this.lpf = 20000,
+      this.hpf = 20,
+      this.pitch = 1,
+      this.lfe = 0,
+      this.doppler = 0});
+
+  bool get isMic => kind == 'mic';
 
   /// Befehlspfad wie im Browser-Pult: Mikroports unter `/mic/<n>`, sonst `/obj/<id>`
-  String get path => kind == 'mic' ? '/mic/${id.substring(3)}' : '/obj/$id';
+  String get path => isMic ? '/mic/${id.substring(3)}' : '/obj/$id';
 
   String get srcName {
     if (src.startsWith('in:')) return 'Eingang ${src.substring(3)}';
     return src.replaceFirst('src_', '').replaceFirst('lib:', '');
   }
+
+  /// Wert eines Reglers nach seinem Befehlsnamen (gain, density, width, …)
+  double param(String k) => switch (k) {
+        'gain' => gain,
+        'density' => density,
+        'width' => width,
+        'rev' => rev,
+        'lpf' => lpf,
+        'hpf' => hpf,
+        'pitch' => pitch,
+        'lfe' => lfe,
+        'doppler' => doppler,
+        _ => 0,
+      };
+}
+
+/// Lautsprecher aus `/setup/speakers` mit Stand aus `/state/spk`.
+class StageSpk {
+  final String name, role;
+  final double x, y;
+  const StageSpk(this.name, this.x, this.y, this.role);
+}
+
+/// Zone des Geländes aus `/layout` (area | stage | audience).
+class StageZone {
+  final String kind, name;
+  final double x, y, w, h;
+  const StageZone(this.kind, this.name, this.x, this.y, this.w, this.h);
 }
 
 /// Laufender Cue aus `/show/state`.
@@ -47,6 +86,11 @@ class StageLink extends ChangeNotifier {
   Timer? _retry;
   bool _wanted = false;
 
+  // aus /cfg: Name des Rechners und die Adressen, unter denen er im Netz erreichbar ist
+  String serverName = '';
+  List<String> addrs = const [];
+  int httpPort = 8080;
+
   // ---------------------------------------------------------------- Show
   Map<String, dynamic>? doc; // {name, settings, cues}
   String playhead = '';
@@ -57,6 +101,18 @@ class StageLink extends ChangeNotifier {
   String tc = '';
   DateTime stateAt = DateTime.now();
   List<String> shows = const [];
+  int undo = 0; // Zahl der rücknehmbaren Änderungen
+
+  // ---------------------------------------------------------------- Auswahl für den Editor
+  /// Klänge (Kennung, Name, Art) aus `/setup/sources`
+  List<(String, String, String)> sources = const [];
+  List<String> scenes = const [];
+  List<String> seqs = const [];
+
+  /// Marke dieses Bedienplatzes: an ihr erkennt er die selbst angelegten Cues (`/show/added`)
+  final String tag = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+  final _added = StreamController<String>.broadcast();
+  Stream<String> get added => _added.stream;
 
   // ---------------------------------------------------------------- Klang
   List<StageObj> objs = const [];
@@ -64,6 +120,49 @@ class StageLink extends ChangeNotifier {
   double master = 0;
   double cpu = 0;
   List<double> meters = const [];
+
+  // ---------------------------------------------------------------- Bühne
+  List<StageSpk> speakers = const [];
+  List<double> spkTrim = const [];
+  List<bool> spkMute = const [], spkTest = const [];
+  List<StageZone> zones = const [];
+
+  /// Hörbezugspunkt des Geländes und Abhörplatz der Kopfhörer-Vorschau (x, y in Metern)
+  (double, double) listener = (0, 24);
+  (double, double)? monitor;
+
+  /// Objekte, deren Position der Steuergraph bewegt (Verbindung auf `obj:<id>` / `pos`)
+  Set<String> driven = const {};
+
+  StageObj? obj(String id) {
+    for (final o in objs) {
+      if (o.id == id) return o;
+    }
+    return null;
+  }
+
+  /// Zonen und Hörbezug vom Server holen (`/layout`); Fehler lassen den alten Stand stehen.
+  Future<void> loadLayout() async {
+    try {
+      final q = pin.isEmpty ? '' : '?pin=${Uri.encodeQueryComponent(pin)}';
+      final r = await http
+          .get(Uri.parse('http://$host/layout$q'))
+          .timeout(const Duration(seconds: 3));
+      if (r.statusCode != 200) return;
+      setLayout(jsonDecode(r.body) as Map<String, dynamic>);
+    } catch (_) {}
+  }
+
+  void setLayout(Map<String, dynamic> m) {
+    zones = [
+      for (final z in (m['zones'] as List?) ?? const [])
+        StageZone('${z['kind']}', '${z['name'] ?? ''}', _d(z['x']), _d(z['y']),
+            _d(z['w']), _d(z['h']))
+    ];
+    final li = m['listener'];
+    if (li is List && li.length >= 2) listener = (_d(li[0]), _d(li[1]));
+    notifyListeners();
+  }
 
   /// Meldungen der Show (`/show/log`) für Hinweise auf dem Bildschirm
   final _log = StreamController<(String, String)>.broadcast();
@@ -114,6 +213,96 @@ class StageLink extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Verweis für „Handy verbinden“ (QR-Code): `stagesync://adresse:port?pin=…`
+  static String linkUri(String host, String pin) {
+    final h = _normHost(host);
+    final i = h.lastIndexOf(':');
+    return Uri(
+            scheme: 'stagesync',
+            host: h.substring(0, i),
+            port: int.tryParse(h.substring(i + 1)) ?? 8080,
+            queryParameters: pin.isEmpty ? null : {'pin': pin})
+        .toString();
+  }
+
+  /// Verweis aus dem QR-Code lesen → (Adresse:Port, PIN); null, wenn es keiner ist.
+  static (String, String)? parseLink(String text) {
+    final u = Uri.tryParse(text.trim());
+    if (u == null || u.host.isEmpty) return null;
+    if (u.scheme != 'stagesync' && u.scheme != 'http') return null;
+    return (
+      '${u.host}:${u.hasPort ? u.port : 8080}',
+      u.queryParameters['pin'] ?? ''
+    );
+  }
+
+  /// Verweise auf diesen Server für andere Geräte; leer, wenn er nur lokal erreichbar ist.
+  List<String> get phoneLinks =>
+      [for (final a in addrs) linkUri('$a:$httpPort', pin)];
+
+  /// Andere Show öffnen (Liste in [shows]); der Server schickt danach die neue Show.
+  void openShow(String name) => send('/show/open', [name]);
+
+  /// Leere Show anlegen und öffnen; die bisherige wird vorher gesichert.
+  void newShow(String name) => send('/show/new', [name]);
+
+  /// Geöffnete Show unter neuem Namen sichern und dort weiterarbeiten.
+  void copyShow(String name) => send('/show/saveas', [name]);
+
+  /// Show-Datei löschen (nicht die geöffnete).
+  void deleteShow(String name) => send('/show/delete', [name]);
+
+  /// Regel des Servers für Show-Namen; null, wenn der Name geht.
+  static String? showNameError(String n) {
+    if (n.isEmpty) return 'Name fehlt';
+    if (n.length > 40 || !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(n)) {
+      return 'Nur Buchstaben (ohne Umlaute), Ziffern, _ und -, höchstens 40';
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- Einstellungen
+  Map<String, dynamic> get settings =>
+      (doc?['settings'] as Map?)?.cast<String, dynamic>() ?? const {};
+  List<Map<String, dynamic>> get patches => [
+        for (final p in (settings['patches'] as List?) ?? const [])
+          (p as Map).cast<String, dynamic>()
+      ];
+
+  /// Änderung an der Show (add | set | del | move | settings | renumber)
+  void op(Map<String, Object?> o) => send('/show/op', [jsonEncode(o)]);
+
+  /// Felder eines Cues ändern
+  void setCue(String id, Map<String, Object?> patch) =>
+      op({'op': 'set', 'id': id, 'patch': patch});
+
+  /// Neuen Cue hinter [after] anlegen; die Kennung kommt über [added].
+  void addCue(Map<String, Object?> cue, {String after = ''}) =>
+      op({'op': 'add', 'cue': cue, 'after': after, 'tag': tag});
+
+  /// Show-Einstellungen ändern (nur die genannten Schlüssel); der Server schickt die Show zurück.
+  void setSettings(Map<String, Object?> patch) =>
+      op({'op': 'settings', 'patch': patch});
+
+  /// MA3-Befehl zur Probe an ein Ziel schicken, ohne einen Cue anzulegen.
+  void testPatch(String id, String cmd) => send('/show/patchtest', [id, cmd]);
+
+  /// MIDI-Anschlüsse des Show-Rechners: {in: [...], out: [...]}
+  Future<Map<String, List<String>>> midiPorts() async {
+    try {
+      final r = await http
+          .get(Uri.parse('http://$host/midiports'))
+          .timeout(const Duration(seconds: 3));
+      final m = jsonDecode(r.body) as Map<String, dynamic>;
+      return {
+        for (final k in const ['in', 'out'])
+          k: ((m[k] as List?) ?? const []).map((e) => '$e').toList()
+      };
+    } catch (_) {
+      return const {'in': [], 'out': []};
+    }
+  }
+
   /// Zum anderen Rechner wechseln (Haupt/Backup), Adresse aus `peers`.
   Future<void> hopToPeer() async {
     if (peers.isEmpty) return;
@@ -143,6 +332,9 @@ class StageLink extends ChangeNotifier {
       if (r.statusCode != 200) throw 'Server antwortet mit ${r.statusCode}';
       final cfg = jsonDecode(r.body) as Map<String, dynamic>;
       final ws = (cfg['ws'] as num?)?.toInt() ?? 8765;
+      serverName = cfg['name'] as String? ?? '';
+      addrs = ((cfg['addrs'] as List?) ?? const []).cast<String>();
+      httpPort = (cfg['http'] as num?)?.toInt() ?? 8080;
       final hostOnly = host.substring(0, host.lastIndexOf(':'));
       final ch = WebSocketChannel.connect(Uri.parse('ws://$hostOnly:$ws'));
       await ch.ready.timeout(const Duration(seconds: 3));
@@ -213,6 +405,7 @@ class StageLink extends ChangeNotifier {
         standby = s['standby'] == true;
         role = s['role'] as String? ?? 'main';
         tc = s['tc'] as String? ?? '';
+        undo = (s['undo'] as num?)?.toInt() ?? 0;
         peers = ((s['peers'] as List?) ?? const []).cast<String>();
         active = ((s['active'] as List?) ?? const []).map((e) {
           final x = e as Map<String, dynamic>;
@@ -223,6 +416,21 @@ class StageLink extends ChangeNotifier {
         return true;
       case '/show/list':
         shows = a.map((e) => e.toString()).toList();
+        return true;
+      case '/show/added':
+        if (a.length >= 2 && a[1] == tag) _added.add(a[0].toString());
+        return false;
+      case '/setup/sources':
+        sources = [
+          for (var i = 0; i + 2 < a.length; i += 3)
+            (a[i].toString(), a[i + 1].toString(), a[i + 2].toString())
+        ];
+        return true;
+      case '/setup/scenes':
+        scenes = a.map((e) => e.toString()).toList();
+        return true;
+      case '/setup/seqs':
+        seqs = a.map((e) => e.toString()).toList();
         return true;
       case '/show/log':
         if (a.length >= 2) _log.add((a[0].toString(), a[1].toString()));
@@ -239,14 +447,51 @@ class StageLink extends ChangeNotifier {
               _d(a[i + 4]),
               _d(a[i + 5]),
               _d(a[i + 6]),
-              _d(a[i + 7]) != 0));
+              _d(a[i + 7]) != 0,
+              trig: _d(a[i + 8]) != 0,
+              width: _d(a[i + 9]),
+              rev: _d(a[i + 10]),
+              lpf: _d(a[i + 11]),
+              hpf: _d(a[i + 12]),
+              pitch: _d(a[i + 13]),
+              lfe: _d(a[i + 14]),
+              doppler: _d(a[i + 16])));
         }
         objs = out;
         return true;
       case '/state/meta':
         scene = a.isNotEmpty ? a[0].toString() : '';
         master = a.length > 2 ? _d(a[2]) : master;
+        if (a.length > 5) monitor = (_d(a[4]), _d(a[5]));
         cpu = a.length > 6 ? _d(a[6]) : cpu;
+        return true;
+      case '/setup/speakers':
+        speakers = [
+          for (var i = 0; i + 3 < a.length; i += 4)
+            StageSpk(a[i].toString(), _d(a[i + 1]), _d(a[i + 2]),
+                a[i + 3].toString())
+        ];
+        loadLayout(); // die Zonen gehören zum selben Layout
+        return true;
+      case '/state/spk':
+        final n = a.length ~/ 3;
+        spkTrim = [for (var i = 0; i < n; i++) _d(a[i])];
+        spkMute = [for (var i = n; i < 2 * n; i++) _d(a[i]) != 0];
+        spkTest = [for (var i = 2 * n; i < 3 * n; i++) _d(a[i]) != 0];
+        return true;
+      case '/graph/state':
+        try {
+          final g = jsonDecode(a[0] as String) as Map<String, dynamic>;
+          driven = {
+            for (final k in (g['links'] as List?) ?? const [])
+              if (k['to'] is List &&
+                  k['to'][1] == 'pos' &&
+                  '${k['to'][0]}'.startsWith('obj:'))
+                '${k['to'][0]}'.substring(4)
+          };
+        } catch (_) {
+          return false;
+        }
         return true;
       case '/meters':
         meters = a.map(_d).toList();
@@ -264,6 +509,7 @@ class StageLink extends ChangeNotifier {
     _retry?.cancel();
     _close();
     _log.close();
+    _added.close();
     super.dispose();
   }
 }

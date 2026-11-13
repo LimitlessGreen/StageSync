@@ -408,6 +408,10 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
             let mut v = status.lock().unwrap().clone();
             v["ws"] = json!(cfg.ws_port);
             v["pin"] = json!(!cfg.pin.is_empty());
+            // für „Handy verbinden“: unter diesen Adressen ist der Server im Netz erreichbar (leer = nur lokal)
+            v["name"] = json!(crate::find::host_name());
+            v["http"] = json!(cfg.http_port);
+            v["addrs"] = json!(if cfg.host == "127.0.0.1" { Vec::new() } else { crate::find::lan_addrs() });
             return reply_json(req, 200, v);
         }
         "/midiports" => return reply_json(req, 200, crate::showio::port_names()),

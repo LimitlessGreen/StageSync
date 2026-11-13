@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:theatre_companion_app/stage/discovery_io.dart';
 import 'package:theatre_companion_app/stage/stage_link.dart';
 
 Future<void> until(bool Function() ok, String what, {int ms = 5000}) async {
@@ -58,6 +59,156 @@ void main() {
     // Stopp beendet alles
     l.send('/show/stop');
     await until(() => l.active.isEmpty, 'alles gestoppt', ms: 8000);
+
+    // Server im Netz finden (nur wenn er freigegeben ist) und Verweis für das Handy
+    if (l.addrs.isNotEmpty) {
+      print('Verweise: ${l.phoneLinks}');
+      final found = await discoverServers();
+      print(
+          'gefunden: ${found.map((f) => '${f.name} ${f.host} pin=${f.pin}').join(', ')}');
+      final port = host.split(':').last;
+      expect(found.any((f) => f.host.endsWith(':$port')), isTrue);
+      final link = StageLink.parseLink(l.phoneLinks.first)!;
+      final l2 = StageLink();
+      await l2.connect(link.$1, link.$2);
+      await until(
+          () => l2.connected && l2.doc != null, 'über Verweis verbunden');
+      l2.disconnect();
+      l2.dispose();
+    }
+
+    // Einstellungen: Ziel auf einen Mitleser (STAGE_TEST_OSC = Port), MA3-Probe und MA3-Cue per GO
+    final oscPort = int.tryParse(Platform.environment['STAGE_TEST_OSC'] ?? '');
+    if (oscPort != null) {
+      final rx =
+          await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, oscPort);
+      final got = <String>[];
+      rx.listen((_) {
+        final d = rx.receive();
+        if (d != null) {
+          got.add(String.fromCharCodes(d.data.where((b) => b >= 32)));
+        }
+      });
+      final before = l.patches;
+      l.setSettings({
+        'patches': [
+          ...before,
+          {
+            'id': 'apptest',
+            'name': 'Mitleser',
+            'host': '127.0.0.1',
+            'port': oscPort,
+            'prefix': '/gma3/'
+          }
+        ]
+      });
+      await until(
+          () => l.patches.any((p) => p['id'] == 'apptest'), 'Ziel angelegt');
+      expect(l.patches.last['prefix'],
+          'gma3'); // Schrägstriche schneidet der Kern ab
+      l.testPatch('apptest', 'Go+ Sequence 7');
+      await until(() => got.isNotEmpty, 'Probe beim Mitleser');
+      print('Mitleser: ${got.last}');
+      expect(got.last, contains('/gma3/cmd'));
+      expect(got.last, contains('Go+ Sequence 7'));
+      // MA3-Cue anlegen, auslösen, wieder löschen
+      got.clear();
+      final n = l.cues.length;
+      l.send('/show/op', [
+        '{"op":"add","cue":{"type":"ma3","name":"App-Probe","patch":"apptest","cmd":"Goto Cue 3 Sequence 1"}}'
+      ]);
+      await until(() => l.cues.length == n + 1, 'MA3-Cue angelegt');
+      final cue = l.cues.firstWhere((c) => c['name'] == 'App-Probe');
+      l.send('/show/fire', [cue['id']]);
+      await until(() => got.isNotEmpty, 'MA3-Cue beim Mitleser');
+      print('Mitleser: ${got.last}');
+      expect(got.last, contains('Goto Cue 3 Sequence 1'));
+      l.send('/show/op', ['{"op":"del","ids":["${cue['id']}"]}']);
+      await until(() => l.cues.length == n, 'MA3-Cue gelöscht');
+      l.setSettings({'patches': before});
+      await until(() => l.patches.length == before.length, 'Ziel entfernt');
+      final ports = await l.midiPorts();
+      print('MIDI-Anschlüsse: $ports');
+      rx.close();
+    }
+
+    // Editor: Cue anlegen (kommt über die eigene Marke zurück), ändern, verschieben, rückgängig, löschen
+    {
+      final n = l.cues.length;
+      final ids = <String>[];
+      final sub = l.added.listen(ids.add);
+      await until(() => l.scenes.isNotEmpty && l.sources.isNotEmpty,
+          'Szenen und Klänge');
+      print(
+          'Szenen ${l.scenes}, ${l.sources.length} Klänge, Abläufe ${l.seqs}');
+      l.addCue({'type': 'wait'}, after: l.cues.first['id'] as String);
+      await until(() => ids.isNotEmpty, 'eigener Cue gemeldet');
+      final id = ids.first;
+      expect(l.cues[1]['id'], id); // hinter dem ersten
+      l.setCue(id, {'time': 2.5, 'name': 'App-Pause', 'color': '#5cc46a'});
+      await until(() => l.cue(id)?['name'] == 'App-Pause', 'Cue geändert');
+      expect(l.cue(id)!['time'], 2.5);
+      l.op({
+        'op': 'move',
+        'ids': [id],
+        'before': '',
+        'group': ''
+      });
+      await until(() => l.cues.last['id'] == id, 'Cue ans Ende');
+      final undo = l.undo;
+      expect(undo, greaterThan(0));
+      l.send('/show/undo');
+      await until(() => l.cues[1]['id'] == id, 'Verschieben zurückgenommen');
+      l.op({
+        'op': 'del',
+        'ids': [id]
+      });
+      await until(() => l.cues.length == n, 'Cue gelöscht');
+      await sub.cancel();
+    }
+
+    // Show wechseln und zurück
+    await until(() => l.shows.isNotEmpty, 'Show-Liste');
+    final here = l.doc!['name'] as String;
+    final other = l.shows.where((n) => n != here).firstOrNull;
+    print('Shows: ${l.shows}, geöffnet: $here');
+    if (other != null) {
+      l.openShow(other);
+      await until(() => l.doc!['name'] == other, 'Show $other geöffnet');
+      l.openShow(here);
+      await until(() => l.doc!['name'] == here, 'zurück zu $here');
+    }
+
+    // Show-Verwaltung: Kopie, neu, vorhandener Name wird abgelehnt, löschen
+    {
+      final errs = <String>[];
+      final sub = l.log.listen((e) {
+        if (e.$1 == 'err') errs.add(e.$2);
+      });
+      const copy = 'livetest-kopie', empty = 'livetest-neu';
+      final n = l.cues.length;
+      l.copyShow(copy);
+      await until(() => l.doc!['name'] == copy, 'Kopie geöffnet');
+      expect(l.cues.length, n);
+      await until(() => l.shows.contains(copy), 'Kopie in der Liste');
+      l.newShow(empty);
+      await until(() => l.doc!['name'] == empty, 'neue Show geöffnet');
+      expect(l.cues, isEmpty);
+      l.copyShow(copy); // gibt es schon
+      await until(() => errs.isNotEmpty, 'Ablehnung');
+      expect(errs.last, contains('gibt es schon'));
+      expect(l.doc!['name'], empty);
+      l.deleteShow(empty); // die geöffnete bleibt
+      await until(() => errs.length == 2, 'Ablehnung beim Löschen');
+      l.openShow(here);
+      await until(() => l.doc!['name'] == here, 'zurück zu $here');
+      expect(l.cues.length, n);
+      l.deleteShow(copy);
+      l.deleteShow(empty);
+      await until(() => !l.shows.contains(copy) && !l.shows.contains(empty),
+          'gelöscht');
+      await sub.cancel();
+    }
 
     // Verbindung bricht ab → Wiederverbinden nach Neustart wird im zweiten Lauf geprüft
     l.disconnect();

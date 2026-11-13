@@ -1,10 +1,13 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:theatre_companion_app/stage/stage_link.dart';
+import 'package:theatre_companion_app/stage/stage_map.dart';
 import 'package:theatre_companion_app/stage/stage_shell.dart';
 
 class FakeLink extends StageLink {
@@ -12,6 +15,14 @@ class FakeLink extends StageLink {
   @override
   void send(String addr, [List<Object?> args = const []]) =>
       sent.add('$addr ${jsonEncode(args)}');
+  @override
+  Future<void>
+      loadLayout() async {} // kein Netz im Test; Zonen setzt der Test selbst
+  @override
+  Future<Map<String, List<String>>> midiPorts() async => {
+        'in': ['APC mini'],
+        'out': ['APC mini', 'MA onPC']
+      };
 }
 
 FakeLink fed({bool backup = false, bool standby = false}) {
@@ -91,15 +102,22 @@ FakeLink fed({bool backup = false, bool standby = false}) {
   return l;
 }
 
-Future<void> pump(WidgetTester t, StageLink l) async {
+Future<void> pump(WidgetTester t, StageLink l,
+    {Size size = const Size(420, 860)}) async {
   SharedPreferences.setMockInitialValues({});
-  t.view.physicalSize = const Size(420, 860);
+  t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
   await t.pumpWidget(ProviderScope(
     overrides: [stageLinkProvider.overrideWith((ref) => l)],
     child: const MaterialApp(home: StageShell()),
   ));
   await t.pump(const Duration(milliseconds: 300));
+}
+
+/// pumpAndSettle geht nicht: die Ansicht zeichnet sich 5-mal je Sekunde neu
+Future<void> settle(WidgetTester t) async {
+  await t.pump(const Duration(milliseconds: 400));
+  await t.pump(const Duration(milliseconds: 400));
 }
 
 void main() {
@@ -127,12 +145,622 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Menü: Show wechseln fragt bei laufenden Cues nach', (t) async {
+    final l = fed();
+    l.handle('/show/list', ['probe', 'premiere']);
+    await pump(t, l);
+    await t.tap(find.byKey(const Key('menu')));
+    await settle(t);
+    await t.tap(find.text('Shows …'));
+    await settle(t);
+    expect(find.text('geöffnet'), findsOneWidget);
+    await t.tap(find.byKey(const Key('show:premiere')));
+    await settle(t);
+    expect(find.textContaining('Es laufen noch Cues'), findsOneWidget);
+    await t.tap(find.widgetWithText(FilledButton, 'Öffnen'));
+    await settle(t);
+    expect(l.sent, ['/show/open ["premiere"]']);
+    expect(find.text('geöffnet'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Menü: Show neu, Kopie, löschen; Namen werden geprüft',
+      (t) async {
+    final l = fed();
+    l.active = const [];
+    l.handle('/show/list', ['probe', 'premiere']);
+    await pump(t, l);
+    Future<void> open() async {
+      await t.tap(find.byKey(const Key('menu')));
+      await settle(t);
+      await t.tap(find.text('Shows …'));
+      await settle(t);
+    }
+
+    await open();
+    // die geöffnete Show hat keinen Löschknopf
+    expect(find.byKey(const Key('del:probe')), findsNothing);
+    await t.tap(find.byKey(const Key('showNew')));
+    await settle(t);
+    expect(find.text('Name fehlt'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('showName')), 'Übung 1');
+    await t.tap(find.byKey(const Key('showNew')));
+    await settle(t);
+    expect(find.textContaining('ohne Umlaute'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('showName')), 'premiere');
+    await t.tap(find.byKey(const Key('showCopy')));
+    await settle(t);
+    expect(find.text('Diese Show gibt es schon'), findsOneWidget);
+    expect(l.sent, isEmpty);
+    await t.enterText(find.byKey(const Key('showName')), 'probe-2');
+    await t.tap(find.byKey(const Key('showCopy')));
+    await settle(t);
+    expect(l.sent, ['/show/saveas ["probe-2"]']);
+    expect(find.text('geöffnet'), findsNothing); // Dialog zu
+
+    await open();
+    await t.enterText(find.byKey(const Key('showName')), 'leer');
+    await t.tap(find.byKey(const Key('showNew')));
+    await settle(t);
+    expect(l.sent.last, '/show/new ["leer"]');
+
+    await open();
+    await t.tap(find.byKey(const Key('del:premiere')));
+    await settle(t);
+    await t.tap(find.text('Abbrechen'));
+    await settle(t);
+    expect(l.sent.length, 2);
+    await t.tap(find.byKey(const Key('del:premiere')));
+    await settle(t);
+    await t.tap(find.widgetWithText(FilledButton, 'Löschen'));
+    await settle(t);
+    expect(l.sent.last, '/show/delete ["premiere"]');
+    expect(find.text('geöffnet'), findsOneWidget); // Dialog bleibt offen
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Tastenkürzel: GO, Stopp, Alles aus, Zeiger, Ansicht, Bearbeiten',
+      (t) async {
+    final l = fed()..undo = 1;
+    await pump(t, l, size: const Size(1200, 800));
+    await t.sendKeyEvent(LogicalKeyboardKey.space);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    expect(l.sent, [
+      '/show/go []',
+      '/show/next []',
+      '/show/prev []',
+      '/show/stop []',
+      '/show/panic []'
+    ]);
+    l.sent.clear();
+
+    // 3 = Mischer: dort gehören Leertaste und Pfeile den Reglern
+    await t.sendKeyEvent(LogicalKeyboardKey.digit3);
+    await settle(t);
+    expect(find.byKey(const Key('master')), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.space);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    expect(l.sent, isEmpty);
+
+    // 4 = Cues: wählen, Zeiger setzen, duplizieren, rückgängig, löschen
+    await t.sendKeyEvent(LogicalKeyboardKey.digit4);
+    await settle(t);
+    expect(find.byKey(const Key('undo')), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.delete); // nichts gewählt
+    expect(l.sent, isEmpty);
+    await t.tap(find.byKey(const ValueKey('cue:c3')));
+    await settle(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(l.sent.last, '/show/playhead ["c3"]');
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyD);
+    final dup = jsonDecode(jsonDecode(l.sent.last.substring(9))[0]);
+    expect(dup['op'], 'add');
+    expect(dup['after'], 'c3');
+    expect(dup['cue']['name'], 'Pause Kopie');
+    await t.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(l.sent.last, '/show/undo []');
+
+    // im Textfeld gehören die Tasten dem Feld
+    l.sent.clear();
+    await t.tap(find.byKey(const Key('f:name')));
+    await settle(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.space);
+    await t.sendKeyEvent(LogicalKeyboardKey.delete);
+    await t.sendKeyEvent(LogicalKeyboardKey.digit1);
+    expect(l.sent, isEmpty);
+    expect(find.byKey(const Key('f:name')),
+        findsOneWidget); // Ansicht nicht gewechselt
+    FocusManager.instance.primaryFocus?.unfocus();
+    await settle(t);
+    l.sent.clear();
+
+    await t.sendKeyEvent(LogicalKeyboardKey.delete);
+    expect(jsonDecode(jsonDecode(l.sent.last.substring(9))[0]), {
+      'op': 'del',
+      'ids': ['c3']
+    });
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Tastenkürzel: im Mitlauf kein GO, Dialog sperrt die Tasten',
+      (t) async {
+    final l = fed(backup: true, standby: true);
+    await pump(t, l);
+    await t.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(l.sent, isEmpty);
+    final m = fed();
+    await pump(t, m);
+    await t.tap(find.text('Alles aus'));
+    await settle(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.space);
+    await t.sendKeyEvent(LogicalKeyboardKey.digit3);
+    await settle(t);
+    expect(m.sent, isEmpty);
+    expect(find.textContaining('Alles aus?'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Menü: Handy verbinden zeigt QR-Code oder den Hinweis',
+      (t) async {
+    final l = fed();
+    await pump(t, l);
+    await t.tap(find.byKey(const Key('menu')));
+    await settle(t);
+    await t.tap(find.text('Handy verbinden …'));
+    await settle(t);
+    expect(find.textContaining('nur auf dem Show-Rechner'), findsOneWidget);
+    await t.tap(find.text('Schließen'));
+    await settle(t);
+
+    l
+      ..addrs = ['10.0.0.5', '192.168.1.7']
+      ..httpPort = 8080
+      ..serverName = 'pult'
+      ..pin = '4711';
+    expect(l.phoneLinks.first, 'stagesync://10.0.0.5:8080?pin=4711');
+    await t.tap(find.byKey(const Key('menu')));
+    await settle(t);
+    await t.tap(find.text('Handy verbinden …'));
+    await settle(t);
+    expect(find.byKey(const Key('qr')), findsOneWidget);
+    expect(find.text('pult · 10.0.0.5:8080'), findsOneWidget);
+    await t.tap(find.widgetWithText(ChoiceChip, '192.168.1.7'));
+    await settle(t);
+    expect(find.text('pult · 192.168.1.7:8080'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Backup im Mitlauf sperrt GO und zeigt den Hinweis', (t) async {
     final l = fed(backup: true, standby: true);
     await pump(t, l);
     expect(find.textContaining('BACKUP im Mitlauf'), findsOneWidget);
     await t.tap(find.byKey(const Key('go')));
     expect(l.sent, isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Einstellungen: Ziel anlegen, ändern, Probe, MIDI', (t) async {
+    final l = fed();
+    await pump(t, l);
+    await t.tap(find.byKey(const Key('menu')));
+    await settle(t);
+    await t.tap(find.text('Einstellungen …'));
+    await settle(t);
+    expect(find.textContaining('Noch kein Ziel'), findsOneWidget);
+    await t.tap(find.byKey(const Key('addPatch')));
+    expect(jsonDecode(jsonDecode(l.sent.single.substring(9))[0]), {
+      'op': 'settings',
+      'patch': {
+        'patches': [
+          {
+            'id': 'p1',
+            'name': 'grandMA3',
+            'host': '192.168.1.10',
+            'port': 8000,
+            'prefix': ''
+          }
+        ]
+      }
+    });
+    l.sent.clear();
+
+    // der Server schickt die Show mit dem Ziel zurück
+    final doc = Map<String, dynamic>.of(l.doc!);
+    doc['settings'] = {
+      'patches': [
+        {
+          'id': 'p1',
+          'name': 'grandMA3',
+          'host': '192.168.1.10',
+          'port': 8000,
+          'prefix': ''
+        }
+      ],
+      'midiOut': 'Weg',
+      'midiIn': '',
+      'midiMap': {'go': 'note 1 60'},
+      'mscIn': true,
+      'mtcIn': false,
+      'oscIn': 53000,
+      'panicTime': 3.0
+    };
+    (doc['cues'] as List)[1]['patch'] = 'p1';
+    l.handle('/show/doc', [jsonEncode(doc)]);
+    l.notifyListeners();
+    await settle(t);
+    expect(find.text('Weg (nicht da)'), findsOneWidget);
+    expect(find.text('note 1 60'), findsOneWidget);
+
+    await t.enterText(find.byKey(const Key('prefix:p1')), 'gma3');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pump();
+    final op = jsonDecode(jsonDecode(l.sent.single.substring(9))[0]);
+    expect(op['patch']['patches'][0]['prefix'], 'gma3');
+    expect(op['patch']['patches'][0]['host'], '192.168.1.10');
+    l.sent.clear();
+
+    await t.enterText(find.byKey(const Key('cmd:p1')), 'Go+ Sequence 1');
+    await t.tap(find.byKey(const Key('test:p1')));
+    expect(l.sent, ['/show/patchtest ["p1","Go+ Sequence 1"]']);
+    l.sent.clear();
+
+    // Ziel in Gebrauch: Nachfrage vor dem Entfernen
+    await t.tap(find.byKey(const Key('del:p1')));
+    await settle(t);
+    expect(find.textContaining('Ein Cue nutzt dieses Ziel'), findsOneWidget);
+    await t.tap(find.text('Abbrechen'));
+    await settle(t);
+    expect(l.sent, isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Einstellungen im Backup-Mitlauf gesperrt', (t) async {
+    final l = fed(backup: true, standby: true);
+    await pump(t, l);
+    await t.tap(find.byKey(const Key('menu')));
+    await settle(t);
+    await t.tap(find.text('Einstellungen …'));
+    await settle(t);
+    expect(find.textContaining('kommen vom Hauptrechner'), findsOneWidget);
+    await t.tap(find.byKey(const Key('addPatch')), warnIfMissed: false);
+    expect(l.sent, isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  Map<String, dynamic> lastOp(FakeLink l) {
+    expect(l.sent.last, startsWith('/show/op '));
+    return jsonDecode(jsonDecode(l.sent.last.substring(9))[0]);
+  }
+
+  testWidgets('Cues (breit): wählen, Felder ändern, anlegen, löschen',
+      (t) async {
+    final l = fed();
+    l.handle('/setup/scenes', ['hafen', 'salon']);
+    l.handle('/setup/sources', ['lib:hafen', 'Hafen', 'loop']);
+    await pump(t, l, size: const Size(1200, 800));
+    await t.tap(find.text('Cues'));
+    await settle(t);
+    expect(find.textContaining('Einen Cue wählen'), findsOneWidget);
+    expect(find.byKey(const Key('undo')), findsOneWidget);
+
+    // MA3-Cue wählen: Befehl ändern
+    await t.tap(find.byKey(const ValueKey('cue:c2')));
+    await settle(t);
+    expect(find.text('MA3-Cue'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('f:cmd')), 'Off Sequence 2');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pump();
+    expect(lastOp(l), {
+      'op': 'set',
+      'id': 'c2',
+      'patch': {'cmd': 'Off Sequence 2'}
+    });
+    expect(l.sent.length, 1);
+
+    // Zahl mit Komma, Zeiger setzen, Starten
+    await t.enterText(find.byKey(const Key('f:pre')), '1,5');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pump();
+    expect(lastOp(l)['patch'], {'pre': 1.5});
+    await t.tap(find.byKey(const Key('ph:c3')));
+    expect(l.sent.last, '/show/playhead ["c3"]');
+    await t.tap(find.byKey(const Key('fire')));
+    expect(l.sent.last, '/show/fire ["c2"]');
+
+    // neuer Fade zielt auf den gewählten Cue und kommt dahinter
+    l.sent.clear();
+    await t.tap(find.byKey(const Key('addCue')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('new:fade')));
+    await settle(t);
+    final add = lastOp(l);
+    expect(add['op'], 'add');
+    expect(add['after'], 'c2');
+    expect(add['tag'], l.tag);
+    expect(add['cue'],
+        {'type': 'fade', 'target': 'c2', 'name': 'Fade Go+ Sequence 1'});
+
+    // der Server meldet den neuen Cue: er wird gewählt
+    final doc = Map<String, dynamic>.of(l.doc!);
+    doc['cues'] = [
+      ...(doc['cues'] as List),
+      {
+        'id': 'c4',
+        'type': 'scene',
+        'number': '4',
+        'name': '',
+        'scene': 'salon',
+        'fade': 3.0,
+        'cont': 'none',
+        'group': '',
+        'armed': true
+      }
+    ];
+    l.handle('/show/doc', [jsonEncode(doc)]);
+    l.handle('/show/added', ['c4', l.tag]);
+    l.notifyListeners();
+    await settle(t);
+    expect(find.text('Szene-Cue'), findsOneWidget);
+    await t.tap(find.byKey(const Key('f:scene')));
+    await settle(t);
+    await t.tap(find.text('hafen').last);
+    await settle(t);
+    expect(lastOp(l)['patch'], {'scene': 'hafen'});
+
+    await t.ensureVisible(find.byKey(const Key('del')));
+    await t.tap(find.byKey(const Key('del')));
+    await settle(t);
+    expect(lastOp(l), {
+      'op': 'del',
+      'ids': ['c4']
+    });
+    expect(find.text('Notiz-Cue'), findsOneWidget); // Nachbar c3 gewählt
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Cues (Handy): Inspektor als eigene Seite; Mitlauf sperrt',
+      (t) async {
+    final l = fed();
+    await pump(t, l);
+    await t.tap(find.text('Cues'));
+    await settle(t);
+    await t.tap(find.byKey(const ValueKey('cue:c1')));
+    await settle(t);
+    expect(find.text('Audio-Cue'), findsOneWidget);
+    expect(find.text('1  Hafen'), findsOneWidget);
+    await t.ensureVisible(find.byKey(const Key('dup')));
+    await t.tap(find.byKey(const Key('dup')));
+    final cue = lastOp(l)['cue'] as Map;
+    expect(cue.containsKey('id'), isFalse);
+    expect(cue['name'], 'Hafen Kopie');
+    expect(cue['src'], 'lib:hafen');
+    l.sent.clear();
+
+    l.handle('/show/state', [
+      jsonEncode({
+        'playhead': 'c2',
+        'active': [],
+        'standby': true,
+        'role': 'backup',
+        'peers': [],
+        'tc': ''
+      })
+    ]);
+    l.notifyListeners();
+    await settle(t);
+    expect(find.textContaining('Bearbeiten am Hauptrechner'), findsOneWidget);
+    await t.tap(find.byKey(const Key('dup')), warnIfMissed: false);
+    expect(l.sent, isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  /// Stand für die Bühne: Gelände, zwei Lautsprecher, Möwen (frei) und Wellen (vom Graphen bewegt)
+  FakeLink stageFed() {
+    final l = fed();
+    l.setLayout({
+      'listener': [0, 24],
+      'zones': [
+        {
+          'kind': 'area',
+          'name': 'Gelände',
+          'x': -20,
+          'y': -10,
+          'w': 40,
+          'h': 40
+        }
+      ]
+    });
+    l.handle('/setup/speakers', ['L', -10, 0, 'main', 'SUB', 10, 0, 'sub']);
+    l.handle('/state/spk', [0, -3, 0, 1, 0, 0]);
+    l.handle('/setup/sources', ['lib:hafen', 'Hafen', 'loop']);
+    l.handle('/state/objs', [
+      ...['moewen', 'src_gulls', 'atmos', 1, 2, -4.0, 0.3, 0, 1],
+      ...[5, 1, 20000, 20, 1, 0, 'synth', 0],
+      ...['wellen', 'src_waves', 'atmos', -8, 20, -6.0, 0.5, 1, 0],
+      ...[0, 1, 8000, 20, 1, 0, 'textur', 0],
+    ]);
+    l.handle('/graph/state', [
+      jsonEncode({
+        'links': [
+          {
+            'from': ['n1', 'pos'],
+            'to': ['obj:wellen', 'pos']
+          },
+          {
+            'from': ['n2', 'val'],
+            'to': ['obj:moewen', 'gain']
+          }
+        ]
+      }),
+      ''
+    ]);
+    return l;
+  }
+
+  /// Bildpunkt eines Orts (Meter) auf der Karte
+  Offset at(WidgetTester t, double x, double y) {
+    final st = t.state<StagePaneState>(find.byType(StagePane));
+    final r = t.getRect(find.byKey(const Key('stageMap')));
+    return r.topLeft + st.view.toPx(x, y, r.size);
+  }
+
+  testWidgets('Bühne (breit): wählen, ziehen, Regler, Lautsprecher, neu',
+      (t) async {
+    final l = stageFed();
+    expect(l.driven, {'wellen'});
+    await pump(t, l, size: const Size(1200, 800));
+    await t.tap(find.text('Bühne'));
+    await settle(t);
+    final st = t.state<StagePaneState>(find.byType(StagePane));
+    expect(st.view.cx, 0); // auf das Gelände eingepasst
+    expect(st.view.cy, 10);
+    expect(find.textContaining('Objekt ziehen'), findsOneWidget);
+
+    // Objekt antippen → Inspektor
+    await t.tapAt(at(t, 1, 2));
+    await settle(t);
+    expect(find.byKey(const Key('objName')), findsOneWidget);
+    expect(find.text('moewen'), findsOneWidget);
+    expect(find.text('gulls · Synthese'), findsOneWidget);
+    // Synthese mit Auslöser: keine Dichte, keine Tonhöhe
+    expect(find.byKey(const Key('p:density')), findsNothing);
+    expect(find.byKey(const Key('p:pitch')), findsNothing);
+    expect(find.byKey(const Key('p:width')), findsOneWidget);
+    await t.tap(find.byKey(const Key('objTrig')));
+    await t.tap(find.byKey(const Key('objMute')));
+    expect(l.sent, ['/obj/moewen/trigger []', '/obj/moewen/mute [1]']);
+    l.sent.clear();
+
+    // Position eintippen
+    await t.enterText(find.byKey(const Key('objX')), '3,5');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await settle(t);
+    expect(l.sent, ['/obj/moewen/pos [3.5,2.0]']);
+    l.sent.clear();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await settle(t);
+
+    // Objekt ziehen: Position geht mit, am Ende der genaue Ort
+    await t.timedDragFrom(at(t, 1, 2), at(t, 6, 8) - at(t, 1, 2),
+        const Duration(milliseconds: 400));
+    await settle(t);
+    expect(l.sent, isNotEmpty);
+    expect(l.sent.every((m) => m.startsWith('/obj/moewen/pos ')), isTrue);
+    final end = jsonDecode(l.sent.last.substring('/obj/moewen/pos '.length));
+    expect(end[0], closeTo(6, 0.2));
+    expect(end[1], closeTo(8, 0.2));
+    l.sent.clear();
+
+    // schnelles Ziehen (erster Schritt weit neben dem Objekt) bewegt das Objekt, nicht die Karte
+    l.handle('/state/objs', [
+      ...['moewen', 'src_gulls', 'atmos', 1, 2, -4.0, 0.3, 0, 1],
+      ...[5, 1, 20000, 20, 1, 0, 'synth', 0],
+      ...['wellen', 'src_waves', 'atmos', -8, 20, -6.0, 0.5, 1, 0],
+      ...[0, 1, 8000, 20, 1, 0, 'textur', 0],
+    ]);
+    await settle(t);
+    final g = await t.startGesture(at(t, 1, 2), kind: PointerDeviceKind.mouse);
+    await g.moveBy(const Offset(60, 40));
+    await g.moveBy(const Offset(20, 10));
+    await g.up();
+    await settle(t);
+    expect(st.view.cx, 0);
+    expect(l.sent.last, startsWith('/obj/moewen/pos ['));
+    l.sent.clear();
+
+    // Pegel-Regler
+    await t.drag(find.byKey(const Key('p:gain')), const Offset(40, 0));
+    await settle(t);
+    expect(l.sent.last, startsWith('/obj/moewen/gain ['));
+    l.sent.clear();
+
+    // vom Graphen bewegt: Ziehen wählt nur, schickt keine Position
+    await t.timedDragFrom(
+        at(t, -8, 20), const Offset(60, 0), const Duration(milliseconds: 300));
+    await settle(t);
+    expect(find.text('wellen'), findsOneWidget);
+    expect(find.textContaining('vom Steuergraphen bewegt'), findsOneWidget);
+    expect(find.byKey(const Key('objX')), findsNothing);
+    expect(l.sent, isEmpty);
+
+    // Tasten: M stumm, Entf fragt nach, Esc hebt die Auswahl auf
+    await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+    expect(l.sent, ['/obj/wellen/mute [0]']);
+    await t.sendKeyEvent(LogicalKeyboardKey.delete);
+    await settle(t);
+    await t.tap(find.widgetWithText(FilledButton, 'Entfernen'));
+    await settle(t);
+    expect(l.sent.last, '/obj/wellen/remove [2]');
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(t);
+    expect(find.byKey(const Key('objName')), findsNothing);
+    l.sent.clear();
+
+    // Lautsprecher
+    await t.tapAt(at(t, -10, 0));
+    await settle(t);
+    expect(find.text('Lautsprecher L'), findsOneWidget);
+    expect(find.text('Ausgang 1 · Front'), findsOneWidget);
+    await t.tap(find.byKey(const Key('spkTest')));
+    await t.tap(find.byKey(const Key('spkMute')));
+    await t.drag(find.byKey(const Key('spkTrim')), const Offset(-30, 0));
+    await settle(t);
+    expect(l.sent.take(2), ['/spk/L/test [1]', '/spk/L/mute [1]']);
+    expect(l.sent.last, startsWith('/spk/L/trim ['));
+    l.sent.clear();
+
+    // leere Stelle = Auswahl aufheben; neues Objekt in die Kartenmitte
+    await t.tapAt(at(t, 15, 25));
+    await settle(t);
+    expect(find.byKey(const Key('spkName')), findsNothing);
+    await t.tap(find.byKey(const Key('addObj')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('src:lib:hafen')));
+    await settle(t);
+    expect(l.sent, ['/add ["lib:hafen",0.0,10.0,0]']);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Bühne (Handy): Inspektor unter der Karte, Karte verschieben',
+      (t) async {
+    final l = stageFed();
+    await pump(t, l);
+    await t.tap(find.text('Bühne'));
+    await settle(t);
+    expect(find.byKey(const Key('objName')), findsNothing);
+    final st = t.state<StagePaneState>(find.byType(StagePane));
+    // leere Stelle ziehen = Karte verschieben
+    final cx = st.view.cx;
+    await t.timedDragFrom(
+        at(t, 12, 25), const Offset(-80, 0), const Duration(milliseconds: 300));
+    await settle(t);
+    expect(st.view.cx, greaterThan(cx));
+    expect(l.sent, isEmpty);
+    await t.tap(find.byKey(const Key('fit')));
+    await settle(t);
+    expect(st.view.cx, 0);
+    await t.tapAt(at(t, 1, 2));
+    await settle(t);
+    expect(find.byKey(const Key('objName')), findsOneWidget);
+    // Mikroport: nur Pegel, kein Entfernen, Befehle unter /mic/<n>
+    l.handle('/state/objs', [
+      ...['mic1', 'in:1', 'mic', 1, 2, 0.0, 0, 0, 0],
+      ...[0, 1, 20000, 20, 1, 0, 'input', 0],
+    ]);
+    await settle(t);
+    expect(find.byKey(const Key('objName')), findsNothing); // moewen ist weg
+    await t.tapAt(at(t, 1, 2));
+    await settle(t);
+    expect(find.text('Mikroport'), findsOneWidget);
+    expect(find.byKey(const Key('objDel')), findsNothing);
+    expect(find.byKey(const Key('p:width')), findsNothing);
+    await t.tap(find.byKey(const Key('objMute')));
+    expect(l.sent, ['/mic/1/mute [1]']);
     await t.pumpWidget(const SizedBox());
   });
 

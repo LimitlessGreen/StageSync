@@ -113,3 +113,37 @@ fn gleiche_ausgaben_wie_das_alte_pult() {
     let golden = json!({"doc": old});
     assert!(same(&doc, &golden["doc"]), "Show-Datei weicht ab\n  neu: {doc}\n  alt: {}", golden["doc"]);
 }
+
+/// Probe eines Ziels (`/show/patchtest`): MA3-Kommandozeile an das Ziel, ohne Cue; im Mitlauf und ohne Ziel nichts.
+#[test]
+fn probe_an_ein_ziel() {
+    let mut r = Runner::new();
+    let osc = |r: &mut Runner| -> Vec<Value> {
+        r.take_out()
+            .into_iter()
+            .filter_map(|o| match o {
+                Out::Osc { host, port, addr, args } => Some(json!([host, port, addr, args_json(&args)])),
+                _ => None,
+            })
+            .collect()
+    };
+    let set = json!({"op": "settings", "patch": {"patches": [
+        {"id": "ma", "name": "MA3", "host": "10.0.0.5", "port": 8000, "prefix": "/gma3/"},
+        {"id": "roh", "name": "ohne", "host": "10.0.0.6", "port": 9000, "prefix": ""}]}});
+    r.command("/show/op", &[Val::S(set.to_string())], false, 0.0);
+    r.take_out();
+    let cues = r.doc["cues"].as_array().map(|a| a.len());
+
+    r.command("/show/patchtest", &[Val::S("ma".into()), Val::S("Go+ Sequence 1".into())], false, 1.0);
+    assert_eq!(osc(&mut r), vec![json!(["10.0.0.5", 8000, "/gma3/cmd", ["Go+ Sequence 1"]])]);
+    r.command("/show/patchtest", &[Val::S("roh".into()), Val::S("Off Sequence 1".into())], false, 1.0);
+    assert_eq!(osc(&mut r), vec![json!(["10.0.0.6", 9000, "/cmd", ["Off Sequence 1"]])]);
+
+    r.command("/show/patchtest", &[Val::S("fehlt".into()), Val::S("Go+".into())], false, 1.0);
+    r.command("/show/patchtest", &[Val::S("ma".into()), Val::S("  ".into())], false, 1.0);
+    assert!(osc(&mut r).is_empty());
+    r.standby = true;
+    r.command("/show/patchtest", &[Val::S("ma".into()), Val::S("Go+".into())], false, 1.0);
+    assert!(osc(&mut r).is_empty());
+    assert_eq!(r.doc["cues"].as_array().map(|a| a.len()), cues);
+}

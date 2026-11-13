@@ -267,3 +267,104 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Linux-Build und alle Tests grün, Live-Test am stageserver (`--scene hafen`) grün.
     Offen: `release.yml` baut noch die Go-DLL ein → beim Paketieren (stageserver + scsynth) neu schreiben.
     Weiter in 4c: Show öffnen/wechseln, mDNS/QR, Handy-Build.
+- 2026-11-13: **4c Show wechseln, Server finden, QR, Android**:
+  - Server (`server/src/find.rs`): kündigt sich im Netz als mDNS-Dienst `_stagesync._tcp` an (nur mit
+    `PULT_HOST` ≠ 127.0.0.1; `SC80_MDNS=0` schaltet ab; TXT: `ws`, `pin`, `role`); `/cfg` liefert zusätzlich `name`,
+    `http`, `addrs` (Netz-Adressen ohne Docker-Brücken; leer, wenn nur lokal erreichbar). Neue Abhängigkeiten:
+    `mdns-sd`, `if-addrs` (beide ohne Async-Laufzeit).
+  - App: Menü oben rechts (`app/lib/stage/stage_menu.dart`) mit „Show öffnen …“ (Liste vom Server, Nachfrage bei
+    laufenden Cues, im Backup-Mitlauf gesperrt), „Handy verbinden …“ (QR-Code `stagesync://adresse:port?pin=…`, bei
+    mehreren Netzen wählbar) und „Trennen“. Verbinden-Seite listet gefundene Server (`discovery*.dart`, Suche alle 4 s,
+    im Browser leer) und hat auf dem Handy „QR-Code scannen“ (`qr_scan_screen.dart`).
+  - Android: Manifest und Gradle auf das Nötige (Netz, Multicast-Sperre für mDNS in `MainActivity.kt`, Kamera,
+    Klartext-HTTP im Show-Netz); Foreground-Service und miniaudio-CMake nach `legacy/app-go/android/`.
+    Android-SDK in `~/opt/android-sdk` (Plattform 36). iOS: `Info.plist` repariert (doppelter Dateischluss),
+    Schlüssel für lokales Netz/Bonjour ergänzt.
+  - Geprüft: `flutter analyze --fatal-infos` sauber; `flutter test test/stage` 10 Tests grün, davon live am
+    stageserver (`PULT_HOST=0.0.0.0 PULT_PIN=…`, eigene Ports): Server per mDNS gefunden, über den QR-Verweis mit PIN
+    verbunden, Show gewechselt und zurück. Release-APK gebaut
+    (`app/build/app/outputs/flutter-apk/app-release.apk`, 68 MB, arm64/armv7/x86_64, mit Debug-Schlüssel signiert);
+    dafür Gradle-Dateien auf den Stand von Flutter 3.50 (Gradle 9.5, AGP 9.3.1, Kotlin 2.4.20), `minSdk` jetzt
+    Flutter-Vorgabe statt 33. Linux-Build grün.
+    Nicht geprüft: App auf einem echten Handy (mDNS im WLAN, Kamera-Scan), iOS-Build (auf iOS braucht mDNS über
+    eigene Sockets eine Multicast-Freigabe von Apple – sonst dort QR oder Adresse), Web-Build (kein Chrome hier).
+    Der QR-Code enthält die PIN im Klartext: nur am Bedienplatz zeigen.
+    Damit ist 4c fertig. Weiter: 4d MA3, 4e Editor.
+- 2026-11-13: **4d MA3 und Show-Einstellungen in der App**:
+  - Kern: neuer Befehl `/show/patchtest <Ziel> <Befehl>` schickt eine MA3-Kommandozeile zur Probe an ein Ziel
+    (`/<Präfix>/cmd`, ohne Präfix `/cmd`), ohne einen Cue anzulegen; im Backup-Mitlauf abgewiesen.
+  - App: Menü → „Einstellungen …“ (`app/lib/stage/settings_screen.dart`), wie die Show-Einstellungen im Browser-Pult:
+    Ziele (Name, IP, Port, MA3-Präfix, Probe-Befehl mit „Senden“, Nachfrage beim Entfernen eines benutzten Ziels),
+    MIDI-Aus-/Eingang (Liste vom Show-Rechner über `/midiports`), MIDI-Belegung, MSC/MTC, OSC-Port, Zeit für
+    „Alles aus“. Jede Änderung geht als `/show/op settings` hinaus; im Backup-Mitlauf gesperrt.
+  - Geprüft: `cargo test` (neu `probe_an_ein_ziel`), `flutter analyze --fatal-infos` sauber, `flutter test test/stage`
+    11 Tests grün, Linux-Build grün. Live am stageserver (eigene Ports und Datenordner, stumm) mit
+    `STAGE_TEST_OSC=<Port>` als Mitleser: Ziel aus der App angelegt (Präfix `/gma3/` → `gma3`), Probe kommt als
+    `/gma3/cmd "Go+ Sequence 7"` an, ein MA3-Cue per `/show/fire` als `/gma3/cmd "Goto Cue 3 Sequence 1"`,
+    MIDI-Anschlüsse werden gelistet.
+    Nicht geprüft: echte grandMA3 oder onPC (Präfix, Port, „Receive Command“) – OSC über UDP gibt keine
+    Rückmeldung, ob ein Befehl wirkt, zeigt nur das Pult.
+    Damit ist 4d fertig. Weiter: 4e Editor (Cue-Inspektor zuerst).
+- 2026-11-13: **4e-1 Cue-Editor in der App** (`app/lib/stage/cue_editor.dart`, Formular-Bausteine in `fields.dart`):
+  - Vierte Ansicht „Cues“: Liste mit Zeiger (Tipp auf ▶ setzt ihn), Nummer, Art, Name/Notiz, Wirkung, Vorlauf bzw.
+    Laufzeit, Folge-/Auslöser-Marke; Verschieben am Griff (`move`, übernimmt die Gruppe der Zielstelle); unten
+    „＋ Cue“ (alle 15 Arten; Fade/Stopp/Start/Gehe-zu zielen auf den gewählten Cue, MA3/OSC nehmen das erste Ziel),
+    neu nummerieren, rückgängig (`undo` aus `/show/state`).
+  - Inspektor wie im Browser-Pult: Nr./Name/Notiz, Felder je Cue-Art (Klänge, Szenen, Abläufe aus `/setup/…`,
+    Objekte aus der Szene, Ziele aus den Einstellungen), Ablauf (Vorlauf, Danach, Gruppe, scharf), Auslöser
+    (MIDI, Timecode), Farbe, Starten/Anhalten, Duplizieren, Löschen (Nachfrage bei Gruppen). Ab 820 px Breite
+    rechts neben der Liste, sonst als eigene Seite. Im Backup-Mitlauf und ohne Verbindung gesperrt.
+  - `StageLink`: `op`, `setCue`, `addCue` (mit Marke des Bedienplatzes; `/show/added` wählt den eigenen neuen Cue),
+    `sources`, `scenes`, `seqs`, `undo`.
+  - Geprüft: `flutter analyze --fatal-infos` sauber, `flutter test test/stage` 13 Tests grün (Editor breit und
+    schmal), Live-Test am stageserver (Cue anlegen, ändern, verschieben, rückgängig, löschen). Linux-App in einem
+    unsichtbaren Bildschirm (Xvfb) am Server bedient: Cue gewählt, Name geändert, Anlege-Menü – Layout stimmt.
+    Nicht geprüft: Verschieben per Griff von Hand, Handy (Touch, Tastatur über den Feldern).
+  - Abweichungen vom Browser-Pult: kein Doppelklick zum Starten (würde jeden Tipp um 0,3 s verzögern; Starten im
+    Inspektor), Felder übernehmen mit Enter oder beim Verlassen statt beim Tippen, keine Tastenkürzel
+    (Leertaste/Esc/Entf) – die kommen mit dem Bedienplatz-Layout.
+    Weiter in 4e: Tastenkürzel und Show-Verwaltung (neu, Kopie), dann Bühne (Objekte/Lautsprecher), Graph, Timeline.
+- 2026-11-13: **4e-2 Tastenkürzel und Show-Verwaltung in der App**:
+  - Tastenkürzel wie im Browser-Pult (`stage_shell.dart`, `cue_editor.dart`): Leertaste GO, Esc Stopp, zweimal Esc
+    innerhalb 0,6 s „Alles aus“, ↑↓ Zeiger (in den Ansichten GO und Cues), 1–4 Ansicht; in „Cues“ zusätzlich Entf
+    löschen, Enter Zeiger auf den gewählten Cue, Strg+Z rückgängig, Strg+D duplizieren. Keine Kürzel, solange in ein
+    Feld getippt wird oder ein Dialog/eine Seite darüber liegt (`keysFree` in `fields.dart`); im Mischer gehören
+    Leertaste und Pfeile den Reglern. Die Tasten werden vor dem Fokusbaum abgefangen
+    (`FocusManager.addEarlyKeyEventHandler`) – mit `HardwareKeyboard.addHandler` drückte die Leertaste zusätzlich den
+    Knopf, der gerade den Fokus hat.
+  - Menü → „Shows …“ (vorher „Show öffnen …“): öffnen, „Neu“ (leere Show), „Kopie“ (geöffnete Show unter neuem
+    Namen), löschen mit Nachfrage (nicht die geöffnete). Namen werden schon in der App geprüft (Regel des Servers,
+    keine Umlaute/Leerzeichen; vorhandener Name abgelehnt). Öffnen, Neu und Kopie fragen nach, wenn Cues laufen.
+  - Server: `/show/saveas` auf einen vorhandenen Namen wird jetzt abgelehnt (überschrieb vorher die andere Show
+    ohne Nachfrage – das betrifft auch „Kopie“ im Browser-Pult).
+  - Geprüft: `cargo test` grün, `flutter analyze --fatal-infos` sauber, `flutter test` 16 Tests grün (neu: Show neu/
+    Kopie/löschen, Tastenkürzel inkl. Textfeld und Dialog, Mitlauf), Linux-Build grün. Live am stageserver (eigene
+    Ports und Datenordner, stumm): Kopie, neue Show, Ablehnung des vorhandenen Namens und des Löschens der geöffneten
+    Show, löschen.
+    Linux-App im unsichtbaren Bildschirm (Xvfb) am Server: Taste 1 wechselt zu GO, Leertaste startet Cue 1.
+    Nicht geprüft: Handy.
+- 2026-11-13: **4e-3 Bühne in der App, erster Teil** (`app/lib/stage/stage_map.dart`, fünfte Ansicht „Bühne“, Taste 5):
+  - Karte wie im Browser-Pult: Raster, Zonen (Gelände/Bühne/Publikum aus `/layout`), Lautsprecher mit Pegel,
+    Stumm- und Test-Farbe, Abhörplatz, Objekte in ihren Farben mit Breite; Objekte außerhalb des Ausschnitts
+    bleiben am Rand mit Entfernung stehen. Leere Stelle ziehen = Karte verschieben, Mausrad oder zwei Finger =
+    Zoom auf die Stelle, Knopf „Ganzes Gelände zeigen“.
+  - Objekt ziehen = Position (`/obj/<id>/pos` bzw. `/mic/<n>/pos`, höchstens 30-mal je Sekunde, am Ende der genaue
+    Ort). „＋ Objekt“ setzt einen Klang aus der Bibliothek in die Kartenmitte (`/add`).
+  - Inspektor (breit rechts, am Handy unter der Karte): Objekt mit Auslösen, Stumm, Entfernen (mit Nachfrage, weil
+    es kein Rückgängig gibt), x/y, allen Reglern aus `PARAMS` (Höhen/Tiefen logarithmisch; dieselben
+    Ausblend-Regeln je Klangart, Mikroport nur Pegel); Lautsprecher mit Testrauschen, Stumm, Trim.
+    Tasten: Esc Auswahl aufheben, M stumm, T auslösen, Entf entfernen.
+  - `StageLink`: Objekte mit allen 17 Feldern, `speakers`, `spkTrim/Mute/Test`, `zones`, `listener`, `monitor`,
+    `driven` (Objekte, deren Position der Steuergraph bewegt, aus `/graph/state`).
+  - Geprüft: `flutter analyze --fatal-infos` sauber, `flutter test` 18 Tests grün (Bühne breit und Handy),
+    Linux-Build grün. Linux-App im unsichtbaren Bildschirm am stageserver (Hafen, stumm): Karte mit 15
+    Lautsprechern und 8 Objekten, Objekt mit der Maus gezogen (bleibt nach dem Stand des Servers am neuen Ort),
+    Lautsprecher gewählt. Dabei gefunden und behoben: bei schnellem Ziehen wurde die Karte statt des Objekts
+    verschoben (Treffer wird jetzt am Aufsetzpunkt geprüft).
+    Nicht geprüft: Touch und Zwei-Finger-Zoom am Handy, Regler und „＋ Objekt“ an der echten App (nur Widget-Tests).
+  - Noch nicht in der App (weiter im Browser-Pult): Bewegungen (Pfad, Kreis, Fläche, Wandern) samt Griffen auf
+    der Karte – vom Graphen bewegte Objekte zeigen den Punkt und lassen sich nicht ziehen; Gleiten beim Ziehen;
+    Abhörplatz verschieben; Effekte (VST3), Lok und Big Ben im Inspektor; Raumhall; „Einrichten“ (Zonen,
+    Lautsprecher, Hörbezug); Klang hochladen. Beim Entfernen eines Objekts bleiben seine Graph-Verbindungen
+    stehen (das Browser-Pult räumt sie mit auf) – kommt mit dem Graph-Teil.
+    Weiter in 4e: Bewegungen und Abhörplatz auf der Karte, Szene/Raumhall, dann Graph, Timeline.
