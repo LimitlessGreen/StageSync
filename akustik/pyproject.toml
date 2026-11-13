@@ -1,0 +1,10 @@
+[project]
+name = "stagesync-akustik"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.5.4",
+    "pyroomacoustics>=0.10.1",
+    "scipy>=1.18.1",
+    "soundfile>=0.14.0",
+]
