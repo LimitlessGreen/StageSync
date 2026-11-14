@@ -449,3 +449,31 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     „Summe → Bühne“ (der Kern weist sie ab).
   - **Als Nächstes**: VST3 mit echtem Plugin prüfen; dann ein Plugin je Knoten mit freigegebenen Reglern als
     Anschlüssen und Schalter „auf die Summe / je Stimme“; Latenzausgleich und Sidechain ungeklärt.
+- 2026-11-14: **4e-7 VST3 live geprüft** (stageserver stumm auf eigenen Ports, unsichtbarer Bildschirm; Dragonfly 3.2.10
+  und neu installiert LSP 1.2.16 aus `lsp-plugins-vst3`, zusammen 182 Plugins in `/usr/lib/vst3`):
+  - Geht live: Plugin an einen Klang hängen (`/vst_open` kommt an, Reglernamen und -werte stehen in `/state/fx`),
+    Regler setzen und vom Plugin zurücklesen (Decay 0,7 → Fenster zeigt 7,0 s), Plugin-Fenster öffnen und
+    schließen (`/vis`), Regler im Fenster ziehen → Wert kommt über `/vst_auto` an (Size 0,28 → 0,58), Szene
+    speichern schreibt `.vstpreset`, Szene laden stellt beide Werte wieder her. Im Mitschnitt (15 Kanäle, kein
+    NaN): Bypass −40,6 dB, Hall an −43,7 dB, nur Hall (Dry 0) −53,8 dB, Mischung 0 −44,7 dB (Wellen schwanken
+    selbst um einige dB, die Zahlen zeigen nur die Richtung).
+  - **Absturz gefunden und behoben**: Der harte Bypass von VSTPlugin (`bypass` = 1) bringt Dragonfly Hall im
+    Audio-Thread zum Absturz (Segfault in `DragonflyHallReverb.so`, scsynth weg, 1–2 s nach dem Umschalten, in 5
+    von 6 Versuchen; LSP Limiter nicht betroffen). `fxVst`/`fxRoomVst` geben jetzt `bypass * 2` weiter (weicher
+    Bypass: Plugin läuft weiter, VSTPlugin blendet über) → 8× umgeschaltet ohne Absturz. Definitionen neu gebaut
+    (nur diese beiden geändert, `vstIndex` jetzt 5/4). Preis: ein umgangenes Plugin kostet weiter Rechenzeit.
+  - **Sicherung**: Die automatische Sicherung verwies auf Preset-Dateien, die für unveränderte Plugins nie
+    geschrieben wurden (Fehlermeldung beim Engine-Neustart). Jetzt wird jedes Plugin einmal gesichert; nach
+    `kill -9` auf scsynth kommen Dragonfly (Decay 0,6) und LSP Limiter wieder.
+  - **Für die Plugin-Knoten geklärt**: (1) Latenz: VSTPlugin meldet `/vst_latency <Knoten> <Stelle> <Samples>`
+    (LSP Limiter: 240 Samples = 5 ms); der Kern wertet das noch nicht aus. (2) Sidechain: `VSTPlugin.ar` nimmt
+    mehrere Eingangsbusse (Ref auf ein Array von Bussen); Test-Definition mit LSP „Sidechain Compressor Stereo“,
+    „Sidechain type“ = External: lautes Signal am zweiten Bus senkt den Hauptweg um 6,1 dB, ohne Signal 0 dB.
+    Das braucht eine eigene Klangdefinition mit zweitem Eingang. (3) Bus-Aufbau je Plugin steht im Suchergebnis
+    (`[inputs]`/`[outputs]`), wird in `fx.rs` noch nicht gelesen.
+  - Offen: LSP-Plugins melden über VSTPlugin kein Fenster (`editor` = false), Ursache ungeprüft – Bedienung dort
+    nur über Regler. scsynth lässt höchstens 4 angemeldete Gegenstellen zu (`-l 4`). Beim Start meldet scsynth
+    rund 100× „late“ (nicht untersucht). Nicht geprüft: Hören, Plugin im Raum und im Knoten „Effektkette“ live,
+    Regler aus dem Steuergraphen live, Windows.
+  - **Als Nächstes**: Plugin-Knoten im Graphen (ein Plugin je Knoten, freigegebene Regler als Anschlüsse, Schalter
+    „auf die Summe / je Stimme“, Sidechain-Eingang bei Plugins mit zweitem Bus, Latenz anzeigen).

@@ -1677,10 +1677,12 @@ impl Stage {
                                &[("in", bus as f64), ("out", self.atmos_bus as f64), ("mix", mix), ("bypass", bypass)]),
         }
         let ugen = self.vst_ugen(h);
-        // Editor anfordern, damit das Plugin-Fenster später geöffnet werden kann; einfädig, ohne Sandbox
+        // Editor anfordern, damit das Plugin-Fenster später geöffnet werden kann; einfädig, ohne Sandbox.
+        // `dirty` von Anfang an: die automatische Sicherung verweist auf eine Preset-Datei je Plugin, also
+        // muss sie auch für unveränderte Plugins einmal geschrieben werden.
         self.emit(t, fx::u_cmd(node, ugen, "/open", &[Arg::S(key), Arg::I(1), Arg::I(0), Arg::I(0)]));
         let f = Fx { fid, key: key.to_string(), mix, bypass, node, ready: false, failed: false, editor: false,
-                     names: Vec::new(), vals: Vec::new(), dirty: false, preset };
+                     names: Vec::new(), vals: Vec::new(), dirty: true, preset };
         if let Some(c) = self.chain_mut(h) {
             c.fx.push(f);
         }

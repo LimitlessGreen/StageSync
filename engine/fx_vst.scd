@@ -4,13 +4,13 @@
 SynthDef(\fxVst, { |bus, bypass = 0, mix = 1, mono = 0, gate = 1|
 	var dry = In.ar(bus, 2), env = EnvGen.kr(Env.asr(0.08, 1, 0.08), gate, doneAction: 2), wet;
 	dry = [dry[0], Select.ar(mono, [dry[1], dry[0]])];
-	wet = VSTPlugin.ar(dry, 2, bypass, id: \vst);
+	wet = VSTPlugin.ar(dry, 2, bypass * 2, id: \vst);
 	ReplaceOut.ar(bus, XFade2.ar(dry, wet, (mix.lag(0.1) * env * 2) - 1));
 }).add;
 // Hall-Plugin: bekommt die Hall-Summe, Ausgang links/rechts auf die Hall-Lautsprecher der jeweiligen Seite
 SynthDef(\fxRoomVst, { |in, out, bypass = 0, mix = 1, gate = 1|
 	var src = In.ar(in, 1), env = EnvGen.kr(Env.asr(0.3, 1, 0.3), gate, doneAction: 2);
-	var wet = VSTPlugin.ar(src ! 2, 2, bypass, id: \vst) * mix.lag(0.1) * env * (1 - bypass);
+	var wet = VSTPlugin.ar(src ! 2, 2, bypass * 2, id: \vst) * mix.lag(0.1) * env * (1 - bypass);
 	var nl = ~revSpk.count { |i| ~spkPos[i].x <= 0 }.max(1), nr = ~revSpk.count { |i| ~spkPos[i].x >= 0 }.max(1);
 	~revSpk.do { |i|
 		var x = ~spkPos[i].x;
