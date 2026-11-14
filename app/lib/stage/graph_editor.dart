@@ -542,6 +542,8 @@ class GraphPaneState extends State<GraphPane> {
           final b = layout.box(d.tapBox!);
           if (b != null && d.tapFold) {
             _toggleFold(b);
+          } else if (b != null && d.tapRow?.kind == RowKind.action) {
+            _action(b, d.tapRow!, p);
           } else if (b != null && d.tapRow?.kind == RowKind.group) {
             final key = '${b.id}/${d.tapRow!.key}';
             setState(() => openGroups.contains(key)
@@ -745,7 +747,92 @@ class GraphPaneState extends State<GraphPane> {
     return null;
   }
 
+  // ------------------------------------------------------------------ Plugin-Knoten
+  /// Verbindungen in Regler lösen, die nicht mehr freigegeben sind
+  void _dropFxLinks(String id, Set<int> keep) {
+    for (final k in [...g.links]) {
+      final nr = fxParamNr('${k['to'][1]}');
+      if ('${k['to'][0]}' == id && nr != null && !keep.contains(nr)) {
+        g.unlink(id, '${k['to'][1]}');
+      }
+    }
+  }
+
+  Future<void> _action(GBox b, GRow r, Offset at) async {
+    if (_locked || b.node == null) return;
+    final p = b.node!['p'] as Map<String, dynamic>;
+    final box = context.findRenderObject() as RenderBox;
+    final global = box.localToGlobal(at);
+    switch (r.key) {
+      case 'plugin':
+        final items = <(String, String, String)>[
+          if ('${p['plugin'] ?? ''}'.isNotEmpty) ('', '-', 'kein Plugin'),
+          for (final x in l.plugins)
+            (_pluginGroup('${x['category']}'), '${x['key']}', '${x['name']}'),
+        ]..sort((a, b) => a.$1 == b.$1
+            ? a.$3.toLowerCase().compareTo(b.$3.toLowerCase())
+            : a.$1.compareTo(b.$1));
+        final pick = await showDialog<String>(
+            context: context,
+            barrierColor: Colors.transparent,
+            builder: (_) =>
+                _AddDialog(items, global, hint: 'Plugin – suchen …'));
+        if (pick == null || !mounted) return;
+        final key = pick == '-' ? '' : pick;
+        if (key == '${p['plugin'] ?? ''}') return;
+        _snap();
+        p['plugin'] = key;
+        p['show'] = <int>[];
+        _dropFxLinks(b.id, {});
+        _commit();
+      case 'expose':
+        final f = l.nodeFx(b.id);
+        if (f == null) return;
+        final shown = [
+          for (final x in (p['show'] as List?) ?? const []) gnum(x).toInt()
+        ];
+        final pick = await showDialog<List<int>>(
+            context: context,
+            barrierColor: Colors.transparent,
+            builder: (_) => _ExposeDialog(
+                [
+                  for (final x in (f['params'] as List?) ?? const [])
+                    '${(x as List)[0]}'
+                ],
+                shown,
+                [
+                  for (final x in (f['touched'] as List?) ?? const [])
+                    gnum(x).toInt()
+                ],
+                global));
+        if (pick == null || !mounted) return;
+        _snap();
+        p['show'] = pick;
+        _dropFxLinks(b.id, pick.toSet());
+        _commit();
+      case 'editor':
+        l.send('/ag/${b.id}/fx', ['editor', 'p', 1]);
+    }
+  }
+
   Widget _numField(GBox b, SockDef s) {
+    final nr = b.isTarget ? null : fxParamNr(s.key);
+    if (nr != null) {
+      // Regler eines Plugins: der Wert steht im Plugin, nicht im Dokument
+      final ps = l.nodeFx(b.id)?['params'] as List?;
+      final has = ps != null && nr < ps.length;
+      return DragField(
+          key: Key('f:${b.id}:${s.key}'),
+          spec: s,
+          value: has ? gnum((ps[nr] as List)[1]) : 0,
+          onChanged: _locked || !has
+              ? null
+              : (v) {
+                  final x = v.clamp(0.0, 1.0);
+                  l.send('/ag/${b.id}/fx', ['param', 'p', nr, x]);
+                  setState(() => (ps[nr] as List)[1] = x);
+                });
+    }
     if (b.isTarget) {
       return DragField(
           key: Key('f:${b.id}:${s.key}'),
@@ -789,6 +876,24 @@ class GraphPaneState extends State<GraphPane> {
                     : fieldDim,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis));
+      case RowKind.action:
+        return Row(children: [
+          Icon(
+              switch (r.key) {
+                'plugin' => Icons.extension_outlined,
+                'editor' => Icons.open_in_new,
+                _ => Icons.tune
+              },
+              size: 13,
+              color: ScColors.textSecondary),
+          const SizedBox(width: 5),
+          Expanded(
+              child: Text(r.label,
+                  key: Key('act:${b.id}:${r.key}'),
+                  style: fieldText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis)),
+        ]);
       case RowKind.group:
         return Row(children: [
           Icon(r.open ? Icons.arrow_drop_down : Icons.arrow_right,
@@ -1338,10 +1443,142 @@ class _SockPainter extends CustomPainter {
 }
 
 // ------------------------------------------------------------------ Menü „Hinzufügen“
+/// Gruppe eines Plugins in der Auswahl, aus der VST3-Kategorie („Fx|Dynamics|Stereo“ → „Dynamics“)
+String _pluginGroup(String category) {
+  final parts = category.split('|').where((x) => x.isNotEmpty).toList();
+  if (parts.isEmpty) return 'Plugins';
+  return parts.length > 1 && parts.first == 'Fx' ? parts[1] : parts.first;
+}
+
+/// Regler eines Plugins freigeben: Liste mit Suche und Haken; im Plugin-Fenster zuletzt bewegte stehen oben
+class _ExposeDialog extends StatefulWidget {
+  final List<String> names;
+  final List<int> shown, touched;
+  final Offset at;
+  const _ExposeDialog(this.names, this.shown, this.touched, this.at);
+  @override
+  State<_ExposeDialog> createState() => _ExposeDialogState();
+}
+
+class _ExposeDialogState extends State<_ExposeDialog> {
+  String q = '';
+  late final List<int> picked = [...widget.shown];
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size;
+    final n = widget.names.length;
+    final order = [
+      for (final i in widget.touched)
+        if (i < n) i,
+      for (var i = 0; i < n; i++)
+        if (!widget.touched.contains(i)) i,
+    ];
+    final hits = [
+      for (final i in order)
+        if (q.isEmpty ||
+            widget.names[i].toLowerCase().contains(q.toLowerCase()))
+          i
+    ];
+    const w = 280.0;
+    final h = math.min(460.0, size.height - 40);
+    return Stack(children: [
+      Positioned(
+        left: widget.at.dx.clamp(8.0, math.max(8.0, size.width - w - 8)),
+        top: widget.at.dy.clamp(8.0, math.max(8.0, size.height - h - 8)),
+        width: w,
+        child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: h),
+            child: Material(
+              color: const Color(0xFF242424),
+              elevation: 12,
+              borderRadius: BorderRadius.circular(8),
+              clipBehavior: Clip.antiAlias,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+                  child: TextField(
+                    key: const Key('exposeSearch'),
+                    autofocus: true,
+                    style: const TextStyle(fontSize: 14),
+                    decoration: InputDecoration(
+                        isDense: true,
+                        hintText: 'Regler freigeben ($n) – suchen …',
+                        prefixIcon: const Icon(Icons.search, size: 18),
+                        prefixIconConstraints:
+                            const BoxConstraints(minWidth: 28)),
+                    onChanged: (v) => setState(() => q = v.trim()),
+                  ),
+                ),
+                Flexible(
+                  child: ListView(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.only(bottom: 4),
+                      children: [
+                        if (hits.isEmpty)
+                          const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: Text('Nichts Passendes.',
+                                  style: TextStyle(
+                                      color: ScColors.textSecondary))),
+                        for (final i in hits)
+                          InkWell(
+                            key: Key('expose:$i'),
+                            onTap: () => setState(() => picked.contains(i)
+                                ? picked.remove(i)
+                                : picked.add(i)),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 5),
+                              child: Row(children: [
+                                Icon(
+                                    picked.contains(i)
+                                        ? Icons.check_box
+                                        : Icons.check_box_outline_blank,
+                                    size: 18,
+                                    color: picked.contains(i)
+                                        ? ScColors.active
+                                        : ScColors.textSecondary),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                    child: Text(widget.names[i],
+                                        style: const TextStyle(fontSize: 14),
+                                        overflow: TextOverflow.ellipsis)),
+                                if (widget.touched.contains(i))
+                                  const Text('bewegt',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          color: ScColors.textSecondary)),
+                              ]),
+                            ),
+                          ),
+                      ]),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
+                  child: Row(children: [
+                    Expanded(
+                        child: Text('${picked.length} freigegeben',
+                            style: const TextStyle(
+                                fontSize: 12, color: ScColors.textSecondary))),
+                    TextButton(
+                        key: const Key('exposeOk'),
+                        onPressed: () => Navigator.pop(context, picked),
+                        child: const Text('Übernehmen')),
+                  ]),
+                ),
+              ]),
+            )),
+      ),
+    ]);
+  }
+}
+
 class _AddDialog extends StatefulWidget {
   final List<(String, String, String)> items;
   final Offset at;
-  const _AddDialog(this.items, this.at);
+  final String hint;
+  const _AddDialog(this.items, this.at, {this.hint = 'Hinzufügen – suchen …'});
   @override
   State<_AddDialog> createState() => _AddDialogState();
 }
@@ -1381,11 +1618,12 @@ class _AddDialogState extends State<_AddDialog> {
                     key: const Key('addSearch'),
                     autofocus: true,
                     style: const TextStyle(fontSize: 14),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                         isDense: true,
-                        hintText: 'Hinzufügen – suchen …',
-                        prefixIcon: Icon(Icons.search, size: 18),
-                        prefixIconConstraints: BoxConstraints(minWidth: 28)),
+                        hintText: widget.hint,
+                        prefixIcon: const Icon(Icons.search, size: 18),
+                        prefixIconConstraints:
+                            const BoxConstraints(minWidth: 28)),
                     onChanged: (v) => setState(() => q = v.trim()),
                     onSubmitted: (_) {
                       if (hits.isNotEmpty) {

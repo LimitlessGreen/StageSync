@@ -79,11 +79,13 @@ struct Target {
 }
 
 /// Ton-Knoten (engine/audiograph.scd): Regler mit Vorgabe – gleiche Namen wie in ui/js/nodes.js
-pub const AG_KEYS: [(&str, &[(&str, f64)]); 4] = [
+pub const AG_KEYS: [(&str, &[(&str, f64)]); 5] = [
     ("verb", &[("t60", 2.0), ("size", 1.0), ("damp", 6000.0), ("pre", 0.02), ("mix", 1.0)]),
     ("echo", &[("time", 0.35), ("fb", 0.4), ("damp", 5000.0), ("mix", 0.5), ("spread", 0.5)]),
     ("filter", &[("gain", 0.0), ("lpf", 20000.0), ("hpf", 20.0)]),
     ("fxchain", &[]),
+    // Plugin-Knoten: ein VST3-Plugin; freigegebene Regler kommen über Eingänge „fx.p.<nr>“
+    ("vst", &[("mix", 1.0), ("bypass", 0.0)]),
 ];
 
 pub fn ag_keys(ty: &str) -> Option<&'static [(&'static str, f64)]> {

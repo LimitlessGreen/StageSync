@@ -716,3 +716,105 @@ fn alte_szene_bekommt_verbindung_zur_buehne() {
     d.advance(1.5);
     assert_eq!(d.stage.scene_data(false)["graph"]["links"].as_array().unwrap().len(), 5);
 }
+
+/// alle `/u_cmd` mit diesem Befehl: (Engine-Knoten, erste Zahl dahinter falls vorhanden)
+fn u_cmds(ev: &[stagecore::Event], cmd: &str) -> Vec<i32> {
+    ev.iter().filter_map(|e| u_cmd_node(std::slice::from_ref(e), cmd)).collect()
+}
+
+/// Plugin-Knoten: ein Plugin je Knoten, Regler aus dem Graphen, je Stimme eine eigene Instanz, die der ersten folgt
+#[test]
+fn plugin_knoten_summe_und_je_stimme() {
+    let mut d = desk();
+    d.stage.set_defs_info(r#"{"vstIndex": {"fxVst": 5, "fxRoomVst": 4}}"#).unwrap();
+    d.stage.set_plugins(include_str!("plugins.ini"));
+    d.stage.set_fx_paths(Some("/tmp/presets"), Some("/tmp/plugins.ini"));
+    d.advance(0.0);
+    let hall = "Dragonfly Hall Reverb.vst3";
+    let graph = |plugin: &str, voices: bool, extra: serde_json::Value| {
+        let mut links = vec![json!({"from": ["obj:a", "snd"], "to": ["v", "snd"]}), json!({"from": ["obj:b", "snd"], "to": ["v", "snd"]}),
+                             json!({"from": ["v", "snd"], "to": [if voices { "stage" } else { "out" }, "snd"]})];
+        links.extend(extra.as_array().cloned().unwrap_or_default());
+        json!({"v": 2, "nodes": [{"id": "v", "type": "vst", "p": {"plugin": plugin, "voices": voices, "show": [1, 15], "mix": 0.5}},
+                                 {"id": "k", "type": "num", "p": {"value": 0.25}}], "links": links})
+    };
+    let scene = json!({"objects": [{"id": "a", "src": "lib:atmo", "x": -5, "y": 5}, {"id": "b", "src": "src_bell", "x": 5, "y": 5}],
+                       "graph": graph(hall, false, json!([]))});
+    d.stage.set_scene("p", &scene.to_string());
+    d.command("/scene/load", &[Val::S("p".into()), Val::F(0.1)], 0.0);
+    let raw = d.advance(0.0);
+    let ev = decode(&raw);
+    // Summe: eine Instanz auf dem Bus des Knotens, zwei Klänge hinein, Summe nach „diffus“
+    assert_eq!(count(&ev, "/s_new", "fxVst"), 1);
+    assert_eq!(count(&ev, "/s_new", "agPatch"), 3);
+    let first = u_cmd_node(&raw, "/open").expect("/open");
+    let open = |d: &mut Desk, node: i32, t: f64| d.engine_reply("/vst_open", &[Val::I(node as i64), Val::I(5), Val::F(1.0), Val::F(1.0), Val::F(0.0)], t);
+    open(&mut d, first, 0.1);
+    d.engine_reply("/vst_latency", &[Val::I(first as i64), Val::I(5), Val::F(240.0)], 0.1);
+    d.engine_reply("/vst_param", &[Val::I(first as i64), Val::I(5), Val::F(15.0), Val::F(0.7)], 0.1);
+    d.advance(0.2);
+    let st = d.stage.fx_state();
+    let f = &st["chains"]["ag:v"][0];
+    assert_eq!((f["fid"].as_str(), f["ready"].as_bool(), f["latency"].as_f64(), f["voices"].as_i64()), (Some("p"), Some(true), Some(240.0), Some(0)));
+    assert_eq!(f["params"][15], json!(["Decay", 0.7]));
+    // freigegebener Regler aus dem Steuergraphen
+    d.command("/graph/set", &[Val::S(graph(hall, false, json!([{"from": ["k", "val"], "to": ["v", "fx.p.1"]}])).to_string())], 1.0);
+    let raw = d.advance(1.5);
+    assert_eq!(u_cmds(&raw, "/set"), vec![first]);
+    assert_eq!(count(&decode(&raw), "/s_new", "fxVst"), 0, "gleiches Plugin bleibt stehen");
+    // je Stimme: zwei weitere Instanzen (a, b), jede Stimme über ihre Instanz an die Bühne
+    d.command("/graph/set", &[Val::S(graph(hall, true, json!([{"from": ["k", "val"], "to": ["v", "fx.p.1"]}])).to_string())], 2.0);
+    let raw = d.advance(2.5);
+    let ev = decode(&raw);
+    assert_eq!(count(&ev, "/s_new", "fxVst"), 2);
+    assert_eq!(count(&ev, "/s_new", "agPatch"), 4, "a→v(a), b→v(b), v(a)→Bühne a, v(b)→Bühne b");
+    let mirrors = u_cmds(&raw, "/open");
+    assert_eq!(mirrors.len(), 2);
+    // Instanz geöffnet → bekommt alle Werte der ersten (18 Regler)
+    open(&mut d, mirrors[0], 2.6);
+    let raw = d.advance(2.7);
+    assert_eq!(u_cmds(&raw, "/set"), vec![mirrors[0]; 18]);
+    open(&mut d, mirrors[1], 2.8);
+    d.advance(2.9);
+    assert_eq!(d.stage.fx_state()["chains"]["ag:v"][0]["voices"], 2);
+    // Regler vom Pult und aus dem Plugin-Fenster gehen an alle Instanzen
+    d.command("/ag/v/fx", &[Val::S("param".into()), Val::S("p".into()), Val::I(15), Val::F(0.3)], 3.0);
+    let mut got = u_cmds(&d.advance(3.0), "/set");
+    got.sort();
+    let mut all = vec![first, mirrors[0], mirrors[1]];
+    all.sort();
+    assert_eq!(got, all);
+    d.engine_reply("/vst_auto", &[Val::I(first as i64), Val::I(5), Val::F(3.0), Val::F(0.9)], 3.1);
+    let mut got = u_cmds(&d.advance(3.2), "/set");
+    got.sort();
+    assert_eq!(got, { let mut m = mirrors.clone(); m.sort(); m });
+    assert_eq!(d.stage.fx_state()["chains"]["ag:v"][0]["touched"], json!([3]));
+    // Szene: Plugin und Preset des Knotens, nach dem Laden wieder genau eine Summen-Instanz und zwei Stimmen
+    let saved = d.stage.scene_data(false);
+    assert_eq!(saved["agFx"]["v"][0]["key"], hall);
+    assert_eq!(saved["agFx"]["v"][0]["preset"], "/tmp/presets/ag_v_p.vstpreset");
+    d.stage.set_scene("q", &saved.to_string());
+    d.command("/scene/load", &[Val::S("q".into()), Val::F(0.1)], 4.0);
+    let raw = d.advance(4.5);
+    assert_eq!(count(&decode(&raw), "/s_new", "fxVst"), 3);
+    assert_eq!(d.stage.fx_state()["chains"]["ag:v"].as_array().unwrap().len(), 1);
+    // b aus dem Knoten nehmen: seine Instanz schließt; anderes Plugin: alles neu
+    let mut doc = d.stage.scene_data(false)["graph"].clone();
+    doc["links"].as_array_mut().unwrap().retain(|l| l["from"][0] != "obj:b");
+    d.command("/graph/set", &[Val::S(doc.to_string())], 5.0);
+    let raw = d.advance(5.5);
+    assert_eq!(u_cmds(&raw, "/close").len(), 1);
+    assert_eq!(d.stage.fx_state()["chains"]["ag:v"][0]["voices"], 1);
+    doc["nodes"][0]["p"]["plugin"] = json!("Dragonfly Room Reverb.vst3");
+    d.command("/graph/set", &[Val::S(doc.to_string())], 6.0);
+    let raw = d.advance(6.5);
+    assert_eq!(u_cmds(&raw, "/close").len(), 2);
+    assert_eq!(u_cmds(&raw, "/open").len(), 2);
+    assert_eq!(d.stage.fx_state()["chains"]["ag:v"][0]["key"], "Dragonfly Room Reverb.vst3");
+    // kein Plugin gewählt: Knoten lässt den Ton durch, nichts geöffnet
+    doc["nodes"][0]["p"]["plugin"] = json!("");
+    d.command("/graph/set", &[Val::S(doc.to_string())], 7.0);
+    let raw = d.advance(7.5);
+    assert_eq!(u_cmds(&raw, "/open").len(), 0);
+    assert!(d.stage.fx_state()["chains"]["ag:v"].as_array().unwrap().is_empty());
+}

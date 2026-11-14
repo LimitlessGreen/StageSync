@@ -353,6 +353,143 @@ void main() {
   });
 
   testWidgets(
+      'Graph: Plugin-Knoten – Plugin wählen, Regler freigeben, je Stimme',
+      (t) async {
+    final l = graphFed();
+    final doc = jsonDecode(l.graph.toJson()) as Map<String, dynamic>;
+    (doc['nodes'] as List).add({
+      'id': 'n7',
+      'type': 'vst',
+      'p': {'mix': 1, 'bypass': 0, 'voices': false},
+      'ux': 620,
+      'uy': 0
+    });
+    (doc['ui'] as Map).addAll(<String, dynamic>{
+      'stage': [900, 0]
+    });
+    l.handle('/graph/state', [jsonEncode(doc), '']);
+    l.handle('/setup/plugins', [
+      jsonEncode([
+        {
+          'key': 'Dragonfly Hall Reverb.vst3',
+          'name': 'Dragonfly Hall Reverb',
+          'vendor': 'x',
+          'category': 'Fx|Reverb|Stereo',
+          'editor': true
+        },
+        {
+          'key': 'Limiter Stereo.vst3',
+          'name': 'Limiter Stereo',
+          'vendor': 'y',
+          'category': 'Fx|Dynamics|Stereo',
+          'editor': false
+        },
+      ])
+    ]);
+    await open(t, l);
+    expect(find.text('Plugin (VST3)'), findsOneWidget);
+    // Plugin wählen: Liste mit Suche, nach Kategorie gruppiert
+    await t.tap(find.byKey(const Key('act:n7:plugin')));
+    await settle(t);
+    expect(find.text('REVERB'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('addSearch')), 'drag');
+    await settle(t);
+    expect(find.byKey(const Key('add:Limiter Stereo.vst3')), findsNothing);
+    await t.tap(find.byKey(const Key('add:Dragonfly Hall Reverb.vst3')));
+    await settle(t);
+    expect(
+        nodeOf(lastDoc(l), 'n7')['p']['plugin'], 'Dragonfly Hall Reverb.vst3');
+    expect(find.text('öffnet …'), findsOneWidget);
+    // der Server meldet das geöffnete Plugin
+    void fx(double decay) => l.handle('/state/fx', [
+          jsonEncode({
+            'room': [],
+            'ag:n7': [
+              {
+                'fid': 'p',
+                'key': 'Dragonfly Hall Reverb.vst3',
+                'ready': true,
+                'failed': false,
+                'editor': true,
+                'latency': 240,
+                'voices': 0,
+                'touched': [15],
+                'params': [
+                  for (var i = 0; i < 18; i++)
+                    [
+                      i == 15 ? 'Decay' : (i == 3 ? 'Size' : 'Regler $i'),
+                      i == 15 ? decay : 0.5
+                    ]
+                ]
+              }
+            ]
+          })
+        ]);
+    fx(0.7);
+    l.notifyListeners();
+    await settle(t);
+    expect(find.text('Latenz 5 ms'), findsOneWidget);
+    // Regler freigeben: im Fenster bewegte zuerst, Suche, Haken
+    await t.tap(find.byKey(const Key('act:n7:expose')));
+    await settle(t);
+    expect(find.text('bewegt'), findsOneWidget);
+    await t.tap(find.byKey(const Key('expose:15')));
+    await t.enterText(find.byKey(const Key('exposeSearch')), 'size');
+    await settle(t);
+    expect(find.byKey(const Key('expose:15')), findsNothing);
+    await t.tap(find.byKey(const Key('expose:3')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('exposeOk')));
+    await settle(t);
+    expect(nodeOf(lastDoc(l), 'n7')['p']['show'], [15, 3]);
+    // freigegebener Regler: Feld am Knoten, der Wert geht ans Plugin (nicht ins Dokument)
+    l.sent.clear();
+    await t.drag(
+        find.byKey(const Key('f:n7:fx.p.15')).first, const Offset(40, 0));
+    await settle(t);
+    final sets = l.sent.where((s) => s.startsWith('/ag/n7/fx ')).toList();
+    expect(sets, isNotEmpty);
+    final last = jsonDecode(sets.last.substring('/ag/n7/fx '.length)) as List;
+    expect(last.sublist(0, 3), ['param', 'p', 15]);
+    expect(last[3], greaterThan(0.7));
+    expect(l.sent.where((s) => s.startsWith('/graph/set ')), isEmpty);
+    // … und bekommt einen Anschluss: Schwingung → Decay
+    final p = sock('n2', true, 'val'), q = sock('n7', false, 'fx.p.15');
+    await t.timedDragFrom(p, q - p, const Duration(milliseconds: 300));
+    await settle(t);
+    expect(l.graph.linkInto('n7', 'fx.p.15')!['from'], ['n2', 'val']);
+    // Freigabe zurücknehmen löst die Verbindung
+    await t.tap(find.byKey(const Key('act:n7:expose')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('expose:15')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('exposeOk')));
+    await settle(t);
+    expect(nodeOf(lastDoc(l), 'n7')['p']['show'], [3]);
+    expect(l.graph.linkInto('n7', 'fx.p.15'), isNull);
+    // Fenster
+    l.sent.clear();
+    await t.tap(find.byKey(const Key('act:n7:editor')));
+    await settle(t);
+    expect(l.sent.single, '/ag/n7/fx ${jsonEncode(['editor', 'p', 1])}');
+    // Summe: an die Bühne geht nichts; „je Stimme“: der Klang behält seine Position
+    Future<void> wire(String a, String b) async {
+      final p = sock(a, true, 'snd'), q = sock(b, false, 'snd');
+      await t.timedDragFrom(p, q - p, const Duration(milliseconds: 300));
+      await settle(t);
+    }
+
+    await wire('obj:moewen', 'n7');
+    await wire('n7', 'stage');
+    expect(l.graph.linksInto('stage', 'snd'), isEmpty);
+    await t.tap(find.byKey(const Key('f:n7:voices')).first);
+    await settle(t);
+    expect(nodeOf(lastDoc(l), 'n7')['p']['voices'], true);
+    await wire('n7', 'stage');
+    expect(l.graph.linksInto('stage', 'snd').single['from'], ['n7', 'snd']);
+  });
+
+  testWidgets(
       'Graph (Handy): ohne Seitenleiste, Fläche schieben, getrennt gesperrt',
       (t) async {
     final l = graphFed();

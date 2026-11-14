@@ -9,7 +9,7 @@ import 'stage_map.dart' show objColor, objParamHidden;
 
 const nodeW = 210.0, headH = 26.0, rowH = 24.0, nodePad = 5.0;
 
-enum RowKind { output, param, input, group, info }
+enum RowKind { output, param, input, group, info, action }
 
 class GRow {
   final RowKind kind;
@@ -83,12 +83,24 @@ const _catColors = {
 
 const fixedTargets = ['stage', 'room', 'out', 'master'];
 
+/// Rechnet der Knoten [id] jede Stimme einzeln? Fest laut Katalog, beim Plugin-Knoten über „je Stimme“.
+bool byVoice(GraphDoc g, Catalog c, String id) {
+  final n = g.node(id);
+  final def = c.nodes['${n?['type']}'];
+  if (def == null) return false;
+  return def.voices ||
+      (def.type == 'vst' && (n!['p'] as Map)['voices'] == true);
+}
+
+/// Nummer des Plugin-Reglers hinter einem Eingang `fx.p.<nr>`
+int? fxParamNr(String key) =>
+    key.startsWith('fx.p.') ? int.tryParse(key.substring(5)) : null;
+
 /// Trägt der Ton-Ausgang von [id] Stimmen, also Klänge mit Position? Ein Klang ja; ein Knoten, der je
 /// Stimme rechnet, wenn Stimmen in ihn hineingehen; Hall, Echo und Effekte geben nur eine Summe ab.
 bool carriesVoices(GraphDoc g, Catalog c, String id, [Set<String>? seen]) {
   if (id.startsWith('obj:')) return true;
-  final def = c.nodes['${g.node(id)?['type']}'];
-  if (def == null || !def.voices) return false;
+  if (!byVoice(g, c, id)) return false;
   seen ??= {};
   if (!seen.add(id)) return false;
   return g
@@ -107,7 +119,7 @@ bool reachesStage(GraphDoc g, Catalog c, String objId) {
       if ('${k['to'][1]}' != 'snd') continue;
       final to = '${k['to'][0]}';
       if (to == 'stage') return true;
-      if (c.nodes['${g.node(to)?['type']}']?.voices == true) stack.add(to);
+      if (byVoice(g, c, to)) stack.add(to);
     }
   }
   return false;
@@ -190,7 +202,7 @@ class GraphLayout {
           node: n,
           color: _catColors[def.cat] ?? const Color(0xFF444444),
           folded: n['uc'] == true);
-      _nodeRows(b, g);
+      _nodeRows(b, g, l);
       if (n['ux'] == null) {
         final out = g.linksFrom(id).firstOrNull;
         final t = out == null ? null : _byId['${out['to'][0]}'];
@@ -218,7 +230,7 @@ class GraphLayout {
     }
   }
 
-  void _nodeRows(GBox b, GraphDoc g) {
+  void _nodeRows(GBox b, GraphDoc g, StageLink l) {
     final d = b.def;
     for (final s in d.outs) {
       b.rows.add(GRow(RowKind.output, s.key, s.name, sock: s));
@@ -246,7 +258,42 @@ class GraphLayout {
     if (b.def.type == 'fxchain') {
       b.rows.add(GRow(RowKind.info, '', 'Plugins am Browser-Pult'));
     }
+    if (b.def.type == 'vst') _pluginRows(b, g, l, p);
     _finish(b);
+  }
+
+  /// Plugin-Knoten: Plugin wählen, freigegebene Regler als Eingänge, Fenster, Latenz und Stimmen
+  void _pluginRows(GBox b, GraphDoc g, StageLink l, Map p) {
+    final key = '${p['plugin'] ?? ''}';
+    final f = l.nodeFx(b.id);
+    b.rows.add(GRow(RowKind.action, 'plugin',
+        key.isEmpty ? 'Plugin wählen …' : key.replaceAll('.vst3', '')));
+    final names = (f?['params'] as List?) ?? const [];
+    for (final nr in (p['show'] as List?) ?? const []) {
+      final i = gnum(nr).toInt();
+      final k = 'fx.p.$i';
+      final name = i < names.length ? '${(names[i] as List)[0]}' : 'Regler $i';
+      b.rows.add(GRow(RowKind.input, k, name,
+          sock: SockDef(k, 'num', name, def: 0, min: 0, max: 1, step: 0.01),
+          linked: g.linkInto(b.id, k) != null));
+    }
+    if (key.isEmpty) return;
+    if (f == null || f['ready'] != true) {
+      b.rows.add(f?['failed'] == true
+          ? GRow(RowKind.info, 'warn', 'ließ sich nicht öffnen')
+          : GRow(RowKind.info, '', 'öffnet …'));
+      return;
+    }
+    b.rows.add(GRow(RowKind.action, 'expose', 'Regler freigeben …'));
+    if (f['editor'] == true) {
+      b.rows.add(GRow(RowKind.action, 'editor', 'Fenster öffnen'));
+    }
+    final lat = gnum(f['latency']), voices = gnum(f['voices']).toInt();
+    final notes = [
+      if (lat > 0) 'Latenz ${trimNum(lat / 48)} ms',
+      if (voices > 0) '$voices ${voices == 1 ? 'Stimme' : 'Stimmen'}',
+    ];
+    if (notes.isNotEmpty) b.rows.add(GRow(RowKind.info, '', notes.join(' · ')));
   }
 
   void _targetRows(GBox b, GraphDoc g, StageObj? o, Set<String> open) {

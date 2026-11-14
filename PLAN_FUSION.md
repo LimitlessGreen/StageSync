@@ -477,3 +477,43 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Regler aus dem Steuergraphen live, Windows.
   - **Als Nächstes**: Plugin-Knoten im Graphen (ein Plugin je Knoten, freigegebene Regler als Anschlüsse, Schalter
     „auf die Summe / je Stimme“, Sidechain-Eingang bei Plugins mit zweitem Bus, Latenz anzeigen).
+- 2026-11-14: **4e-8 Plugin-Knoten – Plan** (festgelegt in 4e-6: ein Plugin je Knoten, nur freigegebene Regler als
+  Anschlüsse, Schalter „auf die Summe / je Stimme“):
+  - Knotenart `vst` („Plugin“) im Katalog: Ton ein/aus, Eingänge Mischung und Umgehen; im Dokument stehen
+    `p.plugin` (Schlüssel aus der Plugin-Liste), `p.voices` (je Stimme) und `p.show` (freigegebene Regler-Nummern).
+    Freigegebene Regler sind Eingänge `fx.p.<nr>` (wie bei der Effektkette, feste Kennung `p`). Unverbundene
+    Reglerwerte stehen im Plugin selbst (Preset in Szene und Sicherung), nicht im Dokument.
+  - Kern: der Knoten hält immer eine Instanz auf seinem Summen-Bus (sie trägt Zustand, Fenster und Preset). „Je
+    Stimme“ legt für jeden ankommenden Klang eine weitere Instanz an, die der ersten folgt: Regler vom Pult, aus dem
+    Graphen und aus dem Plugin-Fenster gehen an alle. Zustand außerhalb der Regler wird nicht gespiegelt.
+  - Latenz aus `/vst_latency` im Zustand, die App zeigt sie am Knoten; kein Ausgleich.
+  - App: Plugin wählen (Liste mit Suche), Regler freigeben (Liste mit Suche; im Fenster bewegte Regler stehen oben),
+    Felder der freigegebenen Regler am Knoten, Fenster öffnen, Schalter „je Stimme“.
+  - Danach eigener Schritt: Sidechain-Eingang (zweite Klangdefinition mit zweitem Bus).
+- 2026-11-14: **4e-8 Plugin-Knoten fertig (ohne Sidechain)**:
+  - **Kern** (`stage.rs` `vst_sync`, `fx.rs` `Mirror`, `graph.rs` `AG_KEYS`, `catalog.json` Knoten `vst`): wie im
+    Plan oben. Das Plugin steht als einziges Glied (`fid` = `p`) in der Kette des Knotens; Mischung und Umgehen
+    gehen als `/n_set` an die Gruppe und damit an alle Instanzen. „Je Stimme“: je ankommendem Klang ein Bus und
+    eine Instanz; nach dem Öffnen bekommt sie alle Reglerwerte der ersten, danach jeden gesetzten, vom Graphen
+    gelieferten oder im Fenster bewegten Wert. Ohne gewähltes Plugin lässt der Knoten den Ton durch. Anderes
+    Plugin gewählt → alle Instanzen schließen und neu öffnen. `/state/fx` trägt je Plugin jetzt `latency`
+    (Samples), `voices` (Zahl der Stimmen-Instanzen), `touched` (im Fenster zuletzt bewegte Regler) und bis zu
+    256 Regler (vorher 64).
+  - **App**: `StageLink` liest `/setup/plugins` und `/state/fx`. Am Knoten: Zeile mit dem Plugin (antippen →
+    Liste mit Suche, nach Kategorie), „Regler freigeben …“ (Liste mit Suche und Haken, im Fenster bewegte oben
+    mit Vermerk), freigegebene Regler als Eingänge mit Feld (0…1, Wert geht direkt ans Plugin) und Anschluss,
+    „Fenster öffnen“ (nur wenn das Plugin eines hat), Latenz in ms und Zahl der Stimmen. Freigabe zurücknehmen
+    oder Plugin wechseln löst die Verbindungen in diese Regler. Mit „je Stimme“ darf der Knoten an die „Bühne“.
+  - Geprüft: `cargo test` 32 grün (neu `plugin_knoten_summe_und_je_stimme`), `flutter analyze` sauber,
+    `flutter test` 26 grün (neu: Plugin-Knoten). Am echten scsynth (stumm): Dragonfly als Summe und je Stimme
+    (2 Instanzen), Decay gesetzt und zurückgelesen, Schwingung steuert Decay (0,21…0,80), Szene speichern und
+    laden bringt Plugin und beide Stimmen wieder, LSP Limiter meldet 240 Samples. Mitschnitt mit zwei Stimmen:
+    −40,5 dB, nach Dry/Early/Late = 0 völlige Stille → beide Stimmen-Instanzen folgen.
+  - Nicht geprüft: Hören, die App von Hand am Server (nur Widget-Tests), Touch, mehr als zwei Stimmen, CPU.
+  - Offen: Browser-Pult zeigt den Knoten aus dem Katalog, kann aber kein Plugin wählen (ungeprüft). Reglerfelder
+    zeigen 0…1 statt der Einheit des Plugins. Beim Lesen/Schreiben eines Presets meldet VSTPlugin
+    „temporarily suspended“ – das Plugin setzt dabei kurz aus (Szene speichern im laufenden Betrieb!), Dauer und
+    Hörbarkeit ungeprüft. Zustand außerhalb der Regler wird nicht auf die Stimmen gespiegelt. Kein
+    Latenzausgleich. Sidechain-Eingang fehlt noch.
+  - **Als Nächstes**: Sidechain-Eingang am Plugin-Knoten; dann Gruppen-Fader/Stumm im Mischer oder zurück zu
+    Szene/Raumhall und Timeline.

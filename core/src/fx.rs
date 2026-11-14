@@ -10,7 +10,7 @@ use crate::osc::{self, Arg};
 use serde_json::{json, Value};
 
 /// so viele Regler je Plugin gehen an die Bedienplätze (der Rest über das Plugin-Fenster)
-pub const MAX_PARAMS: usize = 64;
+pub const MAX_PARAMS: usize = 256;
 
 #[derive(Clone, Debug, Default)]
 pub struct PluginInfo {
@@ -92,6 +92,20 @@ pub struct Fx {
     pub dirty: bool,
     /// nach dem Öffnen zu ladendes Preset
     pub preset: Option<String>,
+    /// vom Plugin gemeldete Verzögerung in Samples (`/vst_latency`)
+    pub latency: f64,
+    /// weitere Instanzen desselben Plugins, je Stimme eine (Plugin-Knoten „je Stimme“); sie folgen `node`
+    pub mirrors: Vec<Mirror>,
+    /// im Plugin-Fenster zuletzt bewegte Regler (neueste zuerst) – Vorschlag zum Freigeben
+    pub touched: Vec<usize>,
+}
+
+/// Instanz eines Plugins für eine einzelne Stimme
+#[derive(Clone, Debug)]
+pub struct Mirror {
+    pub voice: String,
+    pub node: i32,
+    pub ready: bool,
 }
 
 /// Effektkette eines Objekts, des Raums oder eines Effekt-Knotens im Ton-Graphen
@@ -111,6 +125,7 @@ impl Chain {
         Value::Array(self.fx.iter().map(|f| json!({
             "fid": f.fid, "key": f.key, "name": f.key.trim_end_matches(".vst3"), "mix": f.mix, "bypass": f.bypass,
             "ready": f.ready, "failed": f.failed, "editor": f.editor, "nparams": f.names.len(),
+            "latency": f.latency, "voices": f.mirrors.len(), "touched": f.touched,
             "params": f.names.iter().take(MAX_PARAMS).enumerate()
                 .map(|(i, n)| json!([n, f.vals.get(i).copied().unwrap_or(0.0)])).collect::<Vec<_>>()
         })).collect())

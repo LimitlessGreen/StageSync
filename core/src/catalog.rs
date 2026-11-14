@@ -6,6 +6,8 @@
 //!        Typ `num` Zahl · `pos` Position · `trig` Auslöser · `snd` Ton (mehrere Verbindungen werden addiert).
 //! `params`: Einstellung ohne Anschluss (`num`, `bool`, `sel`, `obj`).
 //! `voices`: der Knoten bearbeitet jede Stimme einzeln (Positionen bleiben); alle anderen Ton-Knoten mischen.
+//!           `"opt"` = umschaltbar über die Einstellung `voices` des Knotens (Plugin-Knoten).
+//! `plugin`: Plugin-Knoten – Plugin in `p.plugin`, freigegebene Regler in `p.show` als Eingänge `fx.p.<nr>`.
 //! Bei den Zielen steht der Wert im Objekt selbst; `group` fasst Regler zu einklappbaren Gruppen zusammen.
 
 use serde_json::Value;

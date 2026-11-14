@@ -110,6 +110,20 @@ class StageLink extends ChangeNotifier {
   /// Klänge (Kennung, Name, Art) aus `/setup/sources`
   List<(String, String, String)> sources = const [];
   List<String> scenes = const [];
+
+  /// VST3: Plugin-Liste (`/setup/plugins`: key, name, vendor, category, editor) und Stand der Effektketten
+  /// (`/state/fx`: je Halter `obj:<id>`, `room`, `ag:<knoten>` eine Liste von Plugins)
+  List<Map<String, dynamic>> plugins = const [];
+  Map<String, dynamic> fx = const {};
+
+  /// Das Plugin eines Plugin-Knotens (genau eines in seiner Kette)
+  Map<String, dynamic>? nodeFx(String id) {
+    final c = fx['ag:$id'];
+    return c is List && c.isNotEmpty && c.first is Map
+        ? (c.first as Map).cast<String, dynamic>()
+        : null;
+  }
+
   List<String> seqs = const [];
 
   /// Marke dieses Bedienplatzes: an ihr erkennt er die selbst angelegten Cues (`/show/added`)
@@ -472,6 +486,23 @@ class StageLink extends ChangeNotifier {
         return true;
       case '/setup/scenes':
         scenes = a.map((e) => e.toString()).toList();
+        return true;
+      case '/setup/plugins':
+        try {
+          plugins = [
+            for (final p in jsonDecode(a[0] as String) as List)
+              (p as Map).cast<String, dynamic>()
+          ];
+        } catch (_) {
+          return false;
+        }
+        return true;
+      case '/state/fx':
+        try {
+          fx = (jsonDecode(a[0] as String) as Map).cast<String, dynamic>();
+        } catch (_) {
+          return false;
+        }
         return true;
       case '/setup/seqs':
         seqs = a.map((e) => e.toString()).toList();

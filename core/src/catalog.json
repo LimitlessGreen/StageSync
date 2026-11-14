@@ -7,6 +7,16 @@
       ],
       "outs": [{"k":"snd","t":"snd","name":"Ton aus"}],
       "params": []},
+    "vst": {"name": "Plugin (VST3)", "cat": "Ton", "voices": "opt", "plugin": true, "tip": "Ein VST3-Plugin. Regler, die einen Anschluss bekommen sollen, freigeben. „je Stimme“: jeder Klang bekommt eine eigene Instanz und behält seine Position; sonst mischt der Knoten zu einer Summe.",
+      "ins": [
+        {"k":"snd","t":"snd","name":"Ton ein"},
+        {"k":"mix","t":"num","name":"Mischung","def":1,"min":0,"max":1,"step":0.05,"fmt":"pct"},
+        {"k":"bypass","t":"num","name":"Umgehen","def":0,"min":0,"max":1,"step":1}
+      ],
+      "outs": [{"k":"snd","t":"snd","name":"Ton aus"}],
+      "params": [
+        {"k":"voices","kind":"bool","name":"je Stimme","def":false}
+      ]},
     "verb": {"name": "Hall", "cat": "Ton", "tip": "Eigener Hall (Stereo). Z. B. mehrere Objekte → Hall → „Lautsprecher diffus“ oder in ein Objekt (dann hat der Hall eine Position).",
       "ins": [
         {"k":"snd","t":"snd","name":"Ton ein"},
