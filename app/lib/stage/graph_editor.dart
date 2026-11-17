@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,6 +17,8 @@ import 'graph_layout.dart';
 import 'motion.dart';
 import 'stage_link.dart';
 import 'stage_map.dart' show ObjInspector;
+
+part 'timeline.dart';
 
 /// Ende einer Verbindung, die gerade gezogen wird (Knoten, Anschluss, Typ, Ausgang?)
 class LinkEnd {
@@ -68,6 +71,13 @@ class GraphPaneState extends State<GraphPane> {
   Map<String, Offset>? _grab;
   Offset _grabAt = Offset.zero;
   final _undo = <String>[], _redo = <String>[];
+
+  /// Timeline unter der Fläche: aufgeklappt und gewählter Kurvenpunkt (Knoten, Stelle in `keys`)
+  /// (null: auf breiten Schirmen offen, am Handy eingeklappt)
+  bool? tlOpenSet;
+  bool tlOpen = true;
+  (String, int)? tlKey;
+  void setTl(VoidCallback f) => setState(f);
 
   StageLink get l => widget.l;
   GraphDoc get g => l.graph;
@@ -277,7 +287,17 @@ class GraphPaneState extends State<GraphPane> {
       }
       return KeyEventResult.ignored;
     }
-    if (key == LogicalKeyboardKey.keyX ||
+    if (key == LogicalKeyboardKey.space) {
+      l.tlPlay(!l.tlPlaying);
+    } else if (tlKey != null &&
+        (key == LogicalKeyboardKey.keyX ||
+            key == LogicalKeyboardKey.delete ||
+            key == LogicalKeyboardKey.backspace)) {
+      // ein gewählter Kurvenpunkt geht vor: nur er wird gelöscht, nicht der Knoten
+      tlDeleteKey();
+    } else if (tlKey != null && key == LogicalKeyboardKey.keyT) {
+      tlInterpKey();
+    } else if (key == LogicalKeyboardKey.keyX ||
         key == LogicalKeyboardKey.delete ||
         key == LogicalKeyboardKey.backspace) {
       deleteSelected();
@@ -291,6 +311,10 @@ class GraphPaneState extends State<GraphPane> {
     } else if (key == LogicalKeyboardKey.keyA) {
       setState(() => sel.addAll([for (final b in layout.boxes) b.id]));
     } else if (key == LogicalKeyboardKey.escape) {
+      if (tlKey != null) {
+        setState(() => tlKey = null);
+        return KeyEventResult.handled;
+      }
       if (sel.isEmpty) return KeyEventResult.ignored;
       setState(sel.clear);
     } else if (key == LogicalKeyboardKey.home) {
@@ -973,7 +997,12 @@ class GraphPaneState extends State<GraphPane> {
     return LayoutBuilder(builder: (context, box) {
       final wide = box.maxWidth >= 900 && showInspector;
       final canvasW = wide ? box.maxWidth - 300 : box.maxWidth;
-      _size = Size(canvasW, box.maxHeight);
+      tlOpen = tlOpenSet ?? box.maxWidth >= 900;
+      // Timeline: aufgeklappt ein gutes Drittel der Höhe (höchstens 260), sonst nur die Leiste
+      final tlH = tlOpen
+          ? math.min(260.0, math.max(150.0, box.maxHeight * 0.36))
+          : 33.0;
+      _size = Size(canvasW, box.maxHeight - tlH);
       if (!_fitted && layout.boxes.isNotEmpty) {
         _fitted = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -981,7 +1010,12 @@ class GraphPaneState extends State<GraphPane> {
         });
       }
       return Row(children: [
-        SizedBox(width: canvasW, child: _canvas()),
+        SizedBox(
+            width: canvasW,
+            child: Column(children: [
+              Expanded(child: _canvas()),
+              SizedBox(height: tlH, child: TimelinePanel(this)),
+            ])),
         if (wide)
           Container(
             width: 300,

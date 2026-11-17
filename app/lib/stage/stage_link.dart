@@ -172,6 +172,34 @@ class StageLink extends ChangeNotifier {
     }
   }
 
+  // ---------------------------------------------------------------- Timeline (Endlosschleife des Graphen)
+  /// Stand aus `/state/tl` (Sekunden, Länge, läuft) und wann er ankam; [tlNow] rechnet weiter
+  double tlT = 0, tlLen = 60;
+  bool tlPlaying = false;
+  DateTime _tlAt = DateTime.now();
+
+  /// Abspielstelle jetzt (läuft die Schleife, ab der letzten Meldung weitergerechnet)
+  double tlNow() {
+    if (!tlPlaying || tlLen <= 0) return tlT;
+    final dt = DateTime.now().difference(_tlAt).inMicroseconds / 1e6;
+    return (tlT + dt) % tlLen;
+  }
+
+  void tlPlay(bool on) {
+    tlT = tlNow();
+    _tlAt = DateTime.now();
+    tlPlaying = on;
+    send('/tl/play', [on ? 1 : 0]);
+    notifyListeners();
+  }
+
+  void tlSeek(double t) {
+    tlT = t.clamp(0, tlLen).toDouble();
+    _tlAt = DateTime.now();
+    send('/tl/seek', [tlT]);
+    notifyListeners();
+  }
+
   /// Knotenkatalog des Graphen (`/catalog`); null, solange er nicht geladen ist
   Catalog? catalog;
 
@@ -497,6 +525,14 @@ class StageLink extends ChangeNotifier {
           return false;
         }
         return true;
+      case '/state/tl':
+        // nur Laufen/Länge lösen ein Neuzeichnen aus; die Stelle rechnet [tlNow] weiter
+        final was = (tlPlaying, tlLen);
+        tlT = gnum(a[0]);
+        tlLen = gnum(a[1], 60);
+        tlPlaying = gnum(a[2]) > 0;
+        _tlAt = DateTime.now();
+        return was != (tlPlaying, tlLen);
       case '/state/fx':
         try {
           fx = (jsonDecode(a[0] as String) as Map).cast<String, dynamic>();

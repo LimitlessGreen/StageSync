@@ -540,3 +540,27 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     zu Internal/External/Link ungeprüft.
   - Nicht geprüft: Hören, realistische Einstellungen (Schwelle/Ratio), App von Hand, Plugins mit Mono-Sidechain.
   - **Als Nächstes**: Gruppen-Fader/Stumm im Mischer oder zurück zu Szene/Raumhall und Timeline.
+- 2026-11-18: **4e-10 Timeline in der App** (Nutzer: „ja perfekt, fang damit an“; Kern hatte sie seit 3c):
+  - **Leiste unter dem Graphen** (`app/lib/stage/timeline.dart`, Teil von `graph_editor.dart`): Abspielen/Anhalten
+    (Knopf und Leertaste wie in Blender), an den Anfang, laufende Zeit, Schleifenlänge als Zahlenfeld (steht im
+    Graph-Dokument, also mit Rückgängig), „+ Kurve“. Breit aufgeklappt (ein gutes Drittel der Höhe, höchstens
+    260 px), am Handy eingeklappt; Pfeil klappt um. Lineal: Klick oder Ziehen springt (`/tl/seek`).
+  - **Spuren** wie im Browser-Pult: Kurven-Knoten mit Ziel und Wertebereich des verbundenen Reglers (sonst
+    „Anzeige von/bis“), Knoten mit Periode (Pfad, Kreisen, Schwingung, Zufall …) als Balken; waagerecht ziehen
+    ändert die Dauer. Kopf der Spur wählt den Knoten im Graphen.
+  - **Kurvenpunkte** (Rauten wie die Schlüsselbilder in Blender): Doppelklick setzt einen weichen Punkt, ziehen
+    verschiebt Zeit und Wert (gegriffen wird, wo der Finger aufsetzt), Klick wählt; T wechselt den Übergang
+    (weich → gerade → Stufe), X/Entf löscht den gewählten Punkt (vor dem Knoten), Esc hebt die Wahl auf;
+    Rechtsklick oder langes Drücken: Menü mit Übergang und Löschen. Alles über das Rückgängig des Graphen.
+  - `StageLink`: `/state/tl` (Stelle, Länge, läuft) mit Weiterrechnen zwischen den Meldungen (`tlNow`),
+    `tlPlay`, `tlSeek`. `curveEval` in Dart rechnet wie `curve_eval` im Kern (eigener Test).
+  - Geprüft: `flutter analyze` sauber, `flutter test` 30 grün (neu: Kurve rechnet wie der Kern; Spuren/Abspielen/
+    Springen/Länge/Periode; Punkte setzen/ziehen/Übergang/löschen/Menü/Rückgängig). Zwei ältere Tests klickten
+    in den Bereich, den jetzt die Timeline belegt (einer klappt sie ein, einer wischt höher). Linux-App im
+    unsichtbaren Bildschirm am Testserver (eigene Ports, stumm): Spuren für Kurve (Pegel), Schwingung (Höhen)
+    und Kreisen, Abspielkopf läuft, Doppelklick setzt Punkt, Ziehen und T wirken, Leertaste hält an; die
+    Sicherung des Servers enthält die geänderten Punkte.
+  - Nicht geprüft: Touch am Handy (langes Drücken, Ziehen), mehrere Bedienplätze gleichzeitig, Hören.
+  - Offen (nach Blender): mehrere Kurven übereinander in einer Spur, Marker, Zoom/Ausschnitt der Zeitachse,
+    mehrere Punkte wählen (Rahmen) und gemeinsam verschieben, Griffe für Bézier-Übergänge.
+  - **Als Nächstes**: Gruppen-Fader/Stumm im Mischer oder Szene/Raumhall; Timeline-Ausbau nach Bedarf.

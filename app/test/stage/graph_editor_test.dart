@@ -184,6 +184,9 @@ void main() {
       (t) async {
     final l = graphFed();
     await open(t, l);
+    // Timeline eingeklappt: der Test legt Knoten im unteren Teil der Fläche an
+    await t.tap(find.byKey(const Key('tlFold')));
+    await settle(t);
     l.sent.clear();
     // „＋ Knoten“ mit Suche
     await t.tap(find.byKey(const Key('graphAdd')));
@@ -570,6 +573,157 @@ void main() {
     expect(find.text('Plugin hat keinen Sidechain-Eingang'), findsNothing);
   });
 
+  test('Timeline: Kurve rechnet wie der Kern (weich, gerade, Stufe, Schleife)',
+      () {
+    final keys = [
+      [0, 0, 'lin'],
+      [10, 1, 'smooth'],
+      [20, 0, 'hold'],
+    ];
+    expect(curveEval(keys, 5, 30, true), closeTo(0.5, 1e-9));
+    expect(curveEval(keys, 15, 30, true),
+        closeTo(0.5, 1e-9)); // weich: Mitte = halber Weg
+    expect(curveEval(keys, 12, 30, true),
+        greaterThan(0.9)); // weich löst sich langsam (gerade: 0,8)
+    expect(
+        curveEval(keys, 25, 30, true), 0); // Stufe hält bis zum Schleifenende
+    expect(
+        curveEval([
+          [5, 2, 'lin'],
+          [15, 4, 'lin']
+        ], 0, 20, true),
+        closeTo(3, 1e-9));
+    expect(
+        curveEval([
+          [5, 2, 'lin'],
+          [15, 4, 'lin']
+        ], 0, 20, false),
+        2);
+    expect(
+        curveEval([
+          [5, 2, 'lin'],
+          [15, 4, 'lin']
+        ], 18, 20, false),
+        4);
+  });
+
+  testWidgets('Timeline: Spuren, Abspielen, Springen, Länge', (t) async {
+    final l = graphFed();
+    final doc = jsonDecode(l.graph.toJson()) as Map<String, dynamic>;
+    (doc['nodes'] as List).add({
+      'id': 'n9',
+      'type': 'curve',
+      'p': {
+        'keys': [
+          [0, -60, 'smooth'],
+          [30, 0, 'smooth']
+        ]
+      },
+      'ux': 0,
+      'uy': 420
+    });
+    (doc['links'] as List).add({
+      'from': ['n9', 'val'],
+      'to': ['obj:moewen', 'gain']
+    });
+    l.handle('/graph/state', [jsonEncode(doc), '']);
+    l.handle('/state/tl', [12.5, 60, 0]);
+    await open(t, l);
+    // Kurve mit Ziel und Bereich des Reglers, Schwingung mit ihrer Periode, Kreisen ebenso
+    expect(find.byKey(const Key('lane:n9')), findsOneWidget);
+    expect(find.text('moewen · Pegel'), findsOneWidget);
+    expect(find.byKey(const Key('lane:n2')), findsOneWidget);
+    expect(find.textContaining('· 10 s'), findsOneWidget);
+    expect(find.text('0:12.5'), findsOneWidget);
+    // Abspielen: Knopf und Leertaste
+    l.sent.clear();
+    await t.tap(find.byKey(const Key('tlPlay')));
+    await settle(t);
+    expect(l.sent.last, '/tl/play [1]');
+    expect(l.tlPlaying, true);
+    await t.sendKeyEvent(LogicalKeyboardKey.space);
+    await settle(t);
+    expect(l.sent.last, '/tl/play [0]');
+    // Lineal: Klick springt
+    final ruler = find.byKey(const Key('tlRuler'));
+    final r = t.getRect(ruler);
+    await t.tapAt(Offset(r.left + r.width / 4, r.center.dy));
+    await settle(t);
+    final seek = l.sent.lastWhere((x) => x.startsWith('/tl/seek '));
+    expect((jsonDecode(seek.substring(9)) as List)[0], closeTo(15, 0.5));
+    // Länge: Feld ziehen ändert die Schleife im Dokument
+    await t.drag(find.byKey(const Key('tlLen')), const Offset(-60, 0));
+    await settle(t);
+    expect(lastDoc(l)['len'], lessThan(60));
+    // Periode ziehen: Schwingung n2 bekommt eine kürzere Dauer
+    final lane = t.getRect(find.byKey(const Key('lane:n2')));
+    final from = Offset(lane.left + 150 + 60, lane.center.dy);
+    await t.timedDragFrom(
+        from, const Offset(-30, 0), const Duration(milliseconds: 300));
+    await settle(t);
+    final per = nodeOf(lastDoc(l), 'n2')['p']['period'] as num;
+    expect(per, lessThan(10));
+    expect(st.sel, {'n2'});
+  });
+
+  testWidgets('Timeline: Kurvenpunkte setzen, ziehen, Übergang, löschen',
+      (t) async {
+    final l = graphFed();
+    await open(t, l);
+    // „+ Kurve“ legt eine Kurve mit zwei Punkten an und wählt sie
+    await t.tap(find.byKey(const Key('tlAdd')));
+    await settle(t);
+    final id = st.sel.single;
+    expect(l.graph.node(id)!['type'], 'curve');
+    List keys() => nodeOf(lastDoc(l), id)['p']['keys'] as List;
+    expect(keys().length, 2);
+    final area = t.getRect(find.byKey(Key('lane:$id')));
+    final w = area.width - 150, len = l.graph.len;
+    Offset at(double sec, double v) => Offset(area.left + 150 + sec / len * w,
+        area.top + 6 + (1 - v) * (area.height - 12 - 1));
+    // Doppelklick auf eine freie Stelle: neuer (weicher) Punkt, nach der Zeit einsortiert
+    await t.tapAt(at(15, 0.8));
+    await t.pump(const Duration(milliseconds: 50));
+    await t.tapAt(at(15, 0.8));
+    await settle(t);
+    expect(keys().length, 3);
+    expect((keys()[1] as List)[0], closeTo(15, 0.5));
+    expect((keys()[1] as List)[2], 'smooth');
+    expect(st.tlKey, (id, 1));
+    // Punkt ziehen: Zeit und Wert folgen
+    await t.timedDragFrom(
+        at(15, 0.8), const Offset(60, 20), const Duration(milliseconds: 300));
+    await settle(t);
+    final moved = keys()[1] as List;
+    expect(moved[0], greaterThan(15));
+    expect(moved[1], lessThan(0.8));
+    // T wechselt den Übergang (weich → gerade), X löscht nur den Punkt, nicht den Knoten
+    await t.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await settle(t);
+    expect((keys()[1] as List)[2], 'lin');
+    await t.sendKeyEvent(LogicalKeyboardKey.keyX);
+    await settle(t);
+    expect(keys().length, 2);
+    expect(l.graph.node(id), isNotNull);
+    expect(st.tlKey, isNull);
+    // Rechtsklick auf einen Punkt: Menü mit Übergang
+    await t.tapAt(at(0, 0), buttons: kSecondaryButton);
+    await settle(t);
+    await t.tap(find.byKey(const Key('interp:hold')));
+    await settle(t);
+    expect((keys()[0] as List)[2], 'hold');
+    // Strg+Z holt den gelöschten Punkt zurück
+    await t.tapAt(at(0, 0));
+    await settle(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(t);
+    expect((l.graph.node(id)!['p']['keys'] as List).length, 3);
+  });
+
   testWidgets(
       'Graph (Handy): ohne Seitenleiste, Fläche schieben, getrennt gesperrt',
       (t) async {
@@ -579,7 +733,7 @@ void main() {
     expect(find.textContaining('Umschalt+A hinzufügen'), findsNothing);
     final tx = st.tx;
     await t.timedDragFrom(
-      origin + const Offset(380, 700),
+      origin + const Offset(380, 600),
       const Offset(-80, 0),
       const Duration(milliseconds: 300),
     );
