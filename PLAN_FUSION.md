@@ -517,3 +517,26 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Latenzausgleich. Sidechain-Eingang fehlt noch.
   - **Als Nächstes**: Sidechain-Eingang am Plugin-Knoten; dann Gruppen-Fader/Stumm im Mischer oder zurück zu
     Szene/Raumhall und Timeline.
+- 2026-11-18: **4e-9 Sidechain-Eingang am Plugin-Knoten**:
+  - **Engine**: neue Klangdefinition `fxVstSc` (`build.scd`): wie `fxVst`, aber `VSTPlugin.ar` bekommt zwei
+    Eingangsbusse (Hauptweg, Stereo-Bus `sc`). Unbeschrieben liefert der Bus Stille. `vstIndex` jetzt fxVst 5,
+    fxVstSc 6, fxRoomVst 4. Ohne `fxVstSc` in defs.json laufen Plugin-Knoten wie bisher (ohne Sidechain).
+  - **Kern**: Katalog-Eingang `sc` („Sidechain“, Typ Ton) am Knoten `vst`. Jeder Plugin-Knoten hat einen eigenen
+    Sidechain-Bus; alles, was hineingeht (Klänge, Summen, Stimmen), wird darauf addiert (`agPatch` an den Kopf der
+    Knoten-Gruppe). Summen- und Stimmen-Instanzen lesen denselben Bus. Sidechain-Verbindungen zählen bei der
+    Reihenfolge der Knoten mit; der Steuergraph übergeht sie. Eine Verbindung nur in den Sidechain ist ein
+    **Abgriff**: der Klang spielt weiter direkt (sonst würde ein Mikro, das nur duckt, verstummen).
+    `/u_cmd`-Stellen kommen jetzt je Halter aus der Definition (`vst_def`); nebenbei behoben: `fx_close_all`
+    schickte beim Raum `/close` an die Stelle von `fxVst` (5 statt 4).
+  - Plugin-Liste: `[inputs]` wird gelesen, `/setup/plugins` meldet `sidechain` (ab zwei Eingangsbussen).
+  - **App**: Sidechain-Eingang addiert wie „Ton ein“, zählt bei der Schleifenprüfung; Hinweis „Plugin hat keinen
+    Sidechain-Eingang“, wenn verbunden und das Plugin nur einen Eingang hat.
+  - Geprüft: `cargo test` 36 grün (neu `plugin_knoten_mit_sidechain`, `plugin_liste_meldet_sidechain`),
+    `flutter analyze` sauber, `flutter test` 27 grün (neu: Sidechain). Am echten scsynth (stumm, eigene Ports):
+    LSP „Sidechain Compressor Stereo“ (meldet `stereo_in` + `sidechain_in`), Wellen durch den Kompressor,
+    Motor (stumm geschaltet) in den Sidechain, Schwelle ganz unten, Ratio ganz oben: mit Verbindung −69 dB,
+    ohne −31,5 dB, Umgehen −34 dB, wieder verbunden −62 dB; „je Stimme“ mit/ohne −75,6/−37,4 dB. Kein NaN,
+    kein Absturz. „Sidechain type“ (Regler 6): 0 und 1 ducken voll, 0,5 nur auf −47 dB – Zuordnung der Werte
+    zu Internal/External/Link ungeprüft.
+  - Nicht geprüft: Hören, realistische Einstellungen (Schwelle/Ratio), App von Hand, Plugins mit Mono-Sidechain.
+  - **Als Nächstes**: Gruppen-Fader/Stumm im Mischer oder zurück zu Szene/Raumhall und Timeline.

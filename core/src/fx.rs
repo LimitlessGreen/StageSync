@@ -20,6 +20,8 @@ pub struct PluginInfo {
     pub category: String,
     pub editor: bool,
     pub synth: bool,
+    /// Zahl der Eingangsbusse; ab 2 kann der Plugin-Knoten einen Sidechain liefern
+    pub inputs: usize,
     pub params: Vec<String>,
 }
 
@@ -40,7 +42,16 @@ pub fn parse_plugins(text: &str) -> Vec<PluginInfo> {
                     p.params = names;
                 }
             }
-            "[inputs]" | "[outputs]" | "[programs]" => {
+            "[inputs]" => {
+                let n = count(lines.next());
+                for _ in 0..n {
+                    lines.next();
+                }
+                if let Some(p) = cur.as_mut() {
+                    p.inputs = n;
+                }
+            }
+            "[outputs]" | "[programs]" => {
                 let n = count(lines.next());
                 for _ in 0..n {
                     lines.next();

@@ -818,3 +818,97 @@ fn plugin_knoten_summe_und_je_stimme() {
     assert_eq!(u_cmds(&raw, "/open").len(), 0);
     assert!(d.stage.fx_state()["chains"]["ag:v"].as_array().unwrap().is_empty());
 }
+
+/// `/s_new` einer Klangdefinition: (Knoten, Aktion, Ziel, Regler)
+fn snews(ev: &[stagecore::Event], def: &str) -> Vec<(i64, i64, i64, std::collections::HashMap<String, f64>)> {
+    ev.iter().filter_map(|e| {
+        let (addr, a) = stagecore::osc::decode(&e.msg)?;
+        if addr != "/s_new" || !matches!(&a[0], Val::S(s) if s == def) {
+            return None;
+        }
+        let i = |v: &Val| if let Val::I(x) = v { *x } else { panic!() };
+        let ctl = a[4..].chunks(2).filter_map(|c| match (&c[0], &c[1]) {
+            (Val::S(k), Val::F(x)) => Some((k.clone(), *x)),
+            _ => None,
+        }).collect();
+        Some((i(&a[1]), i(&a[2]), i(&a[3]), ctl))
+    }).collect()
+}
+
+/// Sidechain: was in den Eingang „Sidechain“ geht, landet als Summe auf einem eigenen Bus, den alle Instanzen
+/// des Plugin-Knotens als zweiten Eingang lesen; der Steuergraph übergeht diese Verbindungen.
+#[test]
+fn plugin_knoten_mit_sidechain() {
+    let mut d = desk();
+    d.stage.set_defs_info(r#"{"vstIndex": {"fxVst": 5, "fxVstSc": 6, "fxRoomVst": 4}}"#).unwrap();
+    d.stage.set_plugins(include_str!("plugins.ini"));
+    d.stage.set_fx_paths(Some("/tmp/presets"), Some("/tmp/plugins.ini"));
+    d.advance(0.0);
+    let comp = "Dragonfly Hall Reverb.vst3";
+    let graph = |voices: bool, sc: bool| {
+        let mut links = vec![json!({"from": ["obj:a", "snd"], "to": ["v", "snd"]}),
+                             json!({"from": ["v", "snd"], "to": [if voices { "stage" } else { "out" }, "snd"]})];
+        if sc {
+            links.push(json!({"from": ["obj:b", "snd"], "to": ["v", "sc"]}));
+            links.push(json!({"from": ["obj:b", "snd"], "to": ["stage", "snd"]}));
+        }
+        json!({"v": 2, "nodes": [{"id": "v", "type": "vst", "p": {"plugin": comp, "voices": voices}}], "links": links})
+    };
+    let scene = json!({"objects": [{"id": "a", "src": "lib:atmo", "x": -5, "y": 5}, {"id": "b", "src": "src_bell", "x": 5, "y": 5}],
+                       "graph": graph(false, true)});
+    d.stage.set_scene("s", &scene.to_string());
+    d.command("/scene/load", &[Val::S("s".into()), Val::F(0.1)], 0.0);
+    let raw = d.advance(0.0);
+    let inst = snews(&raw, "fxVstSc");
+    assert_eq!(inst.len(), 1, "Plugin-Knoten nimmt die Definition mit Sidechain");
+    assert_eq!(snews(&raw, "fxVst").len(), 0);
+    let (sc, bus) = (inst[0].3["sc"], inst[0].3["bus"]);
+    assert!(sc > 0.0 && sc != bus);
+    // /open an die richtige UGen-Stelle (6)
+    let open = raw.iter().find_map(|e| {
+        let (addr, a) = stagecore::osc::decode(&e.msg)?;
+        (addr == "/u_cmd" && matches!(&a[2], Val::S(s) if s == "/open")).then(|| a[1].clone())
+    });
+    assert!(matches!(open, Some(Val::I(6))));
+    // b → Sidechain-Bus, an den Kopf der Knoten-Gruppe (vor dem Plugin); a → Hauptbus
+    let patches = snews(&raw, "agPatch");
+    let to_sc: Vec<_> = patches.iter().filter(|p| p.3["out"] == sc).collect();
+    assert_eq!(to_sc.len(), 1);
+    assert_eq!(to_sc[0].1, 0, "addToHead");
+    assert_eq!(patches.iter().filter(|p| p.3["out"] == bus).count(), 1);
+    // je Stimme: die Stimmen-Instanz liest denselben Sidechain-Bus
+    d.command("/graph/set", &[Val::S(graph(true, true).to_string())], 1.0);
+    let raw = d.advance(1.5);
+    let inst = snews(&raw, "fxVstSc");
+    assert_eq!(inst.len(), 1);
+    assert_eq!(inst[0].3["sc"], sc);
+    // Sidechain-Verbindung lösen: Verbindungen neu, Plugin bleibt offen
+    d.command("/graph/set", &[Val::S(graph(true, false).to_string())], 2.0);
+    let raw = d.advance(2.5);
+    assert!(snews(&raw, "agPatch").iter().all(|p| p.3["out"] != sc));
+    assert_eq!(u_cmds(&raw, "/close").len(), 0);
+    // Knoten weg: alle Instanzen an UGen 6 geschlossen
+    d.command("/graph/set", &[Val::S(json!({"v": 2, "nodes": [], "links": []}).to_string())], 3.0);
+    let raw = d.advance(3.5);
+    let closes: Vec<Val> = raw.iter().filter_map(|e| {
+        let (addr, a) = stagecore::osc::decode(&e.msg)?;
+        (addr == "/u_cmd" && matches!(&a[2], Val::S(s) if s == "/close")).then(|| a[1].clone())
+    }).collect();
+    assert_eq!(closes.len(), 2);
+    assert!(closes.iter().all(|c| matches!(c, Val::I(6))));
+}
+
+/// Plugin-Liste: Plugins mit zweitem Eingangsbus können einen Sidechain bekommen
+#[test]
+fn plugin_liste_meldet_sidechain() {
+    let mut d = desk();
+    let ini = "[plugins]\nn=2\n[plugin]\nname=Comp\nvendor=X\ncategory=Fx\nflags=0\n[inputs]\nn=2\n2,0,Input\n2,1,Sidechain\n\
+               [outputs]\nn=1\n2,0,Output\n[parameters]\nn=0\n[keys]\nn=1\nComp.vst3\n\
+               [plugin]\nname=Hall\nvendor=X\ncategory=Fx\nflags=0\n[inputs]\nn=1\n2,0,Input\n[outputs]\nn=1\n2,0,Output\n\
+               [parameters]\nn=0\n[keys]\nn=1\nHall.vst3\n";
+    d.stage.set_plugins(ini);
+    let st = d.stage.fx_state();
+    let sc: Vec<(String, bool)> = st["plugins"].as_array().unwrap().iter()
+        .map(|p| (p["key"].as_str().unwrap().to_string(), p["sidechain"].as_bool().unwrap())).collect();
+    assert_eq!(sc, vec![("Comp.vst3".into(), true), ("Hall.vst3".into(), false)]);
+}

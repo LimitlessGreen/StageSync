@@ -7,11 +7,12 @@
       ],
       "outs": [{"k":"snd","t":"snd","name":"Ton aus"}],
       "params": []},
-    "vst": {"name": "Plugin (VST3)", "cat": "Ton", "voices": "opt", "plugin": true, "tip": "Ein VST3-Plugin. Regler, die einen Anschluss bekommen sollen, freigeben. „je Stimme“: jeder Klang bekommt eine eigene Instanz und behält seine Position; sonst mischt der Knoten zu einer Summe.",
+    "vst": {"name": "Plugin (VST3)", "cat": "Ton", "voices": "opt", "plugin": true, "tip": "Ein VST3-Plugin. Regler, die einen Anschluss bekommen sollen, freigeben. „je Stimme“: jeder Klang bekommt eine eigene Instanz und behält seine Position; sonst mischt der Knoten zu einer Summe. „Sidechain“: Ton, der das Plugin steuert (z. B. Sprache duckt Musik) – nur bei Plugins mit zweitem Eingang (z. B. LSP Sidechain Compressor, „Sidechain type“ = External).",
       "ins": [
         {"k":"snd","t":"snd","name":"Ton ein"},
         {"k":"mix","t":"num","name":"Mischung","def":1,"min":0,"max":1,"step":0.05,"fmt":"pct"},
-        {"k":"bypass","t":"num","name":"Umgehen","def":0,"min":0,"max":1,"step":1}
+        {"k":"bypass","t":"num","name":"Umgehen","def":0,"min":0,"max":1,"step":1},
+        {"k":"sc","t":"snd","name":"Sidechain"}
       ],
       "outs": [{"k":"snd","t":"snd","name":"Ton aus"}],
       "params": [

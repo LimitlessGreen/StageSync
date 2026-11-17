@@ -7,7 +7,7 @@
 //! Dokument (JSON, `/graph/set` oder Szenen-Datei unter "graph"):
 //!   {"len": 60, "nodes": [{"id": "n1", "type": "path", "p": {...}}],
 //!    "links": [{"from": ["n1", "pos"], "to": ["obj:moewen1", "pos"]}], "ui": {...}}
-//! Ton-Verbindungen ("snd") gehören zum Ton-Graphen und werden hier übergangen.
+//! Ton-Verbindungen ("snd", Sidechain "sc") gehören zum Ton-Graphen und werden hier übergangen.
 
 use crate::stage::P;
 use serde_json::{json, Value};
@@ -312,7 +312,7 @@ impl Graph {
         for l in doc["links"].as_array().cloned().unwrap_or_default() {
             let s = |v: &Value| v.as_str().map(String::from).unwrap_or_else(|| v.to_string());
             let (fnode, fout, tnode, tin) = (s(&l["from"][0]), s(&l["from"][1]), s(&l["to"][0]), s(&l["to"][1]));
-            if !nodes.contains_key(&fnode) || tin == "snd" {
+            if !nodes.contains_key(&fnode) || tin == "snd" || tin == "sc" {
                 continue;
             }
             match nodes.get_mut(&tnode) {

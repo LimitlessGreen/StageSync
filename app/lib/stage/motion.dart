@@ -203,12 +203,15 @@ class GraphDoc {
     links.removeWhere((k) => _s(k['from'][0]) == id || _s(k['to'][0]) == id);
   }
 
-  /// Verbinden. Steuerwerte: je Eingang nur eine Verbindung; Ton (`snd`) wird addiert.
+  /// Ton-Eingänge: „Ton ein“ und der Sidechain am Plugin-Knoten; dort werden Verbindungen addiert
+  static const sndSocks = {'snd', 'sc'};
+
+  /// Verbinden. Steuerwerte: je Eingang nur eine Verbindung; Ton (`snd`, `sc`) wird addiert.
   void link(String from, String fromSock, String target, String sock) {
     links.removeWhere((k) =>
         _s(k['to'][0]) == target &&
         _s(k['to'][1]) == sock &&
-        (sock != 'snd' ||
+        (!sndSocks.contains(sock) ||
             (_s(k['from'][0]) == from && _s(k['from'][1]) == fromSock)));
     links.add({
       'from': [from, fromSock],
@@ -235,7 +238,7 @@ class GraphDoc {
       for (final k in links) {
         final to = _s(k['to'][0]);
         if (_s(k['from'][0]) == cur &&
-            _s(k['to'][1]) == 'snd' &&
+            sndSocks.contains(_s(k['to'][1])) &&
             node(to) != null) {
           stack.add(to);
         }

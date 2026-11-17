@@ -489,6 +489,87 @@ void main() {
     expect(l.graph.linksInto('stage', 'snd').single['from'], ['n7', 'snd']);
   });
 
+  testWidgets('Graph: Sidechain am Plugin-Knoten addiert, Schleife abgelehnt',
+      (t) async {
+    final l = graphFed();
+    final doc = jsonDecode(l.graph.toJson()) as Map<String, dynamic>;
+    (doc['nodes'] as List).addAll([
+      {
+        'id': 'n7',
+        'type': 'vst',
+        'p': {'plugin': 'Hall.vst3', 'voices': false},
+        'ux': 620,
+        'uy': 0
+      },
+      {'id': 'n8', 'type': 'echo', 'p': {}, 'ux': 620, 'uy': 520},
+    ]);
+    (doc['ui'] as Map)['obj:wellen'] = [0, 480];
+    l.handle('/graph/state', [jsonEncode(doc), '']);
+    l.handle('/setup/plugins', [
+      jsonEncode([
+        {
+          'key': 'Hall.vst3',
+          'name': 'Hall',
+          'vendor': 'x',
+          'category': 'Fx',
+          'editor': false,
+          'sidechain': false
+        },
+        {
+          'key': 'Comp.vst3',
+          'name': 'Comp',
+          'vendor': 'x',
+          'category': 'Fx',
+          'editor': false,
+          'sidechain': true
+        },
+      ])
+    ]);
+    void fx(String key) => l.handle('/state/fx', [
+          jsonEncode({
+            'room': [],
+            'ag:n7': [
+              {
+                'fid': 'p',
+                'key': key,
+                'ready': true,
+                'failed': false,
+                'editor': false,
+                'latency': 0,
+                'voices': 0,
+                'touched': [],
+                'params': []
+              }
+            ]
+          })
+        ]);
+    fx('Hall.vst3');
+    await open(t, l);
+    Future<void> wire(String a, String b, String to) async {
+      final p = sock(a, true, 'snd'), q = sock(b, false, to);
+      await t.timedDragFrom(p, q - p, const Duration(milliseconds: 300));
+      await settle(t);
+    }
+
+    expect(find.text('Sidechain'), findsOneWidget);
+    await wire('obj:moewen', 'n7', 'sc');
+    await wire('obj:wellen', 'n7', 'sc');
+    expect(l.graph.linksInto('n7', 'sc').length, 2, reason: 'Ton addiert');
+    expect(find.text('Plugin hat keinen Sidechain-Eingang'), findsOneWidget);
+    // n7 → n8, dann n8 → Sidechain von n7 wäre eine Schleife
+    await wire('n7', 'n8', 'snd');
+    await wire('n8', 'n7', 'sc');
+    expect(l.graph.linksInto('n7', 'sc').length, 2);
+    // Plugin mit zweitem Eingang: kein Hinweis
+    final d2 = jsonDecode(l.graph.toJson()) as Map<String, dynamic>;
+    nodeOf(d2, 'n7')['p']['plugin'] = 'Comp.vst3';
+    l.handle('/graph/state', [jsonEncode(d2), '']);
+    fx('Comp.vst3');
+    l.notifyListeners();
+    await settle(t);
+    expect(find.text('Plugin hat keinen Sidechain-Eingang'), findsNothing);
+  });
+
   testWidgets(
       'Graph (Handy): ohne Seitenleiste, Fläche schieben, getrennt gesperrt',
       (t) async {

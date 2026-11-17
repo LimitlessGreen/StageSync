@@ -390,6 +390,14 @@ vdef.(\fxVst, { |bus, bypass = 0, mix = 1, mono = 0, gate = 1|
 	wet = VSTPlugin.ar(dry, 2, bypass * 2, id: \vst);
 	ReplaceOut.ar(bus, XFade2.ar(dry, wet, (mix.lag(0.1) * env * 2) - 1));
 });
+// Plugin-Knoten mit Sidechain: zweiter Eingangsbus des Plugins liest `sc` (Stereo). Unverbunden ist der Bus in
+// diesem Block nicht beschrieben, In.ar liefert dann Stille.
+vdef.(\fxVstSc, { |bus, sc, bypass = 0, mix = 1, mono = 0, gate = 1|
+	var dry = In.ar(bus, 2), env = EnvGen.kr(Env.asr(0.08, 1, 0.08), gate, doneAction: 2), wet;
+	dry = [dry[0], Select.ar(mono, [dry[1], dry[0]])];
+	wet = VSTPlugin.ar(`[dry, In.ar(sc, 2)], 2, bypass * 2, id: \vst);
+	ReplaceOut.ar(bus, XFade2.ar(dry, wet, (mix.lag(0.1) * env * 2) - 1));
+});
 // Hall-Plugin: bekommt die Hall-Summe, Ausgang links/rechts auf die Hall-Lautsprecher der jeweiligen Seite
 vdef.(\fxRoomVst, { |in, out, bypass = 0, mix = 1, gate = 1|
 	var src = In.ar(in, 1), env = EnvGen.kr(Env.asr(0.3, 1, 0.3), gate, doneAction: 2);

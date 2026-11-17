@@ -365,6 +365,8 @@ struct AgNode {
     /// Plugin-Knoten: gewünschtes Plugin (`p.plugin`) und „je Stimme“ (`p.voices`)
     plugin: String,
     per_voice: bool,
+    /// Plugin-Knoten: Bus des Sidechain-Eingangs (Stereo; alle Instanzen lesen ihn)
+    sc: i32,
 }
 
 impl AgNode {
@@ -375,6 +377,8 @@ impl AgNode {
 
 /// Kennung des einen Plugins in einem Plugin-Knoten
 pub const VST_FID: &str = "p";
+/// Ton-Eingang „Sidechain“ am Plugin-Knoten
+pub const SC_IN: &str = "sc";
 
 fn vst_want(p: &Value) -> (String, bool) {
     let on = |v: &Value| v.as_bool().unwrap_or_else(|| v.as_f64().is_some_and(|x| x > 0.0));
@@ -459,6 +463,8 @@ pub struct Stage {
     ag_nodes: HashMap<String, AgNode>,
     /// Ton-Verbindungen (von, nach) wie im Dokument
     ag_links: Vec<(String, String)>,
+    /// Ton-Verbindungen in den Sidechain-Eingang eines Plugin-Knotens (von, nach)
+    ag_sc: Vec<(String, String)>,
     ag_want: Vec<(String, String, Value)>,
     ag_sig: String,
     ag_patches: Vec<i32>,
@@ -540,6 +546,7 @@ impl Stage {
             now: 0.0,
             ag_nodes: HashMap::new(),
             ag_links: Vec::new(),
+            ag_sc: Vec::new(),
             ag_want: Vec::new(),
             ag_sig: String::new(),
             ag_patches: Vec::new(),
@@ -1142,7 +1149,8 @@ impl Stage {
             self.later(done, Job::FreeBus(b));
         }
         if !o.fx.fx.is_empty() {
-            self.fx_close_all(o.fx.clone(), done);
+            let ugen = self.vst_ugen(&Holder::Obj(o.id.clone()));
+            self.fx_close_all(o.fx.clone(), ugen, done);
         }
         self.ag_refresh();
     }
@@ -1653,9 +1661,23 @@ impl Stage {
         }
     }
 
+    /// Klangdefinition der Plugin-Instanzen eines Halters: Plugin-Knoten mit Sidechain-Eingang (`fxVstSc`, falls
+    /// gebaut), Raum hinter dem Hall, sonst Effektkette auf dem Bus
+    fn vst_def(&self, h: &Holder) -> &'static str {
+        match h {
+            Holder::Room => "fxRoomVst",
+            Holder::Ag(id) if self.ag_nodes.get(id).is_some_and(|a| a.ty == "vst") => self.sc_def(),
+            _ => "fxVst",
+        }
+    }
+
+    /// ältere Definitionen ohne `fxVstSc`: Plugin-Knoten laufen ohne Sidechain weiter
+    fn sc_def(&self) -> &'static str {
+        if self.vst_index.contains_key("fxVstSc") { "fxVstSc" } else { "fxVst" }
+    }
+
     fn vst_ugen(&self, h: &Holder) -> i32 {
-        let def = if *h == Holder::Room { "fxRoomVst" } else { "fxVst" };
-        self.vst_index.get(def).copied().unwrap_or(0)
+        self.vst_index.get(self.vst_def(h)).copied().unwrap_or(0)
     }
 
     /// Plugin in eine Kette hängen und öffnen
@@ -1664,7 +1686,7 @@ impl Stage {
             return self.warn("VST3 nicht verfügbar (fxVst fehlt in defs.json)".into());
         }
         // Gruppe und Bus der Kette
-        let (bus, mono, grp) = match h {
+        let (bus, mono, grp, sc) = match h {
             Holder::Obj(id) => {
                 let Some(i) = self.idx(id) else { return self.warn(format!("unbekanntes Objekt {id}")) };
                 if self.objects[i].fx.grp.is_none() {
@@ -1673,11 +1695,11 @@ impl Stage {
                     self.objects[i].fx.grp = Some(g);
                 }
                 let o = &self.objects[i];
-                (o.bus, if o.stereo { 0.0 } else { 1.0 }, o.fx.grp)
+                (o.bus, if o.stereo { 0.0 } else { 1.0 }, o.fx.grp, 0)
             }
-            Holder::Room => (self.rev_bus, 0.0, None),
+            Holder::Room => (self.rev_bus, 0.0, None, 0),
             Holder::Ag(id) => match self.ag_nodes.get(id) {
-                Some(a) if a.chain.is_some() => (a.bus, 0.0, a.chain.as_ref().unwrap().grp),
+                Some(a) if a.chain.is_some() => (a.bus, 0.0, a.chain.as_ref().unwrap().grp, a.sc),
                 _ => return self.warn(format!("kein Effekt-Knoten {id}")),
             },
         };
@@ -1690,7 +1712,14 @@ impl Stage {
         });
         let node = self.node();
         match grp {
-            Some(g) => self.s_new(t, "fxVst", node, 1, g, &[("bus", bus as f64), ("mix", mix), ("bypass", bypass), ("mono", mono)]),
+            Some(g) => {
+                let def = self.vst_def(h);
+                let mut ctl = vec![("bus", bus as f64), ("mix", mix), ("bypass", bypass), ("mono", mono)];
+                if def == "fxVstSc" {
+                    ctl.push(("sc", sc as f64));
+                }
+                self.s_new(t, def, node, 1, g, &ctl)
+            }
             None => self.s_new(t, "fxRoomVst", node, 3, N_REV,
                                &[("in", bus as f64), ("out", self.atmos_bus as f64), ("mix", mix), ("bypass", bypass)]),
         }
@@ -1734,8 +1763,7 @@ impl Stage {
     }
 
     /// alle Plugins einer Kette schließen und freigeben (Kette verschwindet)
-    fn fx_close_all(&mut self, c: Chain, t: f64) {
-        let ugen = self.vst_index.get("fxVst").copied().unwrap_or(0);
+    fn fx_close_all(&mut self, c: Chain, ugen: i32, t: f64) {
         for f in &c.fx {
             for node in std::iter::once(f.node).chain(f.mirrors.iter().map(|m| m.node)) {
                 self.emit(t, fx::u_cmd(node, ugen, "/close", &[]));
@@ -1983,7 +2011,7 @@ impl Stage {
         }
         json!({"available": !self.vst_index.is_empty(), "chains": m,
                "plugins": self.plugins.iter().map(|p| json!({"key": p.key, "name": p.name, "vendor": p.vendor,
-                   "category": p.category, "editor": p.editor})).collect::<Vec<_>>()})
+                   "category": p.category, "editor": p.editor, "sidechain": p.inputs >= 2})).collect::<Vec<_>>()})
     }
 
     // ------------------------------------------------------------ Ton-Graph
@@ -2011,12 +2039,16 @@ impl Stage {
         let links: Vec<(String, String)> = doc["links"].as_array().map(|a| a.iter()
             .filter(|l| l["to"][1].as_str() == Some("snd"))
             .map(|l| (s(&l["from"][0]), s(&l["to"][0]))).collect()).unwrap_or_default();
+        let sc: Vec<(String, String)> = doc["links"].as_array().map(|a| a.iter()
+            .filter(|l| l["to"][1].as_str() == Some(SC_IN))
+            .map(|l| (s(&l["from"][0]), s(&l["to"][0]))).collect()).unwrap_or_default();
         let mut a: Vec<String> = nodes.iter().map(|n| match n.1.as_str() {
             "vst" => { let (k, v) = vst_want(&n.2); format!("{}:vst:{k}:{v}", n.0) }
             _ => format!("{}:{}", n.0, n.1),
         }).collect();
         a.sort();
-        let mut b: Vec<String> = links.iter().map(|l| format!("{}>{}", l.0, l.1)).collect();
+        let mut b: Vec<String> = links.iter().map(|l| format!("{}>{}", l.0, l.1))
+            .chain(sc.iter().map(|l| format!("{}>{}:sc", l.0, l.1))).collect();
         b.sort();
         let sig = format!("{}|{}", a.join(","), b.join(","));
         let mut sync = false;
@@ -2025,6 +2057,7 @@ impl Stage {
             self.ag_dirty = false;
             self.ag_want = nodes;
             self.ag_links = links;
+            self.ag_sc = sc;
             self.ag_build(t);
             sync = true;
         }
@@ -2033,10 +2066,11 @@ impl Stage {
             sync = true;
             let ids: Vec<String> = self.ag_nodes.iter().filter(|(_, a)| a.chain.is_some()).map(|(k, _)| k.clone()).collect();
             for id in ids {
+                let ugen = self.vst_ugen(&Holder::Ag(id.clone()));
                 let a = self.ag_nodes.get_mut(&id).unwrap();
                 let c = a.chain.as_mut().unwrap();
                 let old = Chain { fx: std::mem::take(&mut c.fx), grp: None };
-                self.fx_close_all(old, t);
+                self.fx_close_all(old, ugen, t);
                 if let Some(list) = data.get(&id) {
                     self.fx_restore(&Holder::Ag(id.clone()), list, t);
                 }
@@ -2051,9 +2085,9 @@ impl Stage {
     /// ankommende Stimme eine eigene Instanz auf ihrem Bus halten.
     fn vst_sync(&mut self, t: f64) {
         let ids: Vec<String> = self.ag_nodes.iter().filter(|(_, a)| a.ty == "vst").map(|(k, _)| k.clone()).collect();
-        let ugen = self.vst_index.get("fxVst").copied().unwrap_or(0);
         for id in ids {
             let h = Holder::Ag(id.clone());
+            let (def, ugen) = (self.vst_def(&h), self.vst_ugen(&h));
             let a = &self.ag_nodes[&id];
             let (want, mix, bypass) = (a.plugin.clone(), a.last.get("mix").copied().unwrap_or(1.0),
                                        a.last.get("bypass").copied().unwrap_or(0.0));
@@ -2062,14 +2096,14 @@ impl Stage {
                 if let Some(a) = self.ag_nodes.get_mut(&id) {
                     let c = a.chain.as_mut().unwrap();
                     let old = Chain { fx: std::mem::take(&mut c.fx), grp: None };
-                    self.fx_close_all(old, t);
+                    self.fx_close_all(old, ugen, t);
                 }
                 if !want.is_empty() {
                     self.fx_add(&h, &want, Some(VST_FID.into()), mix, bypass, None, t);
                 }
             }
             let a = &self.ag_nodes[&id];
-            let grp = a.chain.as_ref().and_then(|c| c.grp);
+            let (grp, sc) = (a.chain.as_ref().and_then(|c| c.grp), a.sc);
             let voices: Vec<(String, i32)> = if a.per_voice { a.voices.iter().map(|(v, x)| (v.clone(), x.0)).collect() } else { Vec::new() };
             let Some(f) = a.chain.as_ref().and_then(|c| c.fx.first()) else { continue };
             let (key, old) = (f.key.clone(), f.mirrors.clone());
@@ -2089,7 +2123,8 @@ impl Stage {
                 }
                 let node = self.node();
                 if let Some(g) = grp {
-                    self.s_new(t, "fxVst", node, 1, g, &[("bus", bus as f64), ("mix", mix), ("bypass", bypass), ("mono", 0.0)]);
+                    self.s_new(t, def, node, 1, g, &[("bus", bus as f64), ("sc", sc as f64), ("mix", mix),
+                                                    ("bypass", bypass), ("mono", 0.0)]);
                     self.emit(t, fx::u_cmd(node, ugen, "/open", &[Arg::S(&key), Arg::I(0), Arg::I(0), Arg::I(0)]));
                     keep.push(fx::Mirror { voice: v, node, ready: false });
                     self.fx_dirty = true;
@@ -2120,8 +2155,9 @@ impl Stage {
                     self.emit(t, osc::msg("/g_new", &[Arg::I(grp), Arg::I(1), Arg::I(G_AG)]));
                     let bus = self.alloc_bus();
                     let (plugin, per_voice) = vst_want(p);
+                    let sc = if ty == "vst" { self.alloc_bus() } else { 0 };
                     let mut a = AgNode { ty: ty.clone(), grp, bus, synth: None, last: HashMap::new(), chain: None,
-                                         voices: HashMap::new(), plugin, per_voice };
+                                         voices: HashMap::new(), plugin, per_voice, sc };
                     if ty == "vst" {
                         for (k, d) in ag_keys(ty).unwrap() {
                             a.last.insert(k.to_string(), p.get(*k).and_then(Value::as_f64).unwrap_or(*d));
@@ -2167,8 +2203,9 @@ impl Stage {
             }
             order.push(id.to_string());
         }
+        let feeds: Vec<(String, String)> = self.ag_links.iter().chain(&self.ag_sc).cloned().collect();
         for id in &ids {
-            visit(id, &self.ag_links, &keep, &mut seen, &mut order);
+            visit(id, &feeds, &keep, &mut seen, &mut order);
         }
         for id in &order {
             let g = keep[id].grp;
@@ -2295,6 +2332,15 @@ impl Stage {
                 }
             }
         }
+        // Sidechain: alles, was hineingeht, als Summe auf den Sidechain-Bus des Plugin-Knotens (vor dessen Plugin)
+        for (from, to) in self.ag_sc.clone() {
+            let Some((db, grp)) = self.ag_nodes.get(&to).filter(|a| a.ty == "vst").map(|a| (a.sc, a.grp)) else { continue };
+            for s in outs.get(&from).cloned().unwrap_or_default() {
+                let n = self.node();
+                self.s_new(t, "agPatch", n, 0, grp, &[("in", s.bus as f64), ("out", db as f64), ("mono", s.mono)]);
+                self.ag_patches.push(n);
+            }
+        }
         if lost {
             self.warn("Graph: eine Summe (Hall, Echo, Effekte) hat keine Position – an „Bühne“ kommen nur Klänge an. \
                        Summe in „Lautsprecher diffus“, den Raumhall oder den Ton-Eingang eines Klangs leiten.".into());
@@ -2325,7 +2371,11 @@ impl Stage {
 
     fn ag_free(&mut self, a: AgNode, t: f64) {
         if let Some(c) = &a.chain {
-            self.fx_close_all(c.clone(), t);
+            let ugen = self.vst_index.get(if a.ty == "vst" { self.sc_def() } else { "fxVst" }).copied().unwrap_or(0);
+            self.fx_close_all(c.clone(), ugen, t);
+        }
+        if a.ty == "vst" {
+            self.later(t + 0.1, Job::FreeBus(a.sc));
         }
         // erst nach dem Ausblenden der Verbindungen freigeben
         self.later(t + 0.1, Job::Send(osc::msg("/n_free", &[Arg::I(a.grp)])));
@@ -2407,7 +2457,8 @@ impl Stage {
         }
         let room = std::mem::take(&mut self.room_fx);
         if !room.fx.is_empty() {
-            self.fx_close_all(room, t);
+            let ugen = self.vst_ugen(&Holder::Room);
+            self.fx_close_all(room, ugen, t);
         }
         if let Some(rf) = j.get("roomFx") {
             self.fx_restore(&Holder::Room, rf, t);

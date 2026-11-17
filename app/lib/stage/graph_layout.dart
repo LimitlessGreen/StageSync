@@ -284,6 +284,14 @@ class GraphLayout {
           : GRow(RowKind.info, '', 'öffnet …'));
       return;
     }
+    // Sidechain verbunden, aber das Plugin hat keinen zweiten Eingang
+    final info = l.plugins.where((x) => x['key'] == key).firstOrNull;
+    if (g.linksInto(b.id, 'sc').isNotEmpty &&
+        info != null &&
+        info['sidechain'] == false) {
+      b.rows.add(
+          GRow(RowKind.info, 'warn', 'Plugin hat keinen Sidechain-Eingang'));
+    }
     b.rows.add(GRow(RowKind.action, 'expose', 'Regler freigeben …'));
     if (f['editor'] == true) {
       b.rows.add(GRow(RowKind.action, 'editor', 'Fenster öffnen'));
