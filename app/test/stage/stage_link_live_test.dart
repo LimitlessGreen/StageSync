@@ -241,4 +241,55 @@ void main() {
   },
       skip: host == null ? 'STAGE_TEST_HOST nicht gesetzt' : false,
       timeout: const Timeout(Duration(seconds: 60)));
+
+  // Szene und Raumhall wie im Szenen-Inspektor der App. Speichert Szene und Raum – deshalb nur gegen einen
+  // Testserver mit eigener Wurzel/Datenordner laufen lassen.
+  test('Szene und Raumhall am stageserver', () async {
+    SharedPreferences.setMockInitialValues({});
+    final l = StageLink();
+    await l.connect(host!, Platform.environment['STAGE_TEST_PIN'] ?? '');
+    await until(() => l.connected, 'verbunden');
+    await until(() => l.rooms.isNotEmpty && l.roomP.isNotEmpty, 'Räume und Hallwerte');
+    print('Räume ${l.rooms}, aktuell ${l.roomName} ${l.roomP}, Szenen ${l.scenes}');
+
+    final other = l.rooms.firstWhere((r) => r != l.roomName);
+    l.send('/room/preset', [other]);
+    await until(() => l.roomName == other, 'Preset $other');
+    l.send('/room/set', ['t60', 3.3]);
+    await until(() => (l.roomP['t60']! - 3.3).abs() < 1e-6, 'Nachhall 3,3 s');
+    l.send('/room/save', ['apptest']);
+    await until(() => l.rooms.contains('apptest'), 'Raum gespeichert');
+
+    l.send('/scene/save', ['apptest']);
+    await until(() => l.scenes.contains('apptest') && l.scene == 'apptest', 'Szene gespeichert');
+    final first = l.scenes.firstWhere((s) => s != 'apptest');
+    l.send('/scene/load', [first, 0.5]);
+    await until(() => l.scene == first, 'Szene $first geladen');
+    l.send('/scene/load', ['apptest', 0.5]);
+    await until(() => l.scene == 'apptest' && (l.roomP['t60']! - 3.3).abs() < 1e-6,
+        'eigene Szene bringt den Hall zurück');
+    print('Szene apptest: ${l.roomName} ${l.roomP}');
+
+    // Hall-Plugin: hinzufügen, ausschalten, Anteil, entfernen
+    await until(() => l.plugins.isNotEmpty, 'Plugin-Liste');
+    final dragon = l.plugins.where((p) => '${p['key']}'.startsWith('Dragonfly Hall')).firstOrNull;
+    if (dragon != null) {
+      List<Map> room() => [for (final f in (l.fx['room'] as List?) ?? const []) f as Map];
+      final before = room().length;
+      l.send('/room/fx', ['add', dragon['key']]);
+      await until(() => room().length == before + 1 && room().last['ready'] == true, 'Hall-Plugin geladen', ms: 15000);
+      final fid = '${room().last['fid']}';
+      l.send('/room/fx', ['bypass', fid, 1]);
+      await until(() => room().last['bypass'] == true || room().last['bypass'] == 1, 'ausgeschaltet');
+      l.send('/room/fx', ['mix', fid, 0.25]);
+      await until(() => (room().last['mix'] as num) == 0.25, 'Anteil');
+      print('Hall-Plugin: ${room().last['name']}, ${(room().last['params'] as List).length} Regler');
+      l.send('/room/fx', ['remove', fid]);
+      await until(() => room().length == before, 'entfernt');
+    }
+    l.disconnect();
+    l.dispose();
+  },
+      skip: host == null ? 'STAGE_TEST_HOST nicht gesetzt' : false,
+      timeout: const Timeout(Duration(seconds: 60)));
 }

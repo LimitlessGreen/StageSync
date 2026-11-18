@@ -111,6 +111,9 @@ class StageLink extends ChangeNotifier {
   List<(String, String, String)> sources = const [];
   List<String> scenes = const [];
 
+  /// Raum-Presets (`/setup/rooms`)
+  List<String> rooms = const [];
+
   /// VST3: Plugin-Liste (`/setup/plugins`: key, name, vendor, category, editor, sidechain) und Stand der Effektketten
   /// (`/state/fx`: je Halter `obj:<id>`, `room`, `ag:<knoten>` eine Liste von Plugins)
   List<Map<String, dynamic>> plugins = const [];
@@ -521,6 +524,9 @@ class StageLink extends ChangeNotifier {
           for (var i = 0; i + 2 < a.length; i += 3)
             (a[i].toString(), a[i + 1].toString(), a[i + 2].toString())
         ];
+        return true;
+      case '/setup/rooms':
+        rooms = a.map((e) => e.toString()).toList();
         return true;
       case '/setup/scenes':
         scenes = a.map((e) => e.toString()).toList();

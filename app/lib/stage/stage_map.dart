@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import '../showcontrol/ui/design_system/sc_colors.dart';
 import 'fields.dart';
 import 'motion.dart';
+import 'scene_panel.dart';
 import 'stage_link.dart';
 
 // ------------------------------------------------------------------ Namen, Farben, Regler
@@ -209,6 +210,7 @@ class StagePane extends StatefulWidget {
 class StagePaneState extends State<StagePane> {
   final view = MapView();
   StageSel? _sel;
+  bool _scene = false; // schmal: Szenen-Inspektor über den Knopf auf der Karte
   bool _fitted = false;
   Size _size = Size.zero;
 
@@ -536,7 +538,11 @@ class StagePaneState extends State<StagePane> {
         : spk >= 0
             ? SpkInspector(l, spk,
                 key: ValueKey('spk:${sel!.id}'), onClose: _close)
-            : null;
+            : _scene
+                ? SceneInspector(l,
+                    key: const Key('sceneInspector'),
+                    onClose: () => setState(() => _scene = false))
+                : null;
 
     final map = LayoutBuilder(builder: (context, box) {
       _size = box.biggest;
@@ -579,6 +585,15 @@ class StagePaneState extends State<StagePane> {
               tip: 'Ganzes Gelände zeigen',
               icon: Icons.fit_screen,
               onTap: () => setState(() => view.fit(l.zones))),
+          const SizedBox(width: 6),
+          _MapButton(
+              key: const Key('sceneBtn'),
+              tip: 'Szene und Raumhall',
+              icon: Icons.tune,
+              onTap: () => setState(() {
+                    _sel = null;
+                    _scene = !_scene;
+                  })),
         ]),
       ),
     ]);
@@ -593,6 +608,9 @@ class StagePaneState extends State<StagePane> {
                 color: ScColors.surface,
                 border: Border(left: BorderSide(color: ScColors.divider))),
             child: inspector ??
+                (l.connected
+                    ? SceneInspector(l, key: const Key('sceneInspector'))
+                    : null) ??
                 const Padding(
                     padding: EdgeInsets.all(20),
                     child: Text(
@@ -1374,7 +1392,9 @@ class _ParamSliderState extends State<ParamSlider> {
       message: widget.tip,
       waitDuration: const Duration(milliseconds: 600),
       child: Row(children: [
-        SizedBox(width: 62, child: Text(widget.name)),
+        SizedBox(
+            width: 84,
+            child: Text(widget.name, overflow: TextOverflow.ellipsis)),
         Expanded(
           child: Slider(
             value: _toPos(v),

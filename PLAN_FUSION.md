@@ -598,3 +598,20 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
   - Nicht geprüft: Rückgängig über Bedienplätze hinweg (jeder Platz hat seinen eigenen Verlauf; nimmt einer zurück,
     überschreibt er auch fremde Änderungen, die danach kamen).
   - **Als Nächstes**: Szene/Raumhall oder Timeline-Ausbau; M-Taste am Knoten im Graph-Editor (Blender) nach Bedarf.
+- 2026-11-18: **4e-12 Szene und Raumhall in der App** (Nutzer: „Szene/Raumhall“):
+  - **Szenen-Inspektor** (`app/lib/stage/scene_panel.dart`) wie `buildScene` und Szenen-Menü im Browser-Pult: breit
+    rechts, wenn nichts gewählt ist; am Handy über den neuen Knopf auf der Karte (Regler-Symbol, Schließen oben).
+    Szene laden (Chips, Überblendzeit 0–10 s), aktuellen Stand speichern (Name wie `clean` im Pult bereinigt,
+    vorhandener Name fragt nach), Raum-Presets (`/setup/rooms`, neu in `StageLink.rooms`), fünf Hall-Regler
+    (im Graphen verbundene zeigen „Graph“ und sind gesperrt), als Raum speichern, Hall-Plugins, „Kurz erklärt“.
+  - **`FxSection`** (Effektkette eines Halters: hinzufügen mit Suche `PluginPicker`, Ein/Aus, Fenster, entfernen,
+    Anteil und Regler aufklappbar) – allgemein für `room`, `obj:<id>`, `ag:<id>`; im Objekt-Inspektor noch nicht
+    eingebaut. Ohne ◆ (Kurve in der Timeline) und ohne „in der Kette nach vorn“.
+  - `ParamSlider`: Namensspalte 84 statt 62 px („Dämpfung“, „Early Level“ brachen um).
+  - Geprüft: `flutter analyze` sauber, `flutter test` 32 grün (neu: Szene/Raum/Plugins breit, Knopf am Handy).
+    Live-Test `Szene und Raumhall am stageserver` gegen Testserver (eigene Wurzel mit kopiertem `scenes/`, eigener
+    Datenordner, JACK-Dummy): Preset, Nachhall 3,3 s, Raum speichern, Szene speichern/laden bringt den Hall
+    zurück, Dragonfly als Hall-Plugin laden, aus, Anteil, entfernen. Linux-App im unsichtbaren Bildschirm:
+    Inspektor, Plugin-Suche, Dragonfly mit 18 Reglern, Entfernen.
+  - Nicht geprüft: Hören, Touch am Handy, Plugin-Fenster öffnen aus der App.
+  - **Als Nächstes**: Effekte im Objekt-Inspektor (mit `FxSection`), Timeline-Ausbau oder M-Taste am Knoten.

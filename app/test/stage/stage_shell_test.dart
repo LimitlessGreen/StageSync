@@ -621,7 +621,7 @@ void main() {
     final st = t.state<StagePaneState>(find.byType(StagePane));
     expect(st.view.cx, 0); // auf das Gelände eingepasst
     expect(st.view.cy, 10);
-    expect(find.textContaining('Objekt ziehen'), findsOneWidget);
+    expect(find.byKey(const Key('sceneInspector')), findsOneWidget);
 
     // Objekt antippen → Inspektor
     await t.tapAt(at(t, 1, 2));
@@ -926,6 +926,117 @@ void main() {
     expect(l.sent.first, '/obj/moewen/mute [1]');
     expect(l.sent.skip(1).every((m) => m.startsWith('/master/gain')), isTrue);
     expect(l.sent.length, greaterThan(1));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Bühne: Szene laden/speichern, Raumhall, Hall-Plugins', (t) async {
+    final l = stageFed();
+    l.handle('/setup/scenes', ['hafen', 'markt']);
+    l.handle('/setup/rooms', ['salon', 'kirche']);
+    l.handle('/state/meta', ['hafen']);
+    l.handle('/state/room', [
+      jsonEncode({
+        'name': 'salon',
+        'p': {'t60': 1.2, 'size': 1, 'damp': 6000, 'pre': 0.02, 'amp': 1}
+      })
+    ]);
+    l.handle('/setup/plugins', [
+      jsonEncode([
+        {'key': 'Dragonfly Hall.vst3', 'name': 'Dragonfly Hall', 'vendor': 'Michael Willis', 'category': 'Fx|Reverb', 'editor': true},
+        {'key': 'LSP Limiter.vst3', 'name': 'LSP Limiter', 'vendor': 'LSP', 'category': 'Fx|Dynamics'},
+      ])
+    ]);
+    l.handle('/state/fx', [
+      jsonEncode({
+        'room': [
+          {'fid': 'a', 'key': 'Dragonfly Hall.vst3', 'name': 'Dragonfly Hall', 'mix': 0.5, 'bypass': 0, 'ready': true,
+           'editor': true, 'nparams': 3, 'params': [['Decay', 0.4], ['Size', 0.3]]}
+        ]
+      })
+    ]);
+    await pump(t, l, size: const Size(1200, 900));
+    await t.tap(find.text('Bühne'));
+    await settle(t);
+    // nichts gewählt (breit): rechts steht die Szene
+    expect(find.byKey(const Key('sceneInspector')), findsOneWidget);
+    expect(find.textContaining('hafen'), findsWidgets);
+    l.sent.clear();
+
+    // Szene laden mit Überblendzeit
+    await t.tap(find.byKey(const Key('scene:markt')));
+    expect(l.sent.last, '/scene/load ["markt",3.0]');
+    // speichern unter vorhandenem Namen fragt nach; Name wird wie im Pult bereinigt
+    await t.enterText(find.byKey(const Key('sceneName')), 'Markt am Abend');
+    await t.tap(find.byKey(const Key('sceneSave')));
+    await settle(t);
+    expect(l.sent.last, '/scene/save ["markt_am_abend"]');
+    await t.enterText(find.byKey(const Key('sceneName')), 'hafen');
+    await t.tap(find.byKey(const Key('sceneSave')));
+    await settle(t);
+    expect(find.text('Szene „hafen“ überschreiben?'), findsOneWidget);
+    await t.tap(find.text('Überschreiben'));
+    await settle(t);
+    expect(l.sent.last, '/scene/save ["hafen"]');
+
+    // Raum: Preset, Regler, speichern
+    await t.tap(find.byKey(const Key('room:kirche')));
+    expect(l.sent.last, '/room/preset ["kirche"]');
+    await t.drag(find.descendant(of: find.byKey(const Key('rp:t60')), matching: find.byType(Slider)), const Offset(60, 0));
+    await settle(t);
+    expect(l.sent.last, startsWith('/room/set ["t60",'));
+    await t.enterText(find.byKey(const Key('roomName')), 'Park');
+    await t.tap(find.byKey(const Key('roomSave')));
+    await settle(t);
+    expect(l.sent.last, '/room/save ["park"]');
+    await t.pump(const Duration(seconds: 3)); // Meldung „gespeichert“ abwarten
+    await settle(t);
+
+    // Hall-Plugin: aus, aufklappen, Anteil, Regler, entfernen, neues wählen
+    await t.ensureVisible(find.byKey(const Key('fx:a')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('fxByp:a')));
+    expect(l.sent.last, '/room/fx ["bypass","a",1]');
+    await t.tap(find.descendant(of: find.byKey(const Key('fx:a')), matching: find.byTooltip('Regler zeigen')));
+    await settle(t);
+    expect(find.text('Decay'), findsOneWidget);
+    expect(find.text('1 weitere Regler im Plugin-Fenster.'), findsOneWidget);
+    await t.ensureVisible(find.byKey(const Key('fxMix:a')));
+    await t.drag(find.descendant(of: find.byKey(const Key('fxMix:a')), matching: find.byType(Slider)), const Offset(30, 0));
+    await settle(t);
+    expect(l.sent.last, startsWith('/room/fx ["mix","a",'));
+    await t.tap(find.byKey(const Key('fxDel:a')));
+    expect(l.sent.last, '/room/fx ["remove","a"]');
+    await t.ensureVisible(find.byKey(const Key('fxAdd:room')));
+    await t.tap(find.byKey(const Key('fxAdd:room')));
+    await settle(t);
+    await t.enterText(find.byKey(const Key('pluginSearch')), 'limit');
+    await settle(t);
+    final pick = find.byType(AlertDialog);
+    expect(find.descendant(of: pick, matching: find.text('Dragonfly Hall')), findsNothing);
+    await t.tap(find.descendant(of: pick, matching: find.text('LSP Limiter')));
+    await settle(t);
+    expect(l.sent.last, '/room/fx ["add","LSP Limiter.vst3"]');
+
+    // Objekt gewählt → Objekt-Inspektor statt Szene
+    await t.tapAt(at(t, 1, 2));
+    await settle(t);
+    expect(find.byKey(const Key('sceneInspector')), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Bühne (Handy): Szene über den Knopf auf der Karte', (t) async {
+    final l = stageFed();
+    l.handle('/setup/rooms', ['salon']);
+    await pump(t, l, size: const Size(400, 800));
+    await t.tap(find.text('Bühne'));
+    await settle(t);
+    expect(find.byKey(const Key('sceneInspector')), findsNothing);
+    await t.tap(find.byKey(const Key('sceneBtn')));
+    await settle(t);
+    expect(find.byKey(const Key('sceneInspector')), findsOneWidget);
+    await t.tap(find.descendant(of: find.byKey(const Key('sceneInspector')), matching: find.byTooltip('Schließen')));
+    await settle(t);
+    expect(find.byKey(const Key('sceneInspector')), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 }
