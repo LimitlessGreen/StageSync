@@ -79,6 +79,9 @@ class GraphPaneState extends State<GraphPane> {
   bool tlOpen = true;
   (String, int)? tlKey;
 
+  /// Gewählte Kurvenpunkte (über alle Spuren; die Punkt-Listen selbst, nicht ihre Stelle). [tlKey] ist der aktive.
+  final tlSel = Set<List>.identity();
+
   /// Sichtbarer Ausschnitt der Zeitachse in Sekunden (null = bis zum Ende der Schleife); Maus über der Timeline
   double tlA = 0;
   double? tlB;
@@ -291,13 +294,14 @@ class GraphPaneState extends State<GraphPane> {
     }
     if (key == LogicalKeyboardKey.space) {
       l.tlPlay(!l.tlPlaying);
-    } else if (tlKey != null &&
+    } else if ((tlKey != null || tlSel.isNotEmpty) &&
         (key == LogicalKeyboardKey.keyX ||
             key == LogicalKeyboardKey.delete ||
             key == LogicalKeyboardKey.backspace)) {
       // ein gewählter Kurvenpunkt geht vor: nur er wird gelöscht, nicht der Knoten
       tlDeleteKey();
-    } else if (tlKey != null && key == LogicalKeyboardKey.keyT) {
+    } else if ((tlKey != null || tlSel.isNotEmpty) &&
+        key == LogicalKeyboardKey.keyT) {
       tlInterpKey();
     } else if (key == LogicalKeyboardKey.keyX ||
         key == LogicalKeyboardKey.delete ||
@@ -313,8 +317,11 @@ class GraphPaneState extends State<GraphPane> {
     } else if (key == LogicalKeyboardKey.keyA) {
       setState(() => sel.addAll([for (final b in layout.boxes) b.id]));
     } else if (key == LogicalKeyboardKey.escape) {
-      if (tlKey != null) {
-        setState(() => tlKey = null);
+      if (tlKey != null || tlSel.isNotEmpty) {
+        setState(() {
+          tlKey = null;
+          tlSel.clear();
+        });
         return KeyEventResult.handled;
       }
       if (sel.isEmpty) return KeyEventResult.ignored;
@@ -1128,7 +1135,11 @@ class GraphPaneState extends State<GraphPane> {
             'Umschalt+A hinzufügen · G greifen · X löschen · Umschalt+D duplizieren · '
             'H einklappen · A alles wählen · Alt+A nichts · Strg+Z rückgängig · '
             'Strg+Rechtsziehen Verbindungen schneiden · Mausrad Zoom · mittlere Taste schieben · '
-            'Pos1 alles zeigen · N diese Leiste'),
+            'Pos1 alles zeigen · N diese Leiste\n\n'
+            'Timeline: Leertaste abspielen · Doppelklick Punkt setzen · Ziehen auf freier Fläche = Rahmen '
+            '(Umschalt: dazu) · Umschalt+Klick Punkt dazu/weg · gewählte Punkte gemeinsam ziehen · '
+            'T Übergang · X löschen · Strg+Mausrad Zoom (über dem Lineal ohne Strg) · Umschalt+Mausrad '
+            'schieben · zwei Finger auf dem Lineal zoomen · Pos1 über der Timeline ganze Schleife'),
       ]);
     }
     if (b.obj != null) {

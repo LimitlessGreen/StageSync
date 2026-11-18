@@ -150,8 +150,14 @@ extension GraphTimeline on GraphPaneState {
     if (_locked) return;
     _snap();
     final def = l.catalog!.nodes['curve']!;
-    final at =
+    var at =
         toGraph(_size.center(Offset.zero)) - const Offset(nodeW / 2, headH / 2);
+    // nicht auf einen vorhandenen Knoten legen: nach unten rücken, bis der Kasten frei ist
+    bool hits(Offset p) => layout.boxes.any(
+        (b) => b.rect.inflate(6).overlaps(Rect.fromLTWH(p.dx, p.dy, nodeW, 110)));
+    for (var n = 0; n < 60 && hits(at); n++) {
+      at += const Offset(0, 20);
+    }
     final n = g.addRaw(
         'curve',
         {
@@ -170,34 +176,62 @@ extension GraphTimeline on GraphPaneState {
     _commit();
   }
 
-  /// Gewählten Punkt löschen (mindestens einer bleibt)
-  void tlDeleteKey() {
+  /// Der aktive Punkt (zuletzt angeklickt) oder null
+  List? get tlActive {
     final s = tlKey;
-    if (s == null || _locked) return;
-    final keys = g.node(s.$1)?['p']?['keys'];
-    if (keys is! List || keys.length <= 1 || s.$2 >= keys.length) return;
+    final keys = s == null ? null : g.node(s.$1)?['p']?['keys'];
+    return keys is List && s!.$2 < keys.length ? keys[s.$2] as List : null;
+  }
+
+  /// Gewählte Punkte, die es noch gibt, je Kurve (Kennung → Punkt-Liste der Kurve, gewählte Punkte)
+  Map<String, (List, List<List>)> tlSelected() {
+    final out = <String, (List, List<List>)>{};
+    final act = tlActive;
+    for (final n in g.nodes) {
+      final keys = (n['p'] as Map?)?['keys'];
+      if (n['type'] != 'curve' || keys is! List) continue;
+      final hit = [
+        for (final k in keys)
+          if (k is List && (tlSel.contains(k) || identical(k, act))) k
+      ];
+      if (hit.isNotEmpty) out['${n['id']}'] = (keys, hit);
+    }
+    return out;
+  }
+
+  /// Gewählte Punkte löschen; in jeder Kurve bleibt mindestens einer
+  void tlDeleteKey() {
+    if (_locked) return;
+    final s = tlSelected();
+    if (s.values.every((e) => e.$1.length <= 1)) return;
     _snap();
-    keys.removeAt(s.$2);
+    for (final (keys, hit) in s.values) {
+      for (final k in hit) {
+        if (keys.length > 1) keys.remove(k);
+      }
+    }
     tlKey = null;
+    tlSel.clear();
     _commit();
   }
 
-  /// Übergang des gewählten Punkts setzen (ohne Angabe: weich → gerade → Stufe → weich)
+  /// Übergang der gewählten Punkte setzen (ohne Angabe nach dem aktiven: weich → gerade → Stufe → weich)
   void tlInterpKey([String? to]) {
-    final s = tlKey;
-    if (s == null || _locked) return;
-    final keys = g.node(s.$1)?['p']?['keys'];
-    if (keys is! List || s.$2 >= keys.length) return;
-    final k = keys[s.$2] as List;
+    if (_locked) return;
+    final all = [for (final e in tlSelected().values) ...e.$2];
+    if (all.isEmpty) return;
+    final k0 = tlActive ?? all.first;
     _snap();
-    final cur = k.length > 2 ? '${k[2]}' : 'lin';
+    final cur = k0.length > 2 ? '${k0[2]}' : 'lin';
     final next = to ??
         const {'smooth': 'lin', 'lin': 'hold', 'hold': 'smooth'}[cur] ??
         'smooth';
-    if (k.length > 2) {
-      k[2] = next;
-    } else {
-      k.add(next);
+    for (final k in all) {
+      if (k.length > 2) {
+        k[2] = next;
+      } else {
+        k.add(next);
+      }
     }
     _commit();
   }
@@ -274,6 +308,14 @@ class _TimelineState extends State<TimelinePanel>
     final (a, b) = st.tlView();
     return a + x / w * (b - a);
   }
+
+  // Rahmenauswahl (global) und gemeinsames Ziehen: Punkt → (Spur, Zeit, y in Bildpunkten) beim Aufsetzen
+  final _bodyKey = GlobalKey();
+  final _areaKeys = <String, GlobalKey>{};
+  (Offset, Offset)? _box;
+  bool _boxAdd = false;
+  Offset? _moveFrom;
+  List<(TlLane, List, double, double)> _moving = const [];
 
   // Zwei Finger auf dem Lineal: Breite und Mitte beim Aufsetzen
   double? _pinchW;
@@ -387,8 +429,11 @@ class _TimelineState extends State<TimelinePanel>
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.zoom_out_map),
                   onPressed: () => st.setTl(st.tlShowAll)),
-            if (st.tlKey != null && !narrow) ...[
-              Text('Punkt: X löschen · T Übergang',
+            if ((st.tlKey != null || st.tlSel.isNotEmpty) && !narrow) ...[
+              Text(
+                  st.tlSel.length > 1
+                      ? '${st.tlSel.length} Punkte: X löschen · T Übergang'
+                      : 'Punkt: X löschen · T Übergang',
                   style: fieldDim.copyWith(fontSize: 11)),
               const SizedBox(width: 8),
             ],
@@ -413,7 +458,7 @@ class _TimelineState extends State<TimelinePanel>
           onExit: (_) => st.tlHover = false,
           child: Listener(
               onPointerSignal: (e) => _wheel(e, w),
-              child: Stack(children: [
+              child: Stack(key: _bodyKey, children: [
                 Column(children: [
                   Row(children: [
                     const SizedBox(width: _tlHead),
@@ -442,6 +487,7 @@ class _TimelineState extends State<TimelinePanel>
                   child: IgnorePointer(
                       child: CustomPaint(painter: _HeadPainter(_now, va, vb))),
                 ),
+                if (_box != null) _boxOverlay(),
               ])));
     });
   }
@@ -487,6 +533,50 @@ class _TimelineState extends State<TimelinePanel>
     );
   }
 
+  /// Rahmen der Auswahl (im Körper der Timeline)
+  Widget _boxOverlay() {
+    final rb = _bodyKey.currentContext?.findRenderObject() as RenderBox?;
+    if (rb == null) return const SizedBox();
+    final r =
+        Rect.fromPoints(rb.globalToLocal(_box!.$1), rb.globalToLocal(_box!.$2));
+    return Positioned.fromRect(
+      rect: r,
+      child: IgnorePointer(
+        child: Container(
+          key: const Key('tlBox'),
+          decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.06),
+              border: Border.all(color: Colors.white70)),
+        ),
+      ),
+    );
+  }
+
+  /// Rahmen fertig: alle Punkte darin wählen (mit Umschalt dazu), über alle Kurven-Spuren
+  void _boxSelect(double w) {
+    final box = _box;
+    if (box == null) return;
+    final r = Rect.fromPoints(box.$1, box.$2);
+    st.setTl(() {
+      if (!_boxAdd) {
+        st.tlSel.clear();
+        st.tlKey = null;
+      }
+      for (final ln in st.tlLanes()) {
+        if (!ln.curve) continue;
+        final rb =
+            _areaKeys[ln.id]?.currentContext?.findRenderObject() as RenderBox?;
+        if (rb == null || !rb.attached) continue;
+        for (final k in ln.keys) {
+          final p = rb.localToGlobal(
+              Offset(tx(gnum((k as List)[0]), w), ln.y(gnum(k[1]), ln.height)));
+          if (r.contains(p)) st.tlSel.add(k);
+        }
+      }
+      _box = null;
+    });
+  }
+
   Widget _lane(TlLane ln, double w) {
     final on = st.sel.contains(ln.id);
     final head = GestureDetector(
@@ -495,6 +585,7 @@ class _TimelineState extends State<TimelinePanel>
           ..clear()
           ..add(ln.id);
         st.tlKey = null;
+        st.tlSel.clear();
       }),
       child: Container(
         width: _tlHead,
@@ -521,6 +612,7 @@ class _TimelineState extends State<TimelinePanel>
       ),
     );
     final area = SizedBox(
+      key: _areaKeys.putIfAbsent(ln.id, GlobalKey.new),
       width: w,
       height: ln.height,
       child: ln.curve ? _curveArea(ln, w) : _periodArea(ln, w),
@@ -549,28 +641,49 @@ class _TimelineState extends State<TimelinePanel>
     return best;
   }
 
-  void _pick(TlLane ln, int? i) => st.setTl(() {
+  /// Punkt wählen. Mit [add] (Umschalt) wie in Blender dazu bzw. wieder heraus; ohne Punkt: Auswahl aufheben.
+  void _pick(TlLane ln, int? i, {bool add = false}) => st.setTl(() {
         st.sel
           ..clear()
           ..add(ln.id);
-        st.tlKey = i == null ? null : (ln.id, i);
+        final k = i == null ? null : ln.keys[i] as List;
+        if (!add) {
+          st.tlSel.clear();
+          st.tlKey = k == null ? null : (ln.id, i!);
+          if (k != null) st.tlSel.add(k);
+          return;
+        }
+        if (k == null) return;
+        if (st.tlSel.remove(k)) {
+          if (st.tlKey == (ln.id, i)) st.tlKey = null;
+        } else {
+          st.tlSel.add(k);
+          st.tlKey = (ln.id, i!);
+        }
       });
 
-  /// Punkte nach der Zeit ordnen; der gezogene/gewählte Punkt behält die Auswahl
-  void _sort(TlLane ln, List k) {
+  bool get _shift => HardwareKeyboard.instance.isShiftPressed;
+
+  /// Punkte nach der Zeit ordnen; der aktive Punkt behält seine Stelle in [tlKey]
+  void _sort(TlLane ln, [List? k]) {
     final keys = ln.keys;
+    final act = k ?? (st.tlKey?.$1 == ln.id ? st.tlActive : null);
     keys.sort((a, b) => gnum((a as List)[0]).compareTo(gnum((b as List)[0])));
-    st.tlKey = (ln.id, keys.indexOf(k));
+    if (act != null) st.tlKey = (ln.id, keys.indexOf(act));
   }
 
   Widget _curveArea(TlLane ln, double w) {
     final h = ln.height;
     final selI = st.tlKey?.$1 == ln.id ? st.tlKey!.$2 : null;
+    final marked = {
+      for (var i = 0; i < ln.keys.length; i++)
+        if (st.tlSel.contains(ln.keys[i])) i
+    };
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       // Punkt dort greifen, wo der Finger aufsetzt (nicht erst nach der Ziehschwelle)
       dragStartBehavior: DragStartBehavior.down,
-      onTapUp: (d) => _pick(ln, _hit(ln, d.localPosition, w)),
+      onTapUp: (d) => _pick(ln, _hit(ln, d.localPosition, w), add: _shift),
       onDoubleTapDown: st._locked
           ? null
           : (d) {
@@ -588,6 +701,9 @@ class _TimelineState extends State<TimelinePanel>
               st.sel
                 ..clear()
                 ..add(ln.id);
+              st.tlSel
+                ..clear()
+                ..add(k);
               st._commit();
             },
       onDoubleTap: () {},
@@ -599,24 +715,60 @@ class _TimelineState extends State<TimelinePanel>
           ? null
           : (d) {
               final i = _hit(ln, d.localPosition, w);
-              if (i == null) return;
+              if (i == null) {
+                // freie Stelle: Rahmen aufziehen (mit Umschalt zur Auswahl dazu)
+                _boxAdd = _shift;
+                setState(() => _box = (d.globalPosition, d.globalPosition));
+                return;
+              }
+              final k = ln.keys[i] as List;
+              // ungewählten Punkt greifen = nur ihn wählen; gewählten greifen = alle gewählten mitnehmen
+              if (!st.tlSel.contains(k)) _pick(ln, i);
+              st.setTl(() => st.tlKey = (ln.id, i));
               st._snap();
               l.graphBusy = true;
-              _dragKey = ln.keys[i] as List;
-              _pick(ln, i);
+              _dragKey = k;
+              _moveFrom = d.localPosition;
+              final lanes = {for (final x in st.tlLanes()) x.id: x};
+              _moving = [
+                for (final e in st.tlSelected().entries)
+                  if (lanes[e.key] != null)
+                    for (final q in e.value.$2)
+                      (
+                        lanes[e.key]!,
+                        q,
+                        gnum(q[0]),
+                        lanes[e.key]!.y(gnum(q[1]), lanes[e.key]!.height)
+                      )
+              ];
             },
       onPanUpdate: (d) {
-        final k = _dragKey;
-        if (k == null) return;
+        if (_box != null) {
+          setState(() => _box = (_box!.$1, d.globalPosition));
+          return;
+        }
+        final from = _moveFrom;
+        if (_dragKey == null || from == null) return;
         final p = d.localPosition;
-        k[0] = double.parse(xt(p.dx, w).clamp(0.0, len).toStringAsFixed(2));
-        k[1] = double.parse(ln.v(p.dy, h).toStringAsFixed(3));
-        _sort(ln, k);
+        final dt = xt(p.dx, w) - xt(from.dx, w), dy = p.dy - from.dy;
+        for (final (lane, q, t0, y0) in _moving) {
+          q[0] = double.parse((t0 + dt).clamp(0.0, len).toStringAsFixed(2));
+          q[1] = double.parse(lane.v(y0 + dy, lane.height).toStringAsFixed(3));
+        }
+        for (final lane in {for (final m in _moving) m.$1}) {
+          _sort(lane, identical(lane.n, ln.n) ? _dragKey : null);
+        }
         st._commit(now: false);
       },
       onPanEnd: (_) {
+        if (_box != null) {
+          _boxSelect(w);
+          return;
+        }
         if (_dragKey == null) return;
         _dragKey = null;
+        _moveFrom = null;
+        _moving = const [];
         l.graphBusy = false;
         st._commit();
       },
@@ -628,6 +780,7 @@ class _TimelineState extends State<TimelinePanel>
               st.tlView(),
               _wrap(ln.n['p'] as Map),
               selI,
+              marked,
               st.sel.contains(ln.id),
               ln.y,
               ln.v)),
@@ -767,10 +920,11 @@ class _CurvePainter extends CustomPainter {
   final (double, double) view;
   final bool wrap, on;
   final int? selI;
+  final Set<int> marked;
   final double Function(double, double) y;
   final double Function(double, double) v;
   _CurvePainter(this.keys, this.range, this.len, this.view, this.wrap,
-      this.selI, this.on, this.y, this.v);
+      this.selI, this.marked, this.on, this.y, this.v);
 
   @override
   void paint(Canvas c, Size s) {
@@ -807,7 +961,7 @@ class _CurvePainter extends CustomPainter {
       final p = Offset(px(gnum(k[0])), y(gnum(k[1]), h));
       if (p.dx < -8 || p.dx > w + 8) continue; // außerhalb des Ausschnitts
       final kind = k.length > 2 ? '${k[2]}' : 'lin';
-      final sel = i == selI;
+      final sel = i == selI || marked.contains(i);
       final fill = Paint()
         ..color = sel
             ? const Color(0xFFFFA033)

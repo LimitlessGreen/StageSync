@@ -1,5 +1,6 @@
 // Graph-Editor: Knoten aus dem Katalog, Felder, Verbinden, Lösen, Hinzufügen, Löschen, Rückgängig.
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -775,6 +776,105 @@ void main() {
     await t.tap(find.byKey(const Key('tlAll')));
     await settle(t);
     expect(st.tlView(), (0.0, len));
+  });
+
+  testWidgets('Timeline: Rahmenauswahl über Spuren, Umschalt+Klick, gemeinsam ziehen, T, X, Esc',
+      (t) async {
+    final l = graphFed();
+    await open(t, l);
+    await t.tap(find.byKey(const Key('tlAdd')));
+    await settle(t);
+    final a = st.sel.single;
+    await t.tap(find.byKey(const Key('tlAdd')));
+    await settle(t);
+    final b = st.sel.single;
+    final len = l.graph.len;
+    // die zweite Kurve liegt nicht auf der ersten
+    final na = l.graph.node(a)!, nb = l.graph.node(b)!;
+    final ra0 = st.layout.box(a)!.rect, rb0 = st.layout.box(b)!.rect;
+    expect(ra0.overlaps(rb0), isFalse, reason: '$ra0 / $rb0');
+    expect(na['ux'], nb['ux']);
+    List keys(String id) => l.graph.node(id)!['p']['keys'] as List;
+    // je Kurve ein dritter Punkt bei 40 s
+    for (final id in [a, b]) {
+      keys(id).add([40.0, 0.5, 'smooth']);
+    }
+    l.commitGraph(now: true);
+    await settle(t);
+    Offset at(String id, double sec, double v) {
+      final r = t.getRect(find.byKey(Key('lane:$id')));
+      final w = r.width - 150;
+      return Offset(r.left + 150 + sec / len * w, r.top + 6 + (1 - v) * (r.height - 12));
+    }
+
+    // Rahmen von der freien Stelle oben links bei 20 s über beide Spuren bis hinter 40 s: die Punkte bei 30 s
+    // (Wert 1) und 40 s beider Kurven
+    final ra = t.getRect(find.byKey(Key('lane:$a'))), rb = t.getRect(find.byKey(Key('lane:$b')));
+    final top = math.min(ra.top, rb.top) + 2, bottom = math.max(ra.bottom, rb.bottom) - 2;
+    final from = Offset(at(a, 20, 0).dx, top), to = Offset(at(a, 45, 0).dx, bottom);
+    final gsture = await t.startGesture(from);
+    for (var i = 1; i <= 6; i++) {
+      await gsture.moveTo(Offset.lerp(from, to, i / 6)!);
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.byKey(const Key('tlBox')), findsOneWidget);
+    await gsture.up();
+    await settle(t);
+    expect(find.byKey(const Key('tlBox')), findsNothing);
+    expect(st.tlSel.length, 4);
+    expect(st.tlSel.any((k) => identical(k, keys(a)[0])), isFalse);
+
+    // Umschalt+Klick nimmt den Punkt bei 0 s von a dazu, nochmal heraus
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.tapAt(at(a, 0, 0));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(st.tlSel.length, 5);
+    await t.tapAt(at(a, 0, 0));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await settle(t);
+    expect(st.tlSel.length, 4);
+
+    // einen gewählten Punkt ziehen: alle vier wandern um dieselbe Zeit
+    final before = [for (final id in [a, b]) for (final k in keys(id)) gnum((k as List)[0])];
+    await t.timedDragFrom(at(a, 40, 0.5), Offset(at(a, 45, 0.5).dx - at(a, 40, 0.5).dx, 0),
+        const Duration(milliseconds: 300));
+    await settle(t);
+    final ta = [for (final k in keys(a)) gnum((k as List)[0])];
+    final tb = [for (final k in keys(b)) gnum((k as List)[0])];
+    expect(ta[0], before[0], reason: 'ungewählter Punkt bleibt');
+    expect(ta[1] - before[1], closeTo(5, 0.6));
+    expect(ta[2] - before[2], closeTo(5, 0.6));
+    expect(tb[1] - before[4], closeTo(ta[1] - before[1], 0.01));
+    expect(tb[2] - before[5], closeTo(ta[2] - before[2], 0.01));
+    expect(st.tlSel.length, 4);
+
+    // T: Übergang für alle gewählten
+    await t.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await settle(t);
+    for (final id in [a, b]) {
+      expect([for (final k in keys(id).skip(1)) (k as List)[2]], ['lin', 'lin']);
+      expect((keys(id)[0] as List)[2], 'smooth');
+    }
+    // X löscht alle gewählten, in jeder Kurve bleibt mindestens einer; Rückgängig bringt sie wieder
+    await t.sendKeyEvent(LogicalKeyboardKey.keyX);
+    await settle(t);
+    expect(keys(a).length, 1);
+    expect(keys(b).length, 1);
+    expect(st.tlSel, isEmpty);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(t);
+    expect(keys(a).length, 3);
+    // Esc hebt die Auswahl auf
+    await t.tapAt(at(a, 0, 0));
+    await settle(t);
+    expect(st.tlSel.length, 1);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(t);
+    expect(st.tlSel, isEmpty);
+    expect(st.tlKey, isNull);
   });
 
   testWidgets('Timeline: Kurvenpunkte setzen, ziehen, Übergang, löschen',

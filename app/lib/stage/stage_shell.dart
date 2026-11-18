@@ -587,8 +587,7 @@ class _MixPane extends StatelessWidget {
           bold: true,
           onChanged: (v) => l.send('/master/gain', [v]),
         ),
-        for (final n in l.graph.groups)
-          _groupFader(l, n),
+        for (final n in l.graph.groups) _groupFader(l, n),
         if (l.objs.isEmpty)
           const Padding(
               padding: EdgeInsets.all(20),
@@ -639,7 +638,8 @@ Future<void> _renameGroup(BuildContext context, StageLink l, GNode n) async {
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Abbrechen')),
         TextButton(
             onPressed: () => Navigator.pop(ctx, c.text),
             child: const Text('OK')),
@@ -698,8 +698,10 @@ class _Fader extends StatefulWidget {
   final bool? muted;
   final ValueChanged<double> onChanged;
   final VoidCallback? onMute;
+
   /// vor dem Ziehen (Stand für Rückgängig merken)
   final VoidCallback? onStart;
+
   /// Name antippen → umbenennen
   final void Function(BuildContext)? onRename;
   const _Fader({

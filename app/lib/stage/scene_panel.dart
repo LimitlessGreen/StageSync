@@ -28,12 +28,14 @@ final roomParams = [
       step: 0.05, tip: 'Raumgröße (Abstand der Reflexionen)'),
   RoomParam('damp', 'Dämpfung', 500, 16000, _hz,
       log: true,
-      tip: 'Höhen im Nachhall: niedrig = dumpf (Holz, Stoff), hoch = hart (Glas, Stein)'),
+      tip:
+          'Höhen im Nachhall: niedrig = dumpf (Holz, Stoff), hoch = hart (Glas, Stein)'),
   RoomParam('pre', 'Vorlauf', 0, 0.2, (v) => '${(v * 1000).round()} ms',
       step: 0.002, tip: 'Zeit bis zum ersten Hall'),
   RoomParam('amp', 'Pegel', 0, 2, (v) => '${(v * 100).round()} %',
       step: 0.01,
-      tip: 'Lautstärke des eingebauten Halls (0 = aus, z. B. wenn ein Hall-Plugin übernimmt)'),
+      tip:
+          'Lautstärke des eingebauten Halls (0 = aus, z. B. wenn ein Hall-Plugin übernimmt)'),
 ];
 
 /// Name für Dateien, wie `clean` im Browser-Pult (klein, Umlaute umschreiben, sonst `_`)
@@ -68,8 +70,8 @@ class _SceneInspectorState extends State<SceneInspector> {
     super.dispose();
   }
 
-  void _toast(String s) => ScaffoldMessenger.maybeOf(context)
-      ?.showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 2)));
+  void _toast(String s) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(s), duration: const Duration(seconds: 2)));
 
   Future<void> _saveScene() async {
     final n = cleanName(_scene.text);
@@ -143,7 +145,8 @@ class _SceneInspectorState extends State<SceneInspector> {
               key: Key('scene:$s'),
               label: Text(s),
               selected: s == cur,
-              onSelected: locked ? null : (_) => l.send('/scene/load', [s, fade]),
+              onSelected:
+                  locked ? null : (_) => l.send('/scene/load', [s, fade]),
             ),
         ]),
         StageRow(
@@ -352,13 +355,14 @@ class _FxSectionState extends State<FxSection> {
               tooltip: 'Regler zeigen',
               visualDensity: VisualDensity.compact,
               icon: Icon(open ? Icons.expand_more : Icons.chevron_right),
-              onPressed: () => setState(
-                  () => open ? _open.remove(fid) : _open.add(fid))),
+              onPressed: () =>
+                  setState(() => open ? _open.remove(fid) : _open.add(fid))),
           Expanded(
             child: Text('${f['name'] ?? f['key']}$state',
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    color: byp ? ScColors.textSecondary : ScColors.textPrimary)),
+                    color:
+                        byp ? ScColors.textSecondary : ScColors.textPrimary)),
           ),
           TextButton(
             key: Key('fxByp:$fid'),
@@ -366,8 +370,9 @@ class _FxSectionState extends State<FxSection> {
                 minimumSize: const Size(40, 32),
                 backgroundColor: byp ? ScColors.surface : ScColors.warn,
                 foregroundColor: byp ? ScColors.textSecondary : Colors.black),
-            onPressed:
-                locked ? null : () => l.send(_path, ['bypass', fid, byp ? 0 : 1]),
+            onPressed: locked
+                ? null
+                : () => l.send(_path, ['bypass', fid, byp ? 0 : 1]),
             child: const Text('Ein'),
           ),
           if (_on(f['editor']))
@@ -436,7 +441,8 @@ class _FxSectionState extends State<FxSection> {
                       visualDensity: VisualDensity.compact,
                       iconSize: 16,
                       color: curve ? ScColors.warn : ScColors.textSecondary,
-                      icon: Icon(curve ? Icons.diamond : Icons.diamond_outlined),
+                      icon:
+                          Icon(curve ? Icons.diamond : Icons.diamond_outlined),
                       onPressed: locked
                           ? null
                           : () => _toggleCurve(sock, params[i].$2),

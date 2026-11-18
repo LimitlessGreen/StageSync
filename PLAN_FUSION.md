@@ -628,3 +628,21 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     `addNode` deren Kennung neu (die neue Kurve hing dann an der fremden Verbindung); `_newId` meidet jetzt auch
     Kennungen aus Verbindungen (eigener Test).
   - **Als Nächstes**: Timeline-Ausbau oder M-Taste am Knoten.
+- 2026-11-18: **4e-14 Timeline-Ausbau: Zoom und Rahmenauswahl** (Nutzer: „ja weiter“ → Timeline):
+  - **Zoom/Ausschnitt** (`tlA`/`tlB` am Graph-Editor, `tlView`, `tlZoom`): Strg+Mausrad über den Spuren bzw. Mausrad über
+    dem Lineal zoomt um die Maus, Umschalt+Mausrad schiebt; zwei Finger auf dem Lineal zoomen und schieben (ein Finger
+    springt wie bisher). Pos1 wirkt auf den Bereich unter der Maus (über der Timeline: ganze Schleife), Knopf „Ganze
+    Schleife zeigen“ erscheint, sobald gezoomt ist. Lineal-Schritte ab 0,1 s; Punkte, Perioden und Abspielkopf außerhalb
+    des Ausschnitts werden nicht gezeichnet.
+  - **Mehrfachauswahl** (`tlSel`, Punkt-Listen selbst; `tlKey` bleibt der aktive): Ziehen auf freier Fläche einer
+    Kurven-Spur zieht einen Rahmen über alle Spuren (Umschalt: dazu), Umschalt+Klick nimmt einen Punkt dazu/heraus,
+    Ziehen an einem gewählten Punkt verschiebt alle gewählten um dieselbe Zeit und dieselben Bildpunkte in der Höhe
+    (auch über Spuren mit verschiedenen Bereichen). T setzt den Übergang aller gewählten nach dem aktiven, X löscht alle
+    (je Kurve bleibt einer), Esc hebt auf. Hinweis in der Leiste nennt die Zahl; Hilfe im Graph-Inspektor ergänzt.
+  - Nebenbei behoben: „+ Kurve“ legte den neuen Knoten genau auf einen vorhandenen; jetzt rückt er nach unten, bis sein
+    Kasten frei ist (im Test geprüft).
+  - Geprüft: `flutter analyze` sauber, `flutter test` 36 grün (neu: Zoom/Ausschnitt, Rahmen/Umschalt/gemeinsam
+    ziehen/T/X/Esc/Rückgängig). Linux-App am Testserver: Strg+Mausrad, Rahmen, Umschalt-Rahmen, zwei Punkte aus zwei
+    Spuren gemeinsam gezogen, neue Kurve frei platziert.
+  - Nicht geprüft: Touch am Handy (zwei Finger, Rahmen mit dem Finger), viele Spuren mit Bildlauf während des Rahmens.
+  - Offen (Timeline): mehrere Kurven übereinander in einer Spur, Marker, Bézier-Griffe.

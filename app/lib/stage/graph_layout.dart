@@ -203,9 +203,12 @@ class GraphLayout {
       final tr = gnum(p['trim']);
       final sub = id +
           (p['mute'] == true ? ' · stumm' : '') +
-          (tr != 0 ? ' · Trim ${tr > 0 ? '+' : ''}${tr.toStringAsFixed(1)} dB' : '');
+          (tr != 0
+              ? ' · Trim ${tr > 0 ? '+' : ''}${tr.toStringAsFixed(1)} dB'
+              : '');
       final nm = '${p['name'] ?? ''}'.trim();
-      final b = GBox(id, nm.isEmpty ? def.name : nm, sub, def, gnum(n['ux']), gnum(n['uy']),
+      final b = GBox(id, nm.isEmpty ? def.name : nm, sub, def, gnum(n['ux']),
+          gnum(n['uy']),
           node: n,
           color: _catColors[def.cat] ?? const Color(0xFF444444),
           folded: n['uc'] == true);
