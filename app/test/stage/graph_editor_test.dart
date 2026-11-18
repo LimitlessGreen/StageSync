@@ -699,6 +699,84 @@ void main() {
     expect(st.sel, {'n2'});
   });
 
+  testWidgets('Timeline: Zoom und Ausschnitt (Strg+Mausrad, Umschalt, Lineal, Pos1, zwei Finger)',
+      (t) async {
+    final l = graphFed();
+    await open(t, l);
+    await t.tap(find.byKey(const Key('tlAdd')));
+    await settle(t);
+    final id = st.sel.single;
+    final len = l.graph.len;
+    expect(st.tlView(), (0.0, len));
+    expect(find.byKey(const Key('tlAll')), findsNothing);
+    final area = t.getRect(find.byKey(Key('lane:$id')));
+    final w = area.width - 150;
+    final mid = Offset(area.left + 150 + w / 2, area.center.dy);
+
+    // Mausrad ohne Strg über den Spuren: kein Zoom
+    await t.sendEventToBinding(PointerScrollEvent(position: mid, scrollDelta: const Offset(0, -200)));
+    await settle(t);
+    expect(st.tlView(), (0.0, len));
+    // Strg+Mausrad: hinein um die Maus – die Zeit unter der Maus bleibt stehen
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendEventToBinding(PointerScrollEvent(position: mid, scrollDelta: const Offset(0, -400)));
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(t);
+    var (a, b) = st.tlView();
+    expect(b - a, lessThan(len * 0.7));
+    expect((a + b) / 2, closeTo(len / 2, 0.01));
+    expect(find.byKey(const Key('tlAll')), findsOneWidget);
+    // Doppelklick setzt den Punkt an der Zeit des Ausschnitts
+    final x = area.left + 150 + w * 0.25;
+    await t.tapAt(Offset(x, area.top + 20));
+    await t.pump(const Duration(milliseconds: 50));
+    await t.tapAt(Offset(x, area.top + 20));
+    await settle(t);
+    final keys = l.graph.node(id)!['p']['keys'] as List;
+    expect(keys.map((k) => gnum((k as List)[0])), contains(closeTo(a + (b - a) * 0.25, 0.05)));
+    // Umschalt+Mausrad: schiebt, Breite bleibt
+    final span = b - a;
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.sendEventToBinding(PointerScrollEvent(position: mid, scrollDelta: const Offset(0, 100)));
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await settle(t);
+    final (a2, b2) = st.tlView();
+    expect(b2 - a2, closeTo(span, 1e-6));
+    expect(a2, greaterThan(a));
+    // Pos1 über der Timeline: ganze Schleife; über dem Graphen bleibt die Timeline, wie sie ist
+    final ruler = t.getRect(find.byKey(const Key('tlRuler')));
+    await t.sendEventToBinding(PointerScrollEvent(position: ruler.center, scrollDelta: const Offset(0, -400)));
+    await settle(t);
+    expect(st.tlZoomed, isTrue, reason: 'Mausrad über dem Lineal zoomt ohne Strg');
+    final gesture = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await gesture.addPointer(location: mid);
+    await gesture.moveTo(mid);
+    await t.pump();
+    await t.sendKeyEvent(LogicalKeyboardKey.home);
+    await settle(t);
+    expect(st.tlView(), (0.0, len));
+    await gesture.removePointer();
+    // zwei Finger auf dem Lineal auseinander: hinein
+    final c = ruler.center;
+    final f1 = await t.startGesture(c - const Offset(40, 0), pointer: 7);
+    final f2 = await t.startGesture(c + const Offset(40, 0), pointer: 8);
+    for (var i = 1; i <= 5; i++) {
+      await f1.moveTo(c - Offset(40.0 + i * 20, 0));
+      await f2.moveTo(c + Offset(40.0 + i * 20, 0));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await f1.up();
+    await f2.up();
+    await settle(t);
+    (a, b) = st.tlView();
+    // Breite schrumpft wie der Fingerabstand wächst (die Geste beginnt erst nach der Ziehschwelle)
+    expect(b - a, inInclusiveRange(len * 80 / 280, len * 120 / 280 + 0.01));
+    // „Alles zeigen“
+    await t.tap(find.byKey(const Key('tlAll')));
+    await settle(t);
+    expect(st.tlView(), (0.0, len));
+  });
+
   testWidgets('Timeline: Kurvenpunkte setzen, ziehen, Übergang, löschen',
       (t) async {
     final l = graphFed();

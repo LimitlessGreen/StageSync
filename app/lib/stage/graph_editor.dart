@@ -78,6 +78,11 @@ class GraphPaneState extends State<GraphPane> {
   bool? tlOpenSet;
   bool tlOpen = true;
   (String, int)? tlKey;
+
+  /// Sichtbarer Ausschnitt der Zeitachse in Sekunden (null = bis zum Ende der Schleife); Maus über der Timeline
+  double tlA = 0;
+  double? tlB;
+  bool tlHover = false;
   void setTl(VoidCallback f) => setState(f);
 
   StageLink get l => widget.l;
@@ -315,7 +320,8 @@ class GraphPaneState extends State<GraphPane> {
       if (sel.isEmpty) return KeyEventResult.ignored;
       setState(sel.clear);
     } else if (key == LogicalKeyboardKey.home) {
-      fit();
+      // wie in Blender: wirkt auf den Bereich unter der Maus
+      tlHover && tlOpen ? setState(tlShowAll) : fit();
     } else if (key == LogicalKeyboardKey.keyN) {
       setState(() => showInspector = !showInspector);
     } else if (key == LogicalKeyboardKey.keyM) {

@@ -202,6 +202,41 @@ extension GraphTimeline on GraphPaneState {
     _commit();
   }
 
+  /// Sichtbarer Ausschnitt (Sekunden), an die Schleifenlänge angepasst; mindestens 0,5 s breit
+  (double, double) tlView() {
+    final len = g.len > 0 ? g.len : 60.0;
+    var b = math.min(tlB ?? len, len);
+    var a = tlA.clamp(0.0, len).toDouble();
+    if (b - a < 0.5) {
+      b = math.min(len, a + 0.5);
+      a = math.max(0.0, b - 0.5);
+    }
+    return (a, b);
+  }
+
+  bool get tlZoomed {
+    final (a, b) = tlView();
+    return a > 0 || b < (g.len > 0 ? g.len : 60.0);
+  }
+
+  void tlShowAll() {
+    tlA = 0;
+    tlB = null;
+  }
+
+  /// Ausschnitt um die Stelle [at] (Sekunden) um [f] vergrößern (f > 1 = hinein) und um [shift] Sekunden schieben
+  void tlZoom(double f, double at, [double shift = 0]) {
+    final len = g.len > 0 ? g.len : 60.0;
+    final (a, b) = tlView();
+    final w = ((b - a) / f).clamp(0.5, len);
+    var na = at - (at - a) * w / (b - a) + shift;
+    na = na.clamp(0.0, len - w).toDouble();
+    setTl(() {
+      tlA = na;
+      tlB = na + w >= len - 1e-6 ? null : na + w;
+    });
+  }
+
   /// Schleifenlänge (im Dokument; der Server übernimmt sie mit dem Graphen)
   void tlSetLen(double s, {bool now = false}) {
     g.len = s.clamp(2, 3600).toDouble();
@@ -228,6 +263,40 @@ class _TimelineState extends State<TimelinePanel>
   StageLink get l => st.l;
   GraphDoc get g => st.g;
   double get len => g.len > 0 ? g.len : 60;
+
+  /// Zeit ↔ x im sichtbaren Ausschnitt
+  double tx(double t, double w) {
+    final (a, b) = st.tlView();
+    return (t - a) / (b - a) * w;
+  }
+
+  double xt(double x, double w) {
+    final (a, b) = st.tlView();
+    return a + x / w * (b - a);
+  }
+
+  // Zwei Finger auf dem Lineal: Breite und Mitte beim Aufsetzen
+  double? _pinchW;
+  double _pinchAt = 0;
+
+  /// Mausrad: mit Strg (oder über dem Lineal) zoomen um die Maus, mit Umschalt schieben – sonst blättern die Spuren
+  void _wheel(PointerSignalEvent e, double w, {bool ruler = false}) {
+    if (e is! PointerScrollEvent) return;
+    final hw = HardwareKeyboard.instance;
+    final x = e.localPosition.dx - (ruler ? 0 : _tlHead);
+    if (x < 0) return;
+    final (a, b) = st.tlView();
+    final dy = e.scrollDelta.dy != 0 ? e.scrollDelta.dy : e.scrollDelta.dx;
+    if (hw.isShiftPressed) {
+      GestureBinding.instance.pointerSignalResolver.register(e, (_) {
+        st.tlZoom(1, a, dy / 400 * (b - a));
+      });
+    } else if (hw.isControlPressed || hw.isMetaPressed || ruler) {
+      GestureBinding.instance.pointerSignalResolver.register(e, (_) {
+        st.tlZoom(math.pow(1.0015, -dy).toDouble(), xt(x, w));
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -310,6 +379,14 @@ class _TimelineState extends State<TimelinePanel>
                   onEnd: () => st.tlSetLen(len, now: true)),
             ),
             const Spacer(),
+            if (st.tlZoomed)
+              IconButton(
+                  key: const Key('tlAll'),
+                  tooltip: 'Ganze Schleife zeigen (Pos1 über der Timeline)',
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.zoom_out_map),
+                  onPressed: () => st.setTl(st.tlShowAll)),
             if (st.tlKey != null && !narrow) ...[
               Text('Punkt: X löschen · T Übergang',
                   style: fieldDim.copyWith(fontSize: 11)),
@@ -330,48 +407,83 @@ class _TimelineState extends State<TimelinePanel>
     final lanes = st.tlLanes();
     return LayoutBuilder(builder: (context, box) {
       final w = math.max(50.0, box.maxWidth - _tlHead);
-      return Stack(children: [
-        Column(children: [
-          Row(children: [
-            const SizedBox(width: _tlHead),
-            SizedBox(width: w, height: _tlRuler, child: _ruler(w)),
-          ]),
-          Expanded(
-            child: lanes.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text(
-                        'Noch keine Spuren. „+ Kurve“ legt eine Kurve an (im Graphen mit einem Regler verbinden); '
-                        'Bewegungen und Schwingungen erscheinen hier mit ihrer Dauer. Alles wiederholt sich '
-                        'nach der Länge oben (${tlTime(len)}).',
-                        style: fieldDim))
-                : ListView(
-                    padding: EdgeInsets.zero,
-                    children: [for (final ln in lanes) _lane(ln, w)]),
-          ),
-        ]),
-        // Abspielkopf über Lineal und Spuren
-        Positioned(
-          left: _tlHead,
-          top: 0,
-          bottom: 0,
-          width: w,
-          child: IgnorePointer(
-              child: CustomPaint(painter: _HeadPainter(_now, len))),
-        ),
-      ]);
+      final (va, vb) = st.tlView();
+      return MouseRegion(
+          onEnter: (_) => st.tlHover = true,
+          onExit: (_) => st.tlHover = false,
+          child: Listener(
+              onPointerSignal: (e) => _wheel(e, w),
+              child: Stack(children: [
+                Column(children: [
+                  Row(children: [
+                    const SizedBox(width: _tlHead),
+                    SizedBox(width: w, height: _tlRuler, child: _ruler(w)),
+                  ]),
+                  Expanded(
+                    child: lanes.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Text(
+                                'Noch keine Spuren. „+ Kurve“ legt eine Kurve an (im Graphen mit einem Regler verbinden); '
+                                'Bewegungen und Schwingungen erscheinen hier mit ihrer Dauer. Alles wiederholt sich '
+                                'nach der Länge oben (${tlTime(len)}).',
+                                style: fieldDim))
+                        : ListView(
+                            padding: EdgeInsets.zero,
+                            children: [for (final ln in lanes) _lane(ln, w)]),
+                  ),
+                ]),
+                // Abspielkopf über Lineal und Spuren
+                Positioned(
+                  left: _tlHead,
+                  top: 0,
+                  bottom: 0,
+                  width: w,
+                  child: IgnorePointer(
+                      child: CustomPaint(painter: _HeadPainter(_now, va, vb))),
+                ),
+              ])));
     });
   }
 
   Widget _ruler(double w) {
-    void seek(Offset p) => l.tlSeek((p.dx / w * len).clamp(0.0, len - 0.01));
-    return GestureDetector(
-      key: const Key('tlRuler'),
-      behavior: HitTestBehavior.opaque,
-      onTapDown: st._locked ? null : (d) => seek(d.localPosition),
-      onHorizontalDragStart: st._locked ? null : (d) => seek(d.localPosition),
-      onHorizontalDragUpdate: st._locked ? null : (d) => seek(d.localPosition),
-      child: CustomPaint(painter: _RulerPainter(len)),
+    void seek(Offset p) => l.tlSeek(xt(p.dx, w).clamp(0.0, len - 0.01));
+    final (a, b) = st.tlView();
+    return Listener(
+      onPointerSignal: (e) => _wheel(e, w, ruler: true),
+      child: GestureDetector(
+        key: const Key('tlRuler'),
+        behavior: HitTestBehavior.opaque,
+        onTapDown: st._locked ? null : (d) => seek(d.localPosition),
+        onScaleStart: (d) {
+          if (d.pointerCount >= 2) {
+            final (a, b) = st.tlView();
+            _pinchW = b - a;
+            _pinchAt = xt(d.localFocalPoint.dx, w);
+          } else {
+            _pinchW = null;
+            if (!st._locked) seek(d.localFocalPoint);
+          }
+        },
+        onScaleUpdate: (d) {
+          final pw = _pinchW;
+          if (pw == null) {
+            if (d.pointerCount == 1 && !st._locked) seek(d.localFocalPoint);
+            return;
+          }
+          // Breite aus dem Abstand der Finger, die Stelle unter den Fingern bleibt unter den Fingern
+          final nw = (pw / math.max(0.05, d.horizontalScale)).clamp(0.5, len);
+          final na = (_pinchAt - d.localFocalPoint.dx / w * nw)
+              .clamp(0.0, len - nw)
+              .toDouble();
+          st.setTl(() {
+            st.tlA = na;
+            st.tlB = na + nw >= len - 1e-6 ? null : na + nw;
+          });
+        },
+        onScaleEnd: (_) => _pinchW = null,
+        child: CustomPaint(painter: _RulerPainter(a, b)),
+      ),
     );
   }
 
@@ -427,7 +539,7 @@ class _TimelineState extends State<TimelinePanel>
     var bd = 14.0;
     for (var i = 0; i < keys.length; i++) {
       final k = keys[i] as List;
-      final q = Offset(gnum(k[0]) / len * w, ln.y(gnum(k[1]), ln.height));
+      final q = Offset(tx(gnum(k[0]), w), ln.y(gnum(k[1]), ln.height));
       final d = (q - p).distance;
       if (d < bd) {
         bd = d;
@@ -467,8 +579,7 @@ class _TimelineState extends State<TimelinePanel>
               if (_hit(ln, p, w) != null) return;
               st._snap();
               final k = [
-                double.parse(
-                    (p.dx / w * len).clamp(0.0, len).toStringAsFixed(2)),
+                double.parse(xt(p.dx, w).clamp(0.0, len).toStringAsFixed(2)),
                 double.parse(ln.v(p.dy, h).toStringAsFixed(3)),
                 'smooth'
               ];
@@ -498,8 +609,7 @@ class _TimelineState extends State<TimelinePanel>
         final k = _dragKey;
         if (k == null) return;
         final p = d.localPosition;
-        k[0] =
-            double.parse((p.dx / w * len).clamp(0.0, len).toStringAsFixed(2));
+        k[0] = double.parse(xt(p.dx, w).clamp(0.0, len).toStringAsFixed(2));
         k[1] = double.parse(ln.v(p.dy, h).toStringAsFixed(3));
         _sort(ln, k);
         st._commit(now: false);
@@ -515,6 +625,7 @@ class _TimelineState extends State<TimelinePanel>
               ln.keys,
               ln.range,
               len,
+              st.tlView(),
               _wrap(ln.n['p'] as Map),
               selI,
               st.sel.contains(ln.id),
@@ -557,8 +668,7 @@ class _TimelineState extends State<TimelinePanel>
         ? const Color(0xFF5CC46A)
         : const Color(0xFFE0A63A);
     void set(Offset at) {
-      p[key] =
-          double.parse((at.dx / w * len).clamp(0.2, 3600.0).toStringAsFixed(1));
+      p[key] = double.parse(xt(at.dx, w).clamp(0.2, 3600.0).toStringAsFixed(1));
       st._commit(now: false);
     }
 
@@ -587,25 +697,26 @@ class _TimelineState extends State<TimelinePanel>
         message: 'Ziehen: Dauer ändern',
         waitDuration: const Duration(milliseconds: 600),
         child: CustomPaint(
-            painter:
-                _PeriodPainter(math.max(0.05, gnum(p[key], 1)), len, color)),
+            painter: _PeriodPainter(
+                math.max(0.05, gnum(p[key], 1)), len, st.tlView(), color)),
       ),
     );
   }
 }
 
 class _RulerPainter extends CustomPainter {
-  final double len;
-  _RulerPainter(this.len);
+  final double a, b;
+  _RulerPainter(this.a, this.b);
   @override
   void paint(Canvas c, Size s) {
-    const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+    const steps = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+    final span = b - a;
     final step = steps
-        .firstWhere((x) => x / len * s.width > 44, orElse: () => 600)
+        .firstWhere((x) => x / span * s.width > 44, orElse: () => 600)
         .toDouble();
     final line = Paint()..color = const Color(0xFF3A414D);
-    for (var t = 0.0; t <= len + 1e-6; t += step) {
-      final x = t / len * s.width;
+    for (var t = (a / step).ceil() * step; t <= b + 1e-6; t += step) {
+      final x = (t - a) / span * s.width;
       c.drawLine(Offset(x, s.height - 8), Offset(x, s.height), line);
       final tp = TextPainter(
           text: TextSpan(
@@ -618,16 +729,18 @@ class _RulerPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_RulerPainter o) => o.len != len;
+  bool shouldRepaint(_RulerPainter o) => o.a != a || o.b != b;
 }
 
 class _HeadPainter extends CustomPainter {
   final ValueNotifier<double> now;
-  final double len;
-  _HeadPainter(this.now, this.len) : super(repaint: now);
+  final double a, b;
+  _HeadPainter(this.now, this.a, this.b) : super(repaint: now);
   @override
   void paint(Canvas c, Size s) {
-    final x = (now.value / len).clamp(0.0, 1.0) * s.width;
+    final t = now.value;
+    if (t < a - 1e-6 || t > b + 1e-6) return; // außerhalb des Ausschnitts
+    final x = (t - a) / (b - a) * s.width;
     c.drawLine(
         Offset(x, 0),
         Offset(x, s.height),
@@ -644,19 +757,20 @@ class _HeadPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_HeadPainter o) => o.len != len;
+  bool shouldRepaint(_HeadPainter o) => o.a != a || o.b != b;
 }
 
 class _CurvePainter extends CustomPainter {
   final List keys;
   final SockDef range;
   final double len;
+  final (double, double) view;
   final bool wrap, on;
   final int? selI;
   final double Function(double, double) y;
   final double Function(double, double) v;
-  _CurvePainter(this.keys, this.range, this.len, this.wrap, this.selI, this.on,
-      this.y, this.v);
+  _CurvePainter(this.keys, this.range, this.len, this.view, this.wrap,
+      this.selI, this.on, this.y, this.v);
 
   @override
   void paint(Canvas c, Size s) {
@@ -673,12 +787,14 @@ class _CurvePainter extends CustomPainter {
 
     label(range.show(range.max!), 1);
     label(range.show(range.min!), h - 13);
+    final (a, b) = view;
+    double px(double t) => (t - a) / (b - a) * w;
     final n = math.max(40, (w / 3).round());
     final path = Path();
     for (var i = 0; i <= n; i++) {
-      final t = i / n * len;
+      final t = a + i / n * (b - a);
       final yy = y(curveEval(keys, math.min(t, len - 1e-4), len, wrap), h);
-      i == 0 ? path.moveTo(0, yy) : path.lineTo(t / len * w, yy);
+      i == 0 ? path.moveTo(0, yy) : path.lineTo(px(t), yy);
     }
     c.drawPath(
         path,
@@ -688,7 +804,8 @@ class _CurvePainter extends CustomPainter {
           ..color = const Color(0xFF8FA3C8));
     for (var i = 0; i < keys.length; i++) {
       final k = keys[i] as List;
-      final p = Offset(gnum(k[0]) / len * w, y(gnum(k[1]), h));
+      final p = Offset(px(gnum(k[0])), y(gnum(k[1]), h));
+      if (p.dx < -8 || p.dx > w + 8) continue; // außerhalb des Ausschnitts
       final kind = k.length > 2 ? '${k[2]}' : 'lin';
       final sel = i == selI;
       final fill = Paint()
@@ -722,19 +839,22 @@ class _CurvePainter extends CustomPainter {
 
 class _PeriodPainter extends CustomPainter {
   final double per, len;
+  final (double, double) view;
   final Color color;
-  _PeriodPainter(this.per, this.len, this.color);
+  _PeriodPainter(this.per, this.len, this.view, this.color);
   @override
   void paint(Canvas c, Size s) {
-    final bw = per / len * s.width;
+    final (a, b) = view;
+    final bw = per / (b - a) * s.width;
     if (bw < 3) {
       c.drawRect(Rect.fromLTWH(0, 6, s.width, s.height - 12),
           Paint()..color = color.withValues(alpha: 0.15));
       return;
     }
-    final count = math.min(400, (len / per).ceil());
-    for (var i = 0; i < count; i++) {
-      final x = i * bw;
+    final first = (a / per).floor();
+    final last = math.min((len / per).ceil(), (b / per).ceil());
+    for (var i = first; i < last && i - first < 400; i++) {
+      final x = (i * per - a) / (b - a) * s.width;
       final r = RRect.fromRectAndRadius(
           Rect.fromLTWH(x + 1, 6, math.max(1, math.min(bw, s.width - x) - 2),
               s.height - 12),
@@ -747,15 +867,18 @@ class _PeriodPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..color = color.withValues(alpha: 0.5));
     }
-    // Griff am Ende der ersten Periode
-    c.drawRRect(
-        RRect.fromRectAndRadius(
-            Rect.fromLTWH((bw - 4).clamp(0, s.width - 8), 3, 8, s.height - 6),
-            const Radius.circular(2)),
-        Paint()..color = color);
+    // Griff am Ende der ersten Periode (nur wenn sie im Ausschnitt endet)
+    final gx = (per - a) / (b - a) * s.width;
+    if (gx >= 0 && gx <= s.width) {
+      c.drawRRect(
+          RRect.fromRectAndRadius(
+              Rect.fromLTWH((gx - 4).clamp(0, s.width - 8), 3, 8, s.height - 6),
+              const Radius.circular(2)),
+          Paint()..color = color);
+    }
   }
 
   @override
   bool shouldRepaint(_PeriodPainter o) =>
-      o.per != per || o.len != len || o.color != color;
+      o.per != per || o.len != len || o.view != view || o.color != color;
 }
