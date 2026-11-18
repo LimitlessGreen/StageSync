@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:theatre_companion_app/stage/catalog.dart';
 import 'package:theatre_companion_app/stage/graph_editor.dart';
 import 'package:theatre_companion_app/stage/graph_fields.dart';
+import 'package:theatre_companion_app/stage/motion.dart';
 import 'package:theatre_companion_app/stage/stage_link.dart';
 
 import 'stage_shell_test.dart' show FakeLink, fed, pump, settle;
@@ -789,5 +790,19 @@ void main() {
     await settle(t);
     expect(l.sent, isEmpty);
     expect(l.graph.node('n1')!['p']['rx'], 8);
+  });
+
+  test('Neue Knoten-Kennung kollidiert nicht mit Verbindungen ohne Knoten', () {
+    final g = GraphDoc.parse(jsonEncode({
+      'nodes': [],
+      'links': [
+        {'from': ['n1', 'pos'], 'to': ['obj:a', 'pos']}
+      ]
+    }));
+    final n = g.addNode('curve', {});
+    expect(n['id'], 'n2');
+    g.link('n2', 'val', 'obj:a', 'gain');
+    g.unlink('obj:a', 'gain');
+    expect(g.node('n2'), isNull, reason: 'Kurve ohne Abnehmer fliegt mit raus');
   });
 }

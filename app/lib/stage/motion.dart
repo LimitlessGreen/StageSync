@@ -190,9 +190,13 @@ class GraphDoc {
             _s(k['to'][0]).substring(4)
       };
 
+  /// Neue Kennung: frei unter den Knoten und – falls ein Dokument Verbindungen ohne Knoten enthält – auch dort
   String _newId() {
+    final used = {
+      for (final k in links) ...[_s(k['from'][0]), _s(k['to'][0])]
+    };
     var i = 1;
-    while (node('n$i') != null) {
+    while (node('n$i') != null || used.contains('n$i')) {
       i++;
     }
     return 'n$i';

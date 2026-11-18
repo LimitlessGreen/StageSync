@@ -624,6 +624,7 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
   - Geprüft: `flutter test` 33 grün (neu: Kette, nach vorn, Ein, ◆ an/aus, Sperre, Rückgängig, hinzufügen). Live
     (Testserver, JACK-Dummy): Dragonfly am Objekt „dampfer“, Kurve auf Regler 1, Timeline läuft → der Plugin-Regler
     folgt (0,60…0,67 im fallenden Abschnitt), Kurve lösen, Plugin entfernen.
-  - Nicht geprüft: Hören, Touch. Fällt im Test auf: Ein Graph mit Verbindungen von Knoten, die es nicht gibt, lässt
-    `addNode` deren Kennung neu vergeben (nur in Test-Daten gesehen).
+  - Nicht geprüft: Hören, Touch. Im Test gefunden und behoben: Bei Verbindungen von Knoten, die es nicht gibt, vergab
+    `addNode` deren Kennung neu (die neue Kurve hing dann an der fremden Verbindung); `_newId` meidet jetzt auch
+    Kennungen aus Verbindungen (eigener Test).
   - **Als Nächstes**: Timeline-Ausbau oder M-Taste am Knoten.
