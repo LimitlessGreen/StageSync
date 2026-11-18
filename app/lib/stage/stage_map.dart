@@ -1136,6 +1136,13 @@ class ObjInspector extends StatelessWidget {
                         ? l.send('${o.path}/gain', [x, 0.1])
                         : l.send('/obj/${o.id}/${p.key}', [x]),
               ),
+          if (!o.isMic)
+            FxSection(l, 'obj:${o.id}',
+                key: Key('fxsec:${o.id}'),
+                title: 'Effekte (VST3)',
+                empty:
+                    'Plugins liegen zwischen Klangquelle und Verräumlichung (gilt für dieses Objekt allein). '
+                    'Für Effekte auf mehrere Objekte: Graph → Knoten „Effekte (VST3)“ oder „Plugin“.'),
         ]);
   }
 

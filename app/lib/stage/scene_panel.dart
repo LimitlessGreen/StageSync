@@ -297,11 +297,37 @@ class _FxSectionState extends State<FxSection> {
             'Keine VST3-Plugins gefunden (Suchorte ~/.vst3, /usr/lib/vst3) oder VSTPlugin fehlt in der Engine.')
       else if (list.isEmpty && widget.empty.isNotEmpty)
         StageNote(widget.empty),
-      for (final f in list) _fx(f, locked),
+      for (var i = 0; i < list.length; i++) _fx(list[i], i, locked),
     ]);
   }
 
-  Widget _fx(Map<String, dynamic> f, bool locked) {
+  /// Wohin die Kurve eines Plugin-Reglers geht: an das Objekt bzw. den Knoten selbst (nicht beim Raum)
+  String? get _curveTarget => widget.target == 'room'
+      ? null
+      : widget.target.startsWith('ag:')
+          ? widget.target.substring(3)
+          : widget.target;
+
+  /// ◆: Kurve in der Timeline anlegen bzw. wieder lösen (wie `toggleCurve` im Browser-Pult)
+  void _toggleCurve(String sock, double v) {
+    final tgt = _curveTarget!;
+    l.snapGraph();
+    if (l.graph.linkInto(tgt, sock) != null) {
+      l.graph.unlink(tgt, sock);
+    } else {
+      final n = l.graph.addNode('curve', {
+        'keys': [
+          [0, double.parse(v.toStringAsFixed(3)), 'smooth']
+        ],
+        'lo': 0,
+        'hi': 1
+      });
+      l.graph.link('${n['id']}', 'val', tgt, sock);
+    }
+    l.commitGraph(now: true);
+  }
+
+  Widget _fx(Map<String, dynamic> f, int idx, bool locked) {
     final fid = '${f['fid']}';
     final open = _open.contains(fid);
     final byp = _on(f['bypass']);
@@ -351,6 +377,13 @@ class _FxSectionState extends State<FxSection> {
                 icon: const Icon(Icons.open_in_new, size: 18),
                 onPressed:
                     locked ? null : () => l.send(_path, ['editor', fid, 1])),
+          if (idx > 0 && widget.target != 'room')
+            IconButton(
+                key: Key('fxUp:$fid'),
+                tooltip: 'In der Kette nach vorn',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.arrow_upward, size: 18),
+                onPressed: locked ? null : () => l.send(_path, ['up', fid])),
           IconButton(
               key: Key('fxDel:$fid'),
               tooltip: 'Entfernen',
@@ -373,17 +406,43 @@ class _FxSectionState extends State<FxSection> {
                     locked ? null : (v) => l.send(_path, ['mix', fid, v]),
               ),
               for (var i = 0; i < params.length; i++)
-                ParamSlider(
-                  name: params[i].$1,
-                  tip: params[i].$1,
-                  value: params[i].$2,
-                  min: 0,
-                  max: 1,
-                  fmt: (v) => '${(v * 100).round()} %',
-                  onChanged: locked
-                      ? null
-                      : (v) => l.send(_path, ['param', fid, i, v]),
-                ),
+                Builder(builder: (_) {
+                  final sock = 'fx.$fid.$i';
+                  final tgt = _curveTarget;
+                  final curve =
+                      tgt != null && l.graph.linkInto(tgt, sock) != null;
+                  final slider = ParamSlider(
+                    key: Key('fxP:$fid:$i'),
+                    name: params[i].$1,
+                    tip: curve
+                        ? '${params[i].$1} – kommt aus dem Graphen'
+                        : params[i].$1,
+                    value: params[i].$2,
+                    min: 0,
+                    max: 1,
+                    fmt: (v) => '${(v * 100).round()} %',
+                    onChanged: locked || curve
+                        ? null
+                        : (v) => l.send(_path, ['param', fid, i, v]),
+                  );
+                  if (tgt == null) return slider;
+                  return Row(children: [
+                    Expanded(child: slider),
+                    IconButton(
+                      key: Key('fxCurve:$fid:$i'),
+                      tooltip: curve
+                          ? 'Kurve lösen'
+                          : 'In der Timeline automatisieren',
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 16,
+                      color: curve ? ScColors.warn : ScColors.textSecondary,
+                      icon: Icon(curve ? Icons.diamond : Icons.diamond_outlined),
+                      onPressed: locked
+                          ? null
+                          : () => _toggleCurve(sock, params[i].$2),
+                    ),
+                  ]);
+                }),
               if (more > 0)
                 StageNote('$more weitere Regler im Plugin-Fenster.'),
             ]),

@@ -292,4 +292,50 @@ void main() {
   },
       skip: host == null ? 'STAGE_TEST_HOST nicht gesetzt' : false,
       timeout: const Timeout(Duration(seconds: 60)));
+
+  // Effekte am Objekt wie im Objekt-Inspektor: Plugin anhängen, Kurve auf einen Regler (◆), Plugin folgt der Kurve.
+  test('Objekt-Effekte und Kurve am stageserver', () async {
+    SharedPreferences.setMockInitialValues({});
+    final l = StageLink();
+    await l.connect(host!, Platform.environment['STAGE_TEST_PIN'] ?? '');
+    await until(() => l.connected && l.plugins.isNotEmpty && l.scenes.isNotEmpty, 'Plugins und Szenen');
+    if (l.objs.isEmpty) l.send('/scene/load', ['hafen', 0.1]);
+    await until(() => l.objs.any((o) => !o.isMic), 'Objekte');
+    final o = l.objs.firstWhere((o) => !o.isMic);
+    final key = l.plugins.firstWhere((p) => '${p['key']}'.startsWith('Dragonfly Hall'))['key'];
+    List<Map> chain() => [for (final f in (l.fx['obj:${o.id}'] as List?) ?? const []) f as Map];
+    l.send('/obj/${o.id}/fx', ['add', key]);
+    await until(() => chain().isNotEmpty && chain().last['ready'] == true, 'Plugin am Objekt', ms: 15000);
+    final fid = '${chain().last['fid']}';
+    double param(int i) => ((chain().last['params'] as List)[i] as List)[1] as double;
+    print('${o.id}: ${chain().last['name']}, Regler 1 = ${param(1)}');
+
+    // Kurve 0,2 → 0,9 über die Schleife; die App setzt sie wie ◆, dann läuft die Timeline
+    l.snapGraph();
+    final n = l.graph.addNode('curve', {
+      'keys': [[0, 0.2, 'linear'], [4, 0.9, 'linear']],
+      'lo': 0,
+      'hi': 1
+    });
+    l.graph.link('${n['id']}', 'val', 'obj:${o.id}', 'fx.$fid.1');
+    l.commitGraph(now: true);
+    l.send('/tl/play', [1]);
+    final seen = <double>{};
+    final end = DateTime.now().add(const Duration(seconds: 6));
+    while (DateTime.now().isBefore(end)) {
+      seen.add((param(1) * 100).roundToDouble() / 100);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    print('Regler 1 folgt der Kurve: ${seen.toList()..sort()}');
+    expect(seen.where((v) => v >= 0.19 && v <= 0.91).length, greaterThan(4));
+    // Kurve lösen, Plugin entfernen
+    l.graph.unlink('obj:${o.id}', 'fx.$fid.1');
+    l.commitGraph(now: true);
+    l.send('/obj/${o.id}/fx', ['remove', fid]);
+    await until(() => chain().isEmpty, 'Plugin entfernt');
+    l.disconnect();
+    l.dispose();
+  },
+      skip: host == null ? 'STAGE_TEST_HOST nicht gesetzt' : false,
+      timeout: const Timeout(Duration(seconds: 60)));
 }

@@ -122,6 +122,12 @@ Future<void> settle(WidgetTester t) async {
   await t.pump(const Duration(milliseconds: 400));
 }
 
+Map<String, dynamic> lastDocS(FakeLink l) {
+  final m = l.sent.lastWhere((s) => s.startsWith('/graph/set '));
+  final args = jsonDecode(m.substring('/graph/set '.length)) as List;
+  return jsonDecode(args[0] as String) as Map<String, dynamic>;
+}
+
 void main() {
   testWidgets('GO-Ansicht: nächster Cue, laufender Cue, GO und Alles aus',
       (t) async {
@@ -1037,6 +1043,67 @@ void main() {
     await t.tap(find.descendant(of: find.byKey(const Key('sceneInspector')), matching: find.byTooltip('Schließen')));
     await settle(t);
     expect(find.byKey(const Key('sceneInspector')), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Bühne: Effekte im Objekt-Inspektor – Kette, nach vorn, Kurve', (t) async {
+    final l = stageFed();
+    l.handle('/setup/plugins', [
+      jsonEncode([
+        {'key': 'LSP Limiter.vst3', 'name': 'LSP Limiter', 'vendor': 'LSP', 'category': 'Fx|Dynamics'},
+      ])
+    ]);
+    l.handle('/state/fx', [
+      jsonEncode({
+        'obj:moewen': [
+          {'fid': 'a', 'key': 'X.vst3', 'name': 'Erstes', 'mix': 1, 'bypass': 0, 'ready': true, 'nparams': 1, 'params': [['Gain', 0.5]]},
+          {'fid': 'b', 'key': 'Y.vst3', 'name': 'Zweites', 'mix': 1, 'bypass': 1, 'ready': true, 'nparams': 2, 'params': [['Drive', 0.25], ['Tone', 0.7]]},
+        ]
+      })
+    ]);
+    await pump(t, l, size: const Size(1200, 1400));
+    await t.tap(find.text('Bühne'));
+    await settle(t);
+    await t.tapAt(at(t, 1, 2));
+    await settle(t);
+    final sec = find.byKey(const Key('fxsec:moewen'));
+    await t.ensureVisible(sec);
+    await settle(t);
+    expect(find.descendant(of: sec, matching: find.text('Erstes')), findsOneWidget);
+    expect(find.byKey(const Key('fxUp:a')), findsNothing, reason: 'erstes Glied kann nicht nach vorn');
+    l.sent.clear();
+    await t.tap(find.byKey(const Key('fxUp:b')));
+    await t.tap(find.byKey(const Key('fxByp:b')));
+    expect(l.sent, ['/obj/moewen/fx ["up","b"]', '/obj/moewen/fx ["bypass","b",0]']);
+
+    // Regler aufklappen, ◆ legt eine Kurve auf den Regler, nochmal ◆ löst sie (die Kurve fliegt mit raus)
+    await t.tap(find.descendant(of: find.byKey(const Key('fx:b')), matching: find.byTooltip('Regler zeigen')));
+    await settle(t);
+    await t.ensureVisible(find.byKey(const Key('fxCurve:b:1')));
+    await t.tap(find.byKey(const Key('fxCurve:b:1')));
+    await settle(t);
+    final k = l.graph.linkInto('obj:moewen', 'fx.b.1')!;
+    final curve = l.graph.node('${k['from'][0]}')!;
+    expect(curve['type'], 'curve');
+    expect(curve['p']['keys'], [[0, 0.7, 'smooth']]);
+    expect(lastDocS(l)['links'].any((x) => x['to'][1] == 'fx.b.1'), isTrue);
+    // verbundener Regler ist gesperrt
+    expect(t.widget<Slider>(find.descendant(of: find.byKey(const Key('fxP:b:1')), matching: find.byType(Slider))).onChanged, isNull);
+    await t.ensureVisible(find.byKey(const Key('fxCurve:b:1')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('fxCurve:b:1')));
+    await settle(t);
+    expect(l.graph.linkInto('obj:moewen', 'fx.b.1'), isNull);
+    expect(find.byTooltip('Kurve lösen'), findsNothing);
+    expect(l.graphUndo.length, 2, reason: 'beide Schritte im gemeinsamen Rückgängig');
+
+    // Plugin hinzufügen
+    await t.ensureVisible(find.byKey(const Key('fxAdd:obj:moewen')));
+    await t.tap(find.byKey(const Key('fxAdd:obj:moewen')));
+    await settle(t);
+    await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('LSP Limiter')));
+    await settle(t);
+    expect(l.sent.last, '/obj/moewen/fx ["add","LSP Limiter.vst3"]');
     await t.pumpWidget(const SizedBox());
   });
 }

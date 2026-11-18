@@ -615,3 +615,15 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Inspektor, Plugin-Suche, Dragonfly mit 18 Reglern, Entfernen.
   - Nicht geprüft: Hören, Touch am Handy, Plugin-Fenster öffnen aus der App.
   - **Als Nächstes**: Effekte im Objekt-Inspektor (mit `FxSection`), Timeline-Ausbau oder M-Taste am Knoten.
+- 2026-11-18: **4e-13 Effekte im Objekt-Inspektor** (Nutzer: „ja Objekt inspektor“):
+  - `ObjInspector` hat unten „Effekte (VST3)“ (`FxSection` aus 4e-12, nicht bei Mikroports – wie im Pult).
+  - `FxSection` ergänzt: „In der Kette nach vorn“ (`up`, nicht beim Raum und nicht am ersten Glied) und ◆ je
+    Plugin-Regler wie `toggleCurve` im Pult: legt einen Kurven-Knoten (ein Punkt mit dem aktuellen Wert, 0…1) an und
+    verbindet ihn mit `fx.<fid>.<nr>` am Objekt bzw. Knoten; nochmal ◆ löst ihn (die Kurve fliegt mit raus). Über
+    `snapGraph` im gemeinsamen Rückgängig; verbundener Regler ist gesperrt. Beim Raum kein ◆ (wie im Pult).
+  - Geprüft: `flutter test` 33 grün (neu: Kette, nach vorn, Ein, ◆ an/aus, Sperre, Rückgängig, hinzufügen). Live
+    (Testserver, JACK-Dummy): Dragonfly am Objekt „dampfer“, Kurve auf Regler 1, Timeline läuft → der Plugin-Regler
+    folgt (0,60…0,67 im fallenden Abschnitt), Kurve lösen, Plugin entfernen.
+  - Nicht geprüft: Hören, Touch. Fällt im Test auf: Ein Graph mit Verbindungen von Knoten, die es nicht gibt, lässt
+    `addNode` deren Kennung neu vergeben (nur in Test-Daten gesehen).
+  - **Als Nächstes**: Timeline-Ausbau oder M-Taste am Knoten.
