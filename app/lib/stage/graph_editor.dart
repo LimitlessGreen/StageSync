@@ -70,7 +70,8 @@ class GraphPaneState extends State<GraphPane> {
   // greifen (G): Knoten folgen der Maus bis Klick/Enter, Esc bricht ab
   Map<String, Offset>? _grab;
   Offset _grabAt = Offset.zero;
-  final _undo = <String>[], _redo = <String>[];
+  List<String> get _undo => l.graphUndo;
+  List<String> get _redo => l.graphRedo;
 
   /// Timeline unter der Fläche: aufgeklappt und gewählter Kurvenpunkt (Knoten, Stelle in `keys`)
   /// (null: auf breiten Schirmen offen, am Handy eingeklappt)
@@ -124,11 +125,7 @@ class GraphPaneState extends State<GraphPane> {
   }
 
   // ------------------------------------------------------------------ Ändern
-  void _snap() {
-    _undo.add(g.toJson());
-    if (_undo.length > 60) _undo.removeAt(0);
-    _redo.clear();
-  }
+  void _snap() => l.snapGraph();
 
   void _commit({bool now = true}) {
     l.commitGraph(now: now);

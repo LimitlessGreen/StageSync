@@ -576,4 +576,14 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     `flutter analyze` sauber, `flutter test` 30 grün (Gruppen-Test erweitert: Streifen, Mitglieder, M, Fader).
   - Nicht geprüft: am echten scsynth, Hören, Touch. Mischer-Änderungen laufen nicht über das Rückgängig des
     Graph-Editors. Browser-Pult hat keine Gruppen-Streifen. Gruppen haben keinen eigenen Namen (nur Kennung).
-  - **Als Nächstes**: Szene/Raumhall oder Timeline-Ausbau; Gruppennamen und M-Taste am Knoten (Blender) nach Bedarf.
+  - **Nachgezogen** (Nutzer: „erst das, was noch fehlt“):
+    - **Namen**: `p.name` am Knoten; im Mischer Stift-Knopf (App) bzw. Doppelklick (Pult), im Graphen ersetzt der Name
+      den Titel „Filter / Pegel“. Leer → wieder „Gruppe <id>“.
+    - **Rückgängig gemeinsam**: Die Stapel liegen jetzt in `StageLink` (`graphUndo`/`graphRedo`, `snapGraph`); der
+      Mischer merkt den Stand vor Ziehen, Stumm und Umbenennen → Strg+Z im Graph-Editor nimmt auch das zurück.
+    - **Browser-Pult** (`ui/js/side.js`): Gruppen-Streifen oben in „Objekte“ mit Fader (Pegel bzw. Trim), M, Doppelklick
+      zum Benennen. Das Pult hat für den Graphen weiterhin kein Rückgängig.
+    - Geprüft: App-Test erweitert (Umbenennen, Titel im Graphen, Strg+Z nimmt den Namen zurück), `flutter test` 30
+      grün. Pult am Testserver (eigene Ports, JACK-Dummy, stumm) mit Playwright: Streifen „Gruppe f1 / a, b“, M,
+      Umbenennen „Chor“, Fader −12 landen in `p`; keine Fehler auf der Seite.
+  - **Als Nächstes**: Szene/Raumhall oder Timeline-Ausbau; M-Taste am Knoten im Graph-Editor (Blender) nach Bedarf.

@@ -366,6 +366,25 @@ void main() {
     final p5 = lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p'];
     expect(p5['gain'], lessThan(0));
     expect(p5['trim'], isNull);
+    // umbenennen: Name im Mischer und als Titel im Graphen
+    await t.tap(find.descendant(of: grp, matching: find.byTooltip('Umbenennen')));
+    await settle(t);
+    await t.enterText(find.byKey(const Key('grp-name')), 'Chor');
+    await t.tap(find.text('OK'));
+    await settle(t);
+    expect(find.descendant(of: grp, matching: find.textContaining('Chor')), findsOneWidget);
+    expect(lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p']['name'], 'Chor');
+    // Mischer-Änderungen gehen ins gemeinsame Rückgängig: Name, Fader, Stumm
+    expect(l.graphUndo.length, greaterThanOrEqualTo(3));
+    await t.tap(find.text('Graph'));
+    await settle(t);
+    expect(find.text('Chor'), findsOneWidget);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(t);
+    expect(find.text('Chor'), findsNothing);
+    expect(lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p']['name'], isNull);
   });
 
   testWidgets(

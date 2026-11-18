@@ -158,6 +158,16 @@ class StageLink extends ChangeNotifier {
   int _graphRev = 0;
   Timer? _graphTimer;
 
+  /// Rückgängig für den Graphen – gemeinsam für Graph-Editor und Mischer (Gruppen-Fader)
+  final graphUndo = <String>[], graphRedo = <String>[];
+
+  /// Stand vor einer Änderung merken
+  void snapGraph() {
+    graphUndo.add(graph.toJson());
+    if (graphUndo.length > 60) graphUndo.removeAt(0);
+    graphRedo.clear();
+  }
+
   /// Geänderten Graphen zeigen und (leicht verzögert, beim Loslassen sofort) an den Server.
   void commitGraph({bool now = false}) {
     driven = graph.driven;

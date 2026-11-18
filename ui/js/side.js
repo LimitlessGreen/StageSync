@@ -1,6 +1,6 @@
 // Linke Seitenleiste: Objekte (Mischer) · Klänge · Abläufe · Einrichten (Zonen, Lautsprecher, Geräte)
 import { S, $, $$, h, on, emit, send, esc, select, objColor, objPath, srcName, api, toast, clean, MODES, loadLayout } from './core.js';
-import { linkInto, removeObjLinks, commit } from './graphdoc.js';
+import { G, linkInto, removeObjLinks, commit } from './graphdoc.js';
 import { viewCenter, view, fit, hint } from './map.js';
 
 const box = $('#side');
@@ -32,10 +32,13 @@ const frame = (k, title, extra = '') => { if (built === k) return false; built =
 // ---------- Objekte
 function renderObjs() {
   const ids = [...S.objs.keys()];
-  if (frame('objs|' + ids.join(',') + '|' + ids.map(i => S.objs.get(i).trig).join(''), `Objekte <span class="sub">${ids.length}</span>`, '<button class="sm addb">＋ Klang</button>')) {
+  const groups = G.nodes.filter(n => n.type === 'filter');
+  const gkey = groups.map(n => n.id + ':' + (n.p?.name || '') + ':' + members(n.id).join('+')).join(',');
+  if (frame('objs|' + ids.join(',') + '|' + ids.map(i => S.objs.get(i).trig).join('') + '|' + gkey, `Objekte <span class="sub">${ids.length}</span>`, '<button class="sm addb">＋ Klang</button>')) {
     $('.addb', box).onclick = () => setTab('lib');
     const body = $('.pbody', box);
     if (!ids.length) body.innerHTML = `<div class="empty">Die Szene ist leer.<br><br>Unter <b>Klänge</b> einen Klang wählen und auf die Karte ziehen – oder oben eine Szene laden.</div>`;
+    for (const n of groups) body.appendChild(groupRow(n));
     for (const id of ids) {
       const o = S.objs.get(id), mic = o.kind === 'mic';
       const row = h(`<div class="orow" data-id="${esc(id)}"><i class="dot" style="background:${objColor(o)}"></i>
@@ -49,7 +52,14 @@ function renderObjs() {
       body.appendChild(row);
     }
   }
-  $$('.orow', box).forEach(row => {
+  $$('.orow.grp', box).forEach(row => {
+    const n = G.nodes.find(x => x.id === row.dataset.g); if (!n) return;
+    const p = n.p || {}, key = linkInto(n.id, 'gain') ? 'trim' : 'gain', inp = $('input', row);
+    row.classList.toggle('muted', !!p.mute); $('.m', row).classList.toggle('on', !!p.mute);
+    if (document.activeElement !== inp) inp.value = p[key] ?? 0;
+    inp.title = `${key === 'trim' ? 'Trim zum Graphen' : 'Pegel'} ${(+(p[key] ?? 0)).toFixed(1)} dB`;
+  });
+  $$('.orow:not(.grp)', box).forEach(row => {
     const o = S.objs.get(row.dataset.id); if (!o) return;
     row.classList.toggle('sel', !!S.sel && S.sel.kind === 'obj' && S.sel.id === o.id);
     row.classList.toggle('muted', o.mute); $('.m', row).classList.toggle('on', o.mute);
@@ -57,6 +67,28 @@ function renderObjs() {
     inp.title = `Pegel ${(+o.gain).toFixed(1)} dB`;
     $('.mv', row).textContent = linkInto('obj:' + o.id, 'pos') ? '↝' : '';
   });
+}
+
+// Gruppen = Knoten „Filter / Pegel“: Fader stellt den Pegel (verbunden: Trim dazu), M stumm, Doppelklick benennt.
+// Alles im Graph-Dokument (wie in der App).
+function members(id) {
+  return G.links.filter(l => l.to[0] === id && l.to[1] === 'snd').map(l => String(l.from[0]).replace(/^obj:/, ''));
+}
+function groupRow(n) {
+  const name = n.p?.name || 'Gruppe ' + n.id, m = members(n.id);
+  const row = h(`<div class="orow grp" data-g="${esc(n.id)}" title="Doppelklick: umbenennen"><i class="dot" style="background:#7a8699;border-radius:2px"></i>
+    <div class="nm"><b>${esc(name)}</b><small>${m.length ? esc(m.join(', ')) : 'leer'}</small></div>
+    <input type="range" min="-60" max="24" step="0.5">
+    <div class="acts"><button class="sm m" title="Gruppe stumm">M</button></div></div>`);
+  const p = () => (n.p ||= {});
+  $('input', row).oninput = e => { p()[linkInto(n.id, 'gain') ? 'trim' : 'gain'] = +e.target.value; commit(); };
+  $('.m', row).onclick = () => { p().mute = !p().mute; if (!p().mute) Reflect.deleteProperty(p(), 'mute'); commit(true); };
+  $('.nm', row).ondblclick = () => {
+    const r = prompt('Name der Gruppe', n.p?.name || ''); if (r === null) return;
+    if (r.trim()) p().name = r.trim(); else Reflect.deleteProperty(p(), 'name');
+    commit(true);
+  };
+  return row;
 }
 
 // ---------- Klänge

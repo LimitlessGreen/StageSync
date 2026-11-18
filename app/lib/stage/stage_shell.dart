@@ -616,6 +616,46 @@ class _MixPane extends StatelessWidget {
 
 /// Gruppe = Knoten „Filter / Pegel“: Fader stellt seinen Pegel (ist der verbunden, den Trim dazu), M schaltet
 /// stumm. Beides steht im Graph-Dokument und kommt damit in Szene und Sicherung.
+/// Name einer Gruppe: `p.name`, sonst „Gruppe `id`“
+String groupName(GNode n) {
+  final p = n['p'];
+  final s = p is Map ? '${p['name'] ?? ''}'.trim() : '';
+  return s.isEmpty ? 'Gruppe ${n['id']}' : s;
+}
+
+Future<void> _renameGroup(BuildContext context, StageLink l, GNode n) async {
+  final p = n['p'] as Map<String, dynamic>;
+  final c = TextEditingController(text: '${p['name'] ?? ''}');
+  final r = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Gruppe benennen'),
+      content: TextField(
+        key: const Key('grp-name'),
+        controller: c,
+        autofocus: true,
+        decoration: InputDecoration(hintText: 'Gruppe ${n['id']}'),
+        onSubmitted: (v) => Navigator.pop(ctx, v),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, c.text),
+            child: const Text('OK')),
+      ],
+    ),
+  );
+  if (r == null || r.trim() == '${p['name'] ?? ''}') return;
+  l.snapGraph();
+  if (r.trim().isEmpty) {
+    p.remove('name');
+  } else {
+    p['name'] = r.trim();
+  }
+  l.commitGraph(now: true);
+}
+
 Widget _groupFader(StageLink l, GNode n) {
   final id = '${n['id']}';
   final p = n['p'] as Map<String, dynamic>;
@@ -625,18 +665,21 @@ Widget _groupFader(StageLink l, GNode n) {
   final muted = p['mute'] == true;
   return _Fader(
     key: Key('grp-$id'),
-    name: 'Gruppe $id',
+    name: groupName(n),
     sub: (members.isEmpty ? 'leer' : members.join(', ')) +
         (linked ? ' · Trim zum Graphen' : ''),
     value: gnum(p[key], 0),
     min: -60,
     max: 24,
     muted: muted,
+    onStart: l.snapGraph,
+    onRename: (ctx) => _renameGroup(ctx, l, n),
     onChanged: (v) {
       p[key] = v;
       l.commitGraph();
     },
     onMute: () {
+      l.snapGraph();
       if (muted) {
         p.remove('mute');
       } else {
@@ -655,6 +698,10 @@ class _Fader extends StatefulWidget {
   final bool? muted;
   final ValueChanged<double> onChanged;
   final VoidCallback? onMute;
+  /// vor dem Ziehen (Stand für Rückgängig merken)
+  final VoidCallback? onStart;
+  /// Name antippen → umbenennen
+  final void Function(BuildContext)? onRename;
   const _Fader({
     super.key,
     required this.name,
@@ -666,6 +713,8 @@ class _Fader extends StatefulWidget {
     this.bold = false,
     this.muted,
     this.onMute,
+    this.onStart,
+    this.onRename,
   });
   @override
   State<_Fader> createState() => _FaderState();
@@ -699,6 +748,14 @@ class _FaderState extends State<_Fader> {
                 ]),
                 overflow: TextOverflow.ellipsis),
           ),
+          if (widget.onRename != null)
+            IconButton(
+              tooltip: 'Umbenennen',
+              visualDensity: VisualDensity.compact,
+              iconSize: 16,
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: () => widget.onRename!(context),
+            ),
           Text('${v.toStringAsFixed(1)} dB',
               style:
                   ScText.numberSmall.copyWith(color: ScColors.textSecondary)),
@@ -711,7 +768,10 @@ class _FaderState extends State<_Fader> {
               max: widget.max,
               divisions: ((widget.max - widget.min) * 2).round(),
               activeColor: ScColors.warn,
-              onChangeStart: (x) => setState(() => _drag = x),
+              onChangeStart: (x) {
+                widget.onStart?.call();
+                setState(() => _drag = x);
+              },
               onChanged: (x) {
                 setState(() => _drag = x);
                 widget.onChanged(x);
