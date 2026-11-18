@@ -564,3 +564,16 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
   - Offen (nach Blender): mehrere Kurven übereinander in einer Spur, Marker, Zoom/Ausschnitt der Zeitachse,
     mehrere Punkte wählen (Rahmen) und gemeinsam verschieben, Griffe für Bézier-Übergänge.
   - **Als Nächstes**: Gruppen-Fader/Stumm im Mischer oder Szene/Raumhall; Timeline-Ausbau nach Bedarf.
+- 2026-11-18: **4e-11 Gruppen-Fader und Stumm im Mischer** (Nutzer: „ja weiter mit 1“):
+  - **Gruppe** = Knoten „Filter / Pegel“ (wie in 4e-6 festgelegt). Der Mischer der App zeigt zwischen Master und
+    Klängen je solchem Knoten einen Streifen „Gruppe <id>“ mit den Klängen, die hineingehen.
+  - **Fader**: Ist der Pegel des Knotens unverbunden, stellt der Fader genau diesen Pegel (dasselbe Feld wie im
+    Graphen). Ist er verbunden, stellt der Fader `p.trim` (dB, kommt dazu – gleiche Regel wie „Fader als Trim“ bei
+    Klängen). **M** setzt `p.mute` (−90 dB, Untergrenze von `agFilter`). Alles im Graph-Dokument, also in Szene und
+    Sicherung; gerechnet in `graph.rs` (`group_gain`), der Kern schickt wie bisher `/n_set gain` an die Gruppe.
+  - Graph-Editor: Kopf des Knotens zeigt „stumm“ bzw. „Trim … dB“.
+  - Geprüft: `cargo test` grün (neu `gruppen_fader_trim_und_stumm`: Pegel+Trim, verbunden+Trim, Stumm, Trim negativ),
+    `flutter analyze` sauber, `flutter test` 30 grün (Gruppen-Test erweitert: Streifen, Mitglieder, M, Fader).
+  - Nicht geprüft: am echten scsynth, Hören, Touch. Mischer-Änderungen laufen nicht über das Rückgängig des
+    Graph-Editors. Browser-Pult hat keine Gruppen-Streifen. Gruppen haben keinen eigenen Namen (nur Kennung).
+  - **Als Nächstes**: Szene/Raumhall oder Timeline-Ausbau; Gruppennamen und M-Taste am Knoten (Blender) nach Bedarf.

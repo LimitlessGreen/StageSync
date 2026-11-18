@@ -160,6 +160,20 @@ class GraphDoc {
     return null;
   }
 
+  /// Gruppen für den Mischer: Knoten „Filter / Pegel“ in der Reihenfolge des Dokuments
+  List<GNode> get groups => [
+        for (final n in nodes)
+          if (n['type'] == 'filter') n
+      ];
+
+  /// Was in den Ton-Eingang eines Knotens geht (Objekte ohne „obj:“)
+  List<String> members(String id) => [
+        for (final k in linksInto(id, 'snd'))
+          _s(k['from'][0]).startsWith('obj:')
+              ? _s(k['from'][0]).substring(4)
+              : _s(k['from'][0])
+      ];
+
   Iterable<Map<String, dynamic>> linksFrom(String id) =>
       links.where((k) => _s(k['from'][0]) == id);
 

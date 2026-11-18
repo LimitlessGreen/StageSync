@@ -198,7 +198,13 @@ class GraphLayout {
       final id = '${n['id']}';
       final def = c.nodes['${n['type']}'];
       if (def == null) continue;
-      final b = GBox(id, def.name, id, def, gnum(n['ux']), gnum(n['uy']),
+      // Gruppen-Fader aus dem Mischer (Trim/Stumm) sieht man am Kopf des Knotens
+      final p = n['p'] is Map ? n['p'] as Map : const {};
+      final tr = gnum(p['trim']);
+      final sub = id +
+          (p['mute'] == true ? ' · stumm' : '') +
+          (tr != 0 ? ' · Trim ${tr > 0 ? '+' : ''}${tr.toStringAsFixed(1)} dB' : '');
+      final b = GBox(id, def.name, sub, def, gnum(n['ux']), gnum(n['uy']),
           node: n,
           color: _catColors[def.cat] ?? const Color(0xFF444444),
           folded: n['uc'] == true);

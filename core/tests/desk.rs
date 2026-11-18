@@ -912,3 +912,32 @@ fn plugin_liste_meldet_sidechain() {
         .map(|p| (p["key"].as_str().unwrap().to_string(), p["sidechain"].as_bool().unwrap())).collect();
     assert_eq!(sc, vec![("Comp.vst3".into(), true), ("Hall.vst3".into(), false)]);
 }
+
+/// Gruppen-Fader im Mischer: „Filter / Pegel“ mit `p.trim` (kommt zum Pegel, auch zum verbundenen) und `p.mute`.
+#[test]
+fn gruppen_fader_trim_und_stumm() {
+    let mut d = desk();
+    d.advance(0.0);
+    let graph = |p: serde_json::Value, lfo: bool| {
+        let mut links = vec![json!({"from": ["obj:a", "snd"], "to": ["f", "snd"]}), json!({"from": ["obj:b", "snd"], "to": ["f", "snd"]}),
+                             json!({"from": ["f", "snd"], "to": ["stage", "snd"]})];
+        if lfo {
+            links.push(json!({"from": ["n", "val"], "to": ["f", "gain"]}));
+        }
+        json!({"v": 2, "nodes": [{"id": "f", "type": "filter", "p": p}, {"id": "n", "type": "num", "p": {"value": -10}}], "links": links})
+    };
+    let scene = json!({"objects": [{"id": "a", "src": "lib:atmo", "x": -5, "y": 5}, {"id": "b", "src": "src_bell", "x": 5, "y": 5}],
+                       "graph": graph(json!({"gain": -6}), false)});
+    d.stage.set_scene("g", &scene.to_string());
+    d.command("/scene/load", &[Val::S("g".into()), Val::F(0.1)], 0.0);
+    d.advance(0.0);
+    let gains = |d: &mut Desk, t: f64| -> Vec<f64> { sets(&d.advance(t)).iter().filter(|s| s.0 == "gain").map(|s| s.1).collect() };
+    let mut t = 0.5;
+    for (p, lfo, want) in [(json!({"gain": -6, "trim": 2}), false, -4.0), (json!({"gain": -6, "trim": 2}), true, -8.0),
+                           (json!({"gain": -6, "trim": 2, "mute": true}), true, -90.0), (json!({"gain": -6, "trim": -3}), true, -13.0)] {
+        d.command("/graph/set", &[Val::S(graph(p.clone(), lfo).to_string())], t);
+        t += 0.5;
+        let g = gains(&mut d, t);
+        assert_eq!(g.last().copied(), Some(want), "{p} lfo={lfo}: {g:?}");
+    }
+}

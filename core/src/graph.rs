@@ -88,6 +88,15 @@ pub const AG_KEYS: [(&str, &[(&str, f64)]); 5] = [
     ("vst", &[("mix", 1.0), ("bypass", 0.0)]),
 ];
 
+/// Gruppen-Fader im Mischer: „Filter / Pegel“ trägt `p.trim` (dB, kommt zum Pegel dazu, auch wenn der Pegel
+/// verbunden ist) und `p.mute` (stumm = −90 dB, die Untergrenze von `agFilter`).
+pub fn group_gain(gain: f64, p: &serde_json::Map<String, Value>) -> f64 {
+    if truthy(p.get("mute"), false) {
+        return -90.0;
+    }
+    (gain + p.get("trim").and_then(jnum).unwrap_or(0.0)).clamp(-90.0, 24.0)
+}
+
 pub fn ag_keys(ty: &str) -> Option<&'static [(&'static str, f64)]> {
     AG_KEYS.iter().find(|k| k.0 == ty).map(|k| k.1)
 }
@@ -371,7 +380,11 @@ impl Graph {
             if let Some(keys) = ag_keys(&n.ty) {
                 // Ton-Knoten: Regler als Ziel „ag:<id>“; Plugin-Regler der Effektkette über Eingänge „fx.<fid>.<nr>“
                 for (k, def) in keys {
-                    ag.push((format!("ag:{id}"), k.to_string(), V::N(self.inum(&n, k, *def))));
+                    let mut x = self.inum(&n, k, *def);
+                    if n.ty == "filter" && *k == "gain" {
+                        x = group_gain(x, &n.p);
+                    }
+                    ag.push((format!("ag:{id}"), k.to_string(), V::N(x)));
                 }
                 let mut fx: Vec<&String> = n.ins.keys().filter(|k| k.starts_with("fx.")).collect();
                 fx.sort();

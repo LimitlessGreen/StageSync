@@ -353,6 +353,19 @@ void main() {
     await t.tap(find.text('Mischer'));
     await settle(t);
     expect(find.textContaining('Trim zum Graphen'), findsOneWidget);
+    // Gruppen-Fader: Streifen für n5 mit beiden Klängen, M schaltet die Gruppe im Graphen stumm
+    final grp = find.byKey(const Key('grp-n5'));
+    expect(grp, findsOneWidget);
+    expect(find.descendant(of: grp, matching: find.textContaining('moewen, wellen')), findsOneWidget);
+    await t.tap(find.descendant(of: grp, matching: find.text('M')));
+    await settle(t);
+    expect(lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p']['mute'], true);
+    // Fader ohne Verbindung in den Pegel stellt den Pegel des Knotens; verbunden wird er zum Trim
+    await t.drag(find.descendant(of: grp, matching: find.byType(Slider)), const Offset(-60, 0));
+    await settle(t);
+    final p5 = lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p'];
+    expect(p5['gain'], lessThan(0));
+    expect(p5['trim'], isNull);
   });
 
   testWidgets(

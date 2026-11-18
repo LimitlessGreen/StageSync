@@ -14,6 +14,7 @@ import 'cue_editor.dart';
 import 'cue_text.dart';
 import 'fields.dart';
 import 'graph_editor.dart';
+import 'motion.dart';
 import 'stage_link.dart';
 import 'stage_map.dart';
 import 'stage_menu.dart';
@@ -586,6 +587,8 @@ class _MixPane extends StatelessWidget {
           bold: true,
           onChanged: (v) => l.send('/master/gain', [v]),
         ),
+        for (final n in l.graph.groups)
+          _groupFader(l, n),
         if (l.objs.isEmpty)
           const Padding(
               padding: EdgeInsets.all(20),
@@ -609,6 +612,39 @@ class _MixPane extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Gruppe = Knoten „Filter / Pegel“: Fader stellt seinen Pegel (ist der verbunden, den Trim dazu), M schaltet
+/// stumm. Beides steht im Graph-Dokument und kommt damit in Szene und Sicherung.
+Widget _groupFader(StageLink l, GNode n) {
+  final id = '${n['id']}';
+  final p = n['p'] as Map<String, dynamic>;
+  final linked = l.graph.linkInto(id, 'gain') != null;
+  final key = linked ? 'trim' : 'gain';
+  final members = l.graph.members(id);
+  final muted = p['mute'] == true;
+  return _Fader(
+    key: Key('grp-$id'),
+    name: 'Gruppe $id',
+    sub: (members.isEmpty ? 'leer' : members.join(', ')) +
+        (linked ? ' · Trim zum Graphen' : ''),
+    value: gnum(p[key], 0),
+    min: -60,
+    max: 24,
+    muted: muted,
+    onChanged: (v) {
+      p[key] = v;
+      l.commitGraph();
+    },
+    onMute: () {
+      if (muted) {
+        p.remove('mute');
+      } else {
+        p['mute'] = true;
+      }
+      l.commitGraph(now: true);
+    },
+  );
 }
 
 /// Fader, der während des Ziehens den eigenen Wert hält und sonst dem Server folgt.
