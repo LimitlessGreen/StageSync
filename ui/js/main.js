@@ -1,6 +1,6 @@
 // Hauptmodul: Kopfzeile (Szene, Schleife, Master), Ansichten, Tastatur. Die Bereiche stecken in eigenen Modulen.
 import { S, $, $$, h, on, emit, send, esc, connect, popover, toast, clean, select, selObj } from './core.js';
-import { G, commit, removeObjLinks } from './graphdoc.js';
+import { G, commit, removeObjLinks, undo, redo } from './graphdoc.js';
 import * as map from './map.js';
 import * as graph from './grapheditor.js';
 import { setTab, upload } from './side.js';
@@ -79,7 +79,12 @@ const typing = e => ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) &
 document.addEventListener('keydown', e => {
   if (typing(e)) return;
   if (S.view === 'cues' && cueKey(e)) return;
-  if (e.ctrlKey || e.metaKey) return;
+  if (e.ctrlKey || e.metaKey) {
+    // Rückgängig/Wiederholen für den Graphen (gilt auch für Gruppen-Streifen, Karte und Timeline)
+    const k = e.key.toLowerCase();
+    if (k === 'z' || k === 'y') { e.preventDefault(); (k === 'y' || e.shiftKey ? redo : undo)(); }
+    return;
+  }
   const o = selObj();
   if (e.code === 'Space') { e.preventDefault(); send('/tl/play', S.tl.playing ? 0 : 1); }
   else if (e.key === 'p' && !e.repeat && o && S.locos.has(o.id)) whistle(o.id, 1);

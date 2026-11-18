@@ -586,4 +586,15 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     - Geprüft: App-Test erweitert (Umbenennen, Titel im Graphen, Strg+Z nimmt den Namen zurück), `flutter test` 30
       grün. Pult am Testserver (eigene Ports, JACK-Dummy, stumm) mit Playwright: Streifen „Gruppe f1 / a, b“, M,
       Umbenennen „Chor“, Fader −12 landen in `p`; keine Fehler auf der Seite.
+  - **Rückgängig im Browser-Pult** (Nutzer: „dann erstmal das Rückgängig“; `ui/js/graphdoc.js`): zentral in
+    `commit()` statt an den 38 Änderungsstellen. Der erste commit eines Schritts legt den Stand nach dem letzten
+    Schritt auf den Stapel; was dicht folgt, gehört dazu, bis 500 ms Ruhe sind und nicht gezogen wird (`setBusy`).
+    Stände anderer Bedienplätze werden übernommen, ohne eigener Schritt zu sein (sie schließen einen offenen ab).
+    Strg+Z, Strg+Umschalt+Z / Strg+Y (nicht in Textfeldern), 60 Schritte. Gilt für Graph-Editor, Karte, Timeline,
+    Inspektor und Gruppen-Streifen. Der Graph-Editor des Pults zeigt jetzt auch den Gruppennamen als Titel.
+  - Geprüft am Testserver (JACK-Dummy, eigene Ports) mit Playwright: Fader-Zug = ein Schritt, M = ein Schritt, dann
+    Anlegen zurück, Wiederholen; zweite Seite sieht den zurückgenommenen Stand vom Server. Knoten über 1,2 s
+    langsam gezogen = ein Schritt, Strg+Z/Strg+Y. Keine Fehler auf der Seite.
+  - Nicht geprüft: Rückgängig über Bedienplätze hinweg (jeder Platz hat seinen eigenen Verlauf; nimmt einer zurück,
+    überschreibt er auch fremde Änderungen, die danach kamen).
   - **Als Nächstes**: Szene/Raumhall oder Timeline-Ausbau; M-Taste am Knoten im Graph-Editor (Blender) nach Bedarf.

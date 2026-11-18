@@ -10,7 +10,44 @@ let rev = 0, timer = null, busy = false, ready = false;
 function adopt(doc) {
   G.len = +doc.len || 60; G.nodes = doc.nodes || []; G.links = doc.links || []; G.ui = doc.ui || {};
   for (const n of G.nodes) n.p = n.p || {};
+  settle();
 }
+
+// ---------- Rückgängig
+// `last` ist der Stand nach dem letzten abgeschlossenen Schritt. Der erste commit() eines Schritts legt ihn auf den
+// Stapel; was dicht folgt (Ziehen, Fader, Tippen) gehört zum selben Schritt, bis 500 ms Ruhe sind und nicht gezogen
+// wird. Stände anderer Bedienplätze werden übernommen, aber nicht zum eigenen Schritt.
+const UNDO_MAX = 60, UNDO_GAP = 500;
+const undoStack = [], redoStack = [];
+let last = null, open = false, closeT = null;
+const docJson = () => JSON.stringify({len: G.len, nodes: G.nodes, links: G.links, ui: G.ui});
+function settle() { clearTimeout(closeT); open = false; last = docJson(); }
+function closeLater() {
+  clearTimeout(closeT);
+  closeT = setTimeout(() => { if (busy) closeLater(); else settle(); }, UNDO_GAP);
+}
+function step() {
+  if (!open) {
+    if (last !== null && last !== docJson()) {
+      undoStack.push(last); if (undoStack.length > UNDO_MAX) undoStack.shift();
+      redoStack.length = 0;
+    }
+    open = true;
+  }
+  closeLater();
+}
+function restore(from, to) {
+  if (open) settle();                       // laufenden Schritt abschließen, damit er mit zurückgeht
+  if (!from.length) return false;
+  to.push(docJson());
+  adopt(JSON.parse(from.pop()));
+  push(true);
+  return true;
+}
+export const canUndo = () => undoStack.length > 0 || (open && last !== docJson());
+export const canRedo = () => redoStack.length > 0;
+export const undo = () => restore(undoStack, redoStack);
+export const redo = () => restore(redoStack, undoStack);
 on('graphIn', ({json, tag}) => {
   if (tag.startsWith(clientId)) { ready = true; return; }   // eigenes Echo
   if (busy) return;                                         // gerade am Ziehen
@@ -20,6 +57,10 @@ on('graphIn', ({json, tag}) => {
 export function setBusy(b) { busy = b; }
 on('conn', () => { if (S.connected) { ready = false; send('/ui/sync'); } });      // Stand der Engine anfordern
 export function commit(now) {
+  if (ready) step();
+  push(now);
+}
+function push(now) {
   emit('graph');
   if (!ready) return;                    // noch kein Stand von der Engine: nichts überschreiben
   clearTimeout(timer);

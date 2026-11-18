@@ -61,7 +61,7 @@ function render() {
   for (const n of G.nodes) {
     const d = NODES[n.type]; if (!d) continue;
     const sel = S.sel && S.sel.kind === 'node' && S.sel.id === n.id;
-    const el = h(`<div class="gn c-${d.cat} ${sel ? 'sel' : ''}" style="left:${n.ux}px;top:${n.uy}px" data-id="${n.id}"><div class="h" title="${esc(d.tip || '')}"><span>${esc(d.name)}</span><small>${n.id}</small></div></div>`);
+    const el = h(`<div class="gn c-${d.cat} ${sel ? 'sel' : ''}" style="left:${n.ux}px;top:${n.uy}px" data-id="${n.id}"><div class="h" title="${esc(d.tip || '')}"><span>${esc(n.p?.name || d.name)}</span><small>${n.id}</small></div></div>`);
     for (const [k, type, name] of d.outs) el.appendChild(h(`<div class="r out"><label>${esc(name)}</label>${sockEl(n.id, 'out', k, type)}</div>`));
     if (n.type === 'fxchain') {
       const fx = (S.fx['ag:' + n.id] || []).map(f => f.name).join(' → ');
