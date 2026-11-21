@@ -576,17 +576,17 @@ class StagePaneState extends State<StagePane> {
     final stage = Stack(children: [
       Positioned.fill(child: ClipRect(child: map)),
       Positioned(
-        left: 8,
-        top: 8,
+        left: 24,
+        top: 24,
         child: Row(children: [
           _AddButton(l, enabled: !_locked, onAdd: _addObj),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           _MapButton(
               key: const Key('fit'),
               tip: 'Ganzes Gelände zeigen',
               icon: Icons.fit_screen,
               onTap: () => setState(() => view.fit(l.zones))),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           _MapButton(
               key: const Key('sceneBtn'),
               tip: 'Szene und Raumhall',
@@ -690,10 +690,16 @@ class _MapButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
         color: ScColors.surface2.withValues(alpha: 0.9),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(4),
+            side: const BorderSide(color: ScColors.divider)),
         clipBehavior: Clip.antiAlias,
         child: IconButton(
-            tooltip: tip, icon: Icon(icon, size: 20), onPressed: onTap),
+            tooltip: tip,
+            icon: Icon(icon, size: 18),
+            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+            padding: EdgeInsets.zero,
+            onPressed: onTap),
       );
 }
 
@@ -706,7 +712,9 @@ class _AddButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
         color: ScColors.surface2.withValues(alpha: 0.9),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(4),
+            side: const BorderSide(color: ScColors.divider)),
         clipBehavior: Clip.antiAlias,
         child: PopupMenuButton<String>(
           key: const Key('addObj'),
@@ -729,11 +737,11 @@ class _AddButton extends StatelessWidget {
               ),
           ],
           child: const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 7),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.add, size: 18),
+              Icon(Icons.add, size: 16),
               SizedBox(width: 4),
-              Text('Objekt'),
+              Text('Objekt', style: TextStyle(fontSize: 13)),
             ]),
           ),
         ),
@@ -841,17 +849,60 @@ class _MapPainter extends CustomPainter {
   };
 
   void _text(Canvas c, String s, Offset at, Color col,
-      {double size = 11, bool right = false, bool outline = false}) {
+      {double size = 11,
+      bool right = false,
+      bool outline = false,
+      bool bold = false,
+      bool caps = false}) {
     final tp = TextPainter(
       text: TextSpan(
           text: s,
-          style: TextStyle(color: col, fontSize: size, shadows: [
-            if (outline) const Shadow(color: Color(0xFF0C0E11), blurRadius: 3),
-            if (outline) const Shadow(color: Color(0xFF0C0E11), blurRadius: 3),
-          ])),
+          style: TextStyle(
+              fontFamily: 'Roboto',
+              color: col,
+              fontSize: size,
+              fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
+              letterSpacing: caps ? 0.8 : 0,
+              fontFeatures: const [
+                FontFeature.tabularFigures()
+              ],
+              shadows: [
+                if (outline)
+                  const Shadow(color: Color(0xFF0C0E11), blurRadius: 3),
+                if (outline)
+                  const Shadow(color: Color(0xFF0C0E11), blurRadius: 3),
+              ])),
       textDirection: TextDirection.ltr,
     )..layout();
     tp.paint(c, right ? at - Offset(tp.width, 0) : at);
+  }
+
+  /// Namensschild: Text auf abgerundeter Fläche, links oder rechts von [at]
+  void _tag(Canvas c, String s, Offset at, Color fg, Color bg,
+      {bool left = false, Color? border}) {
+    final tp = TextPainter(
+      text: TextSpan(
+          text: s,
+          style: TextStyle(
+              fontFamily: 'Roboto',
+              color: fg,
+              fontSize: 11,
+              fontWeight: FontWeight.w500)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final w = tp.width + 10, h = tp.height + 4;
+    final r = RRect.fromRectAndRadius(
+        Rect.fromLTWH(left ? at.dx - w : at.dx, at.dy - h / 2, w, h),
+        const Radius.circular(3));
+    c.drawRRect(r, Paint()..color = bg);
+    if (border != null) {
+      c.drawRRect(
+          r,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..color = border);
+    }
+    tp.paint(c, Offset(r.left + 5, r.top + 2));
   }
 
   @override
@@ -860,26 +911,25 @@ class _MapPainter extends CustomPainter {
     final k = v.scale(s);
     c.drawRect(Offset.zero & s, Paint()..color = const Color(0xFF0C0E11));
 
-    // Raster
+    // Raster: feine Linien je Schritt, kräftigere alle 5 Schritte, Achsen hervorgehoben
     final step = const <double>[1, 2, 5, 10, 25, 50, 100, 250, 500, 1000]
-        .firstWhere((st) => st * k > 46, orElse: () => 1000);
+        .firstWhere((st) => st * k > 22, orElse: () => 1000);
     final (x0, y0) = v.toM(Offset.zero, s);
     final (x1, y1) = v.toM(Offset(s.width, s.height), s);
     final grid = Paint()..strokeWidth = 1;
+    Color gc(double m) => m.abs() < 1e-6
+        ? const Color(0xFF2C333D)
+        : (m / step).round() % 5 == 0
+            ? const Color(0xFF1C2027)
+            : const Color(0xFF13161A);
     for (var x = (x0 / step).ceil() * step; x < x1; x += step) {
       final px = v.toPx(x, 0, s).dx;
-      grid.color = x == 0 ? const Color(0xFF232830) : const Color(0xFF171A1F);
-      c.drawLine(Offset(px, 0), Offset(px, s.height), grid);
+      c.drawLine(Offset(px, 0), Offset(px, s.height), grid..color = gc(x));
     }
     for (var y = (y0 / step).ceil() * step; y < y1; y += step) {
       final py = v.toPx(0, y, s).dy;
-      grid.color = y == 0 ? const Color(0xFF232830) : const Color(0xFF171A1F);
-      c.drawLine(Offset(0, py), Offset(s.width, py), grid);
+      c.drawLine(Offset(0, py), Offset(s.width, py), grid..color = gc(y));
     }
-    _text(c, 'Raster ${step.round()} m', Offset(s.width - 10, 6),
-        const Color(0xFF4B525E),
-        size: 10.5, right: true);
-
     // Zonen: Gelände, Publikum, Bühne
     const order = {'area': 0, 'audience': 1, 'stage': 2};
     final zones = [...l.zones]
@@ -894,8 +944,9 @@ class _MapPainter extends CustomPainter {
           Paint()
             ..style = PaintingStyle.stroke
             ..color = st.$2);
-      _text(c, z.name.isEmpty ? z.kind : z.name, r.topLeft + const Offset(5, 3),
-          st.$2);
+      _text(c, (z.name.isEmpty ? z.kind : z.name).toUpperCase(),
+          r.topRight + const Offset(-6, 4), st.$2,
+          size: 10, bold: true, caps: true, right: true);
     }
 
     // Lautsprecher mit Pegel
@@ -908,14 +959,19 @@ class _MapPainter extends CustomPainter {
       final mute = i < l.spkMute.length && l.spkMute[i];
       final test = i < l.spkTest.length && l.spkTest[i];
       final on = sel != null && sel!.spk && sel!.id == sp.name;
+      // Pegelbalken rechts neben dem Lautsprecher
+      final mb = Rect.fromLTWH(p.dx + 8, p.dy - 7, 3, 14);
+      c.drawRect(mb, Paint()..color = const Color(0xFF1E232A));
       if (t > 0) {
-        c.drawCircle(
-            p,
-            5 + t * 10,
+        c.drawRect(
+            Rect.fromLTRB(
+                mb.left, mb.bottom - mb.height * t, mb.right, mb.bottom),
             Paint()
-              ..color =
-                  (db > -3 ? const Color(0xFFE2574C) : const Color(0xFFE0A63A))
-                      .withValues(alpha: t * 0.5));
+              ..color = db > -3
+                  ? const Color(0xFFE2574C)
+                  : db > -12
+                      ? const Color(0xFFE0C03A)
+                      : const Color(0xFF4CC46A));
       }
       final box = RRect.fromRectAndRadius(
           Rect.fromCenter(center: p, width: 11, height: 11),
@@ -938,21 +994,38 @@ class _MapPainter extends CustomPainter {
               ..strokeWidth = 2
               ..color = _selColor);
       }
-      _text(c, sp.name + (mute ? ' (stumm)' : ''), p + const Offset(9, -18),
+      _text(c, sp.name + (mute ? ' · stumm' : ''), p + const Offset(-6, 9),
           on ? _selColor : const Color(0xFF6D7480),
-          size: 10);
+          size: 9.5, bold: on);
     }
 
     // Abhörplatz der Kopfhörer-Vorschau
     final m = monitor;
     if (m != null) {
-      _text(c, '🎧', v.toPx(m.$1, m.$2, s) - const Offset(10, 12),
-          const Color(0xFFFFFFFF),
-          size: 18);
+      final q = v.toPx(m.$1, m.$2, s);
+      c.drawCircle(q, 11, Paint()..color = const Color(0xE6171A1F));
+      c.drawCircle(
+          q,
+          11,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..color = const Color(0xFF8A93A0));
+      final ic = TextPainter(
+          text: TextSpan(
+              text: String.fromCharCode(Icons.headphones.codePoint),
+              style: TextStyle(
+                  fontFamily: Icons.headphones.fontFamily,
+                  package: Icons.headphones.fontPackage,
+                  fontSize: 14,
+                  color: Colors.white)),
+          textDirection: TextDirection.ltr)
+        ..layout();
+      ic.paint(c, q - Offset(ic.width / 2, ic.height / 2));
     }
 
     // Bewegung des gewählten Objekts mit ihren Griffen
     if (gizmo != null) _paintGizmo(c, s, gizmo!);
+    final rulerK = k;
 
     // Objekte
     for (final o in l.objs) {
@@ -998,16 +1071,65 @@ class _MapPainter extends CustomPainter {
           .sqrt(
               math.pow(ox - l.listener.$1, 2) + math.pow(oy - l.listener.$2, 2))
           .round();
-      _text(
+      _tag(
           c,
-          off ? '${o.id} ($dist m)' : o.id,
-          p + Offset(flip ? -13 : 13, -7),
+          off ? '${o.id} · $dist m' : o.id,
+          p + Offset(flip ? -13 : 13, 0),
           on
-              ? const Color(0xFFFFFFFF)
-              : const Color(0xFFC4CAD4).withValues(alpha: o.mute ? 0.5 : 1),
-          right: flip,
-          outline: true);
+              ? Colors.white
+              : const Color(0xFFD4D9E0).withValues(alpha: o.mute ? 0.5 : 1),
+          on ? const Color(0xE61B3A55) : const Color(0xD9171A1F),
+          left: flip,
+          border: on ? _selColor : col.withValues(alpha: 0.45));
     }
+    _rulers(c, s, rulerK);
+  }
+
+  /// Lineal am oberen und linken Rand, Maßstabsbalken unten links
+  void _rulers(Canvas c, Size s, double k) {
+    const band = 16.0, col = Color(0xFF5A626E);
+    final bg = Paint()..color = const Color(0xE60C0E11);
+    c.drawRect(Rect.fromLTWH(0, 0, s.width, band), bg);
+    c.drawRect(Rect.fromLTWH(0, band, band, s.height - band), bg);
+    final major = const <double>[1, 2, 5, 10, 25, 50, 100, 250, 500, 1000]
+        .firstWhere((st) => st * k > 70, orElse: () => 1000);
+    final (x0, y0) = v.toM(Offset.zero, s);
+    final (x1, y1) = v.toM(Offset(s.width, s.height), s);
+    final tick = Paint()
+      ..color = const Color(0xFF3A414C)
+      ..strokeWidth = 1;
+    String lab(double m) =>
+        m == m.roundToDouble() ? '${m.round()}' : m.toStringAsFixed(1);
+    for (var x = (x0 / major).ceil() * major; x < x1; x += major) {
+      final px = v.toPx(x, 0, s).dx;
+      if (px < band + 4) continue;
+      c.drawLine(Offset(px, band - 5), Offset(px, band), tick);
+      _text(c, lab(x), Offset(px + 3, 2), col, size: 9.5);
+    }
+    for (var y = (y0 / major).ceil() * major; y < y1; y += major) {
+      final py = v.toPx(0, y, s).dy;
+      if (py < band + 4) continue;
+      c.drawLine(Offset(band - 5, py), Offset(band, py), tick);
+      c.save();
+      c.translate(2, py - 3);
+      c.rotate(-math.pi / 2);
+      _text(c, lab(y), Offset.zero, col, size: 9.5, right: true);
+      c.restore();
+    }
+    c.drawLine(Offset(0, band), Offset(s.width, band), tick);
+    c.drawLine(Offset(band, band), Offset(band, s.height), tick);
+    // Maßstab
+    final bar = major * k;
+    final o = Offset(band + 12, s.height - 14);
+    final p = Paint()
+      ..color = const Color(0xFF8A93A0)
+      ..strokeWidth = 1.5;
+    c.drawLine(o, o + Offset(bar, 0), p);
+    c.drawLine(o + const Offset(0, -4), o + const Offset(0, 2), p);
+    c.drawLine(o + Offset(bar, -4), o + Offset(bar, 2), p);
+    _text(
+        c, '${lab(major)} m', o + Offset(bar + 6, -7), const Color(0xFF8A93A0),
+        size: 10, outline: true);
   }
 
   @override
