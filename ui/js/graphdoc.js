@@ -173,6 +173,17 @@ export function curveEval(keys, tt, len, wrap = true) {
   const f = Math.max(0, Math.min(1, (tt - ta) / Math.max(tb - ta, 1e-6)));
   if (a[2] === 'hold') return a[1];
   if (a[2] === 'smooth') return a[1] + (b[1] - a[1]) * (0.5 - 0.5 * Math.cos(Math.PI * f));
+  if (a[2] === 'bez') {
+    // Griffe [dt, dv] relativ zum Punkt (a[3] aus, b[4] ein), wie bez_eval im Kern
+    const th = (tb - ta) / 3, h = (k, j, d) => Array.isArray(k[j]) && k[j].length >= 2 ? k[j] : d;
+    const o = h(a, 3, [th, 0]), e = h(b, 4, [-th, 0]);
+    const cl = x => Math.max(ta, Math.min(tb, x));
+    const x1 = cl(ta + o[0]), x2 = cl(tb + e[0]), y1 = a[1] + o[1], y2 = b[1] + e[1];
+    const cub = (p0, p1, p2, p3, u) => { const m = 1 - u; return m * m * m * p0 + 3 * m * m * u * p1 + 3 * m * u * u * p2 + u * u * u * p3; };
+    let lo = 0, hi = 1;
+    for (let j = 0; j < 40; j++) { const mid = (lo + hi) / 2; if (cub(ta, x1, x2, tb, mid) < tt) lo = mid; else hi = mid; }
+    return cub(a[1], y1, y2, b[1], (lo + hi) / 2);
+  }
   return a[1] + (b[1] - a[1]) * f;
 }
 // Beschriftung: wohin geht der Ausgang eines Knotens?

@@ -935,6 +935,231 @@ void main() {
     expect((l.graph.node(id)!['p']['keys'] as List).length, 3);
   });
 
+  test('Bézier rechnet wie der Kern (bez_eval, gleiche Zahlen)', () {
+    final o = [
+      [
+        0,
+        0,
+        'bez',
+        [3, 2]
+      ],
+      [
+        10,
+        1,
+        'lin',
+        [1, 0],
+        [-3, 0.5]
+      ]
+    ];
+    expect(curveEval(o, 2.5, 20, false), closeTo(1.094973, 1e-5));
+    expect(curveEval(o, 5, 20, false), closeTo(1.4375, 1e-5));
+    expect(curveEval(o, 8, 20, false), closeTo(1.291405, 1e-5));
+    expect(
+        curveEval([
+          [2, 0, 'lin'],
+          [
+            8,
+            1,
+            'bez',
+            [1, 0]
+          ]
+        ], 1, 10, true),
+        closeTo(0.144194, 1e-5));
+    // ohne Griffe: flach an den Enden, Mitte halber Weg
+    final flat = [
+      [0, 0, 'bez'],
+      [10, 1, 'lin']
+    ];
+    expect(curveEval(flat, 5, 20, false), closeTo(0.5, 1e-9));
+    expect(curveEval(flat, 1, 20, false), lessThan(0.05));
+    // Griffe: aus nur bei Bézier, ein nur nach einem Bézier-Punkt
+    expect(tlHandles(flat, 0, 20).keys, [3]);
+    expect(tlHandles(flat, 0, 20)[3], (10 / 3, 0.0));
+    expect(tlHandles(flat, 1, 20).keys, [4]);
+  });
+
+  testWidgets('Timeline: Bézier-Griffe ziehen (ausgerichtet), zurücksetzen',
+      (t) async {
+    final l = graphFed();
+    await open(t, l);
+    await t.tap(find.byKey(const Key('tlAdd')));
+    await settle(t);
+    final id = st.sel.single;
+    l.graph.node(id)!['p']['keys'] = [
+      [0.0, 0.0, 'bez'],
+      [30.0, 1.0, 'bez']
+    ];
+    l.commitGraph(now: true);
+    await settle(t);
+    List key0() => (nodeOf(lastDoc(l), id)['p']['keys'] as List)[0] as List;
+    final area = t.getRect(find.byKey(Key('lane:$id')));
+    final w = area.width - 150, len = l.graph.len;
+    Offset at(double sec, double v) => Offset(area.left + 150 + sec / len * w,
+        area.top + 6 + (1 - v) * (area.height - 12));
+    // Punkt wählen: Griff „aus“ liegt ein Drittel des Abschnitts weiter, flach
+    await t.tapAt(at(0, 0.02));
+    await settle(t);
+    expect(st.tlKey, (id, 0));
+    // Griff nach oben ziehen: aus bekommt einen Wert, ein (vor dem Punkt) zeigt in die Gegenrichtung
+    await t.timedDragFrom(
+        at(10, 0), const Offset(0, -30), const Duration(milliseconds: 300));
+    await settle(t);
+    final k = key0();
+    expect(k.length, 5);
+    expect((k[3] as List)[0], closeTo(10, 0.5));
+    expect((k[3] as List)[1], greaterThan(0.2));
+    expect((k[4] as List)[0], lessThan(0));
+    expect((k[4] as List)[1], lessThan(0), reason: 'Gegengriff ausgerichtet');
+    // die Kurve steigt jetzt schneller an als ohne Griff
+    final ks = nodeOf(lastDoc(l), id)['p']['keys'] as List;
+    expect(
+        curveEval(ks, 5, len, true),
+        greaterThan(curveEval([
+          [0.0, 0.0, 'bez'],
+          [30.0, 1.0, 'bez']
+        ], 5, len, true)));
+    // Menü: Griffe zurücksetzen
+    await t.tapAt(at(0, 0.02), buttons: kSecondaryButton);
+    await settle(t);
+    await t.tap(find.byKey(const Key('keyFlat')));
+    await settle(t);
+    expect(key0().length, 3);
+    // T wechselt weiter: Bézier → weich
+    await t.tapAt(at(0, 0.02));
+    await settle(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await settle(t);
+    expect(key0()[2], 'smooth');
+  });
+
+  testWidgets(
+      'Timeline: Kurven auf dasselbe Ziel in einer Spur, einzeln zeigen',
+      (t) async {
+    final l = graphFed();
+    final doc = jsonDecode(l.graph.toJson()) as Map<String, dynamic>;
+    for (final (id, sock, keys) in [
+      (
+        'n8',
+        'gain',
+        [
+          [0, -60, 'lin'],
+          [30, 0, 'lin']
+        ]
+      ),
+      (
+        'n9',
+        'density',
+        [
+          [0, 1, 'lin'],
+          [30, 0, 'lin']
+        ]
+      ),
+    ]) {
+      (doc['nodes'] as List).add({
+        'id': id,
+        'type': 'curve',
+        'p': {'keys': keys},
+        'ux': 0,
+        'uy': id == 'n8' ? 420 : 560
+      });
+      (doc['links'] as List).add({
+        'from': [id, 'val'],
+        'to': ['obj:moewen', sock]
+      });
+    }
+    l.handle('/graph/state', [jsonEncode(doc), '']);
+    await open(t, l);
+    // eine Spur für beide, je Kurve ein Name im Kopf
+    expect(find.byKey(const Key('lane:to:obj:moewen')), findsOneWidget);
+    expect(find.byKey(const Key('lane:n8')), findsNothing);
+    expect(find.byKey(const Key('tlCurve:n8')), findsOneWidget);
+    expect(find.byKey(const Key('tlCurve:n9')), findsOneWidget);
+    // Punkt der zweiten Kurve antippen (Dichte 1 bei 0 s, oben): wählt n9
+    final r = t.getRect(find.byKey(const Key('lane:to:obj:moewen')));
+    final w = r.width - 150;
+    await t.tapAt(Offset(r.left + 150 + 1, r.top + 7));
+    await settle(t);
+    expect(st.tlKey, ('n9', 0));
+    expect(st.sel, {'n9'});
+    // Name im Kopf wählt die Kurve; Doppelklick setzt den Punkt in sie
+    await t.tap(find.byKey(const Key('tlCurve:n8')));
+    await settle(t);
+    expect(st.sel, {'n8'});
+    final p = Offset(r.left + 150 + 45 / l.graph.len * w, r.center.dy);
+    await t.tapAt(p);
+    await t.pump(const Duration(milliseconds: 50));
+    await t.tapAt(p);
+    await settle(t);
+    expect((nodeOf(lastDoc(l), 'n8')['p']['keys'] as List).length, 3);
+    expect((nodeOf(lastDoc(l), 'n9')['p']['keys'] as List).length, 2);
+    // einzeln zeigen und wieder zusammen
+    await t.tap(find.byKey(const Key('tlStack:obj:moewen')));
+    await settle(t);
+    expect(find.byKey(const Key('lane:n8')), findsOneWidget);
+    expect(find.byKey(const Key('lane:n9')), findsOneWidget);
+    await t.tap(find.byKey(const Key('tlStack:obj:moewen')).first);
+    await settle(t);
+    expect(find.byKey(const Key('lane:to:obj:moewen')), findsOneWidget);
+  });
+
+  testWidgets(
+      'Timeline: Marker setzen, ziehen, anspringen, umbenennen, löschen',
+      (t) async {
+    final l = graphFed();
+    l.handle('/state/tl', [12.0, 60, 0]);
+    await open(t, l);
+    List marks() => (lastDoc(l)['ui'] as Map)['markers'] as List;
+    // Knopf: Marker an der Abspielstelle
+    await t.tap(find.byKey(const Key('tlMarker')));
+    await settle(t);
+    expect(marks().length, 1);
+    expect((marks()[0] as List)[0], closeTo(12, 0.1));
+    expect((marks()[0] as List)[1], 'M1');
+    // M über der Timeline setzt einen zweiten (Maus über den Spuren)
+    l.handle('/state/tl', [40.0, 60, 0]);
+    final ruler = t.getRect(find.byKey(const Key('tlRuler')));
+    final ptr = TestPointer(1, PointerDeviceKind.mouse);
+    await t.sendEventToBinding(ptr.hover(ruler.center + const Offset(0, 40)));
+    await settle(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await settle(t);
+    expect(marks().length, 2);
+    expect((marks()[1] as List)[1], 'M2');
+    double x(double sec) => ruler.left + sec / l.graph.len * ruler.width;
+    // Marker M1 ziehen nach 20 s
+    await t.timedDragFrom(Offset(x(12), ruler.center.dy),
+        Offset(x(20) - x(12), 0), const Duration(milliseconds: 300));
+    await settle(t);
+    expect((marks()[0] as List)[0], closeTo(20, 0.5));
+    // Klick neben den Marker springt genau auf ihn
+    final m1 = (marks()[0] as List)[0];
+    l.sent.clear();
+    await t.tapAt(Offset(x(20) + 4, ruler.center.dy));
+    await settle(t);
+    final seek = l.sent.lastWhere((s) => s.startsWith('/tl/seek '));
+    expect((jsonDecode(seek.substring(9)) as List)[0], m1);
+    // Rechtsklick: umbenennen
+    await t.tapAt(Offset(x(20), ruler.center.dy), buttons: kSecondaryButton);
+    await settle(t);
+    await t.tap(find.byKey(const Key('markRename')));
+    await settle(t);
+    await t.enterText(find.byKey(const Key('markName')), 'Auftritt');
+    await t.tap(find.byKey(const Key('markOk')));
+    await settle(t);
+    expect((marks()[0] as List)[1], 'Auftritt');
+    // löschen und rückgängig
+    await t.tapAt(Offset(x(20), ruler.center.dy), buttons: kSecondaryButton);
+    await settle(t);
+    await t.tap(find.byKey(const Key('markDelete')));
+    await settle(t);
+    expect(marks().length, 1);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(t);
+    expect((l.graph.ui['markers'] as List).length, 2);
+  });
+
   testWidgets(
       'Graph (Handy): ohne Seitenleiste, Fläche schieben, getrennt gesperrt',
       (t) async {

@@ -4,6 +4,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -81,6 +82,9 @@ class GraphPaneState extends State<GraphPane> {
 
   /// Gewählte Kurvenpunkte (über alle Spuren; die Punkt-Listen selbst, nicht ihre Stelle). [tlKey] ist der aktive.
   final tlSel = Set<List>.identity();
+
+  /// Ziele (Knoten-Kennung), deren Kurven einzeln statt übereinander in einer Spur stehen
+  final tlSplit = <String>{};
 
   /// Sichtbarer Ausschnitt der Zeitachse in Sekunden (null = bis zum Ende der Schleife); Maus über der Timeline
   double tlA = 0;
@@ -331,6 +335,9 @@ class GraphPaneState extends State<GraphPane> {
       tlHover && tlOpen ? setState(tlShowAll) : fit();
     } else if (key == LogicalKeyboardKey.keyN) {
       setState(() => showInspector = !showInspector);
+    } else if (key == LogicalKeyboardKey.keyM && tlHover && tlOpen) {
+      // über der Timeline wie in Blender: Marker an der Abspielstelle
+      setState(() => tlAddMarker(l.tlNow()));
     } else if (key == LogicalKeyboardKey.keyM) {
       for (final id in sel) {
         final o = layout.box(id)?.obj;
@@ -1139,7 +1146,10 @@ class GraphPaneState extends State<GraphPane> {
             'Timeline: Leertaste abspielen · Doppelklick Punkt setzen · Ziehen auf freier Fläche = Rahmen '
             '(Umschalt: dazu) · Umschalt+Klick Punkt dazu/weg · gewählte Punkte gemeinsam ziehen · '
             'T Übergang · X löschen · Strg+Mausrad Zoom (über dem Lineal ohne Strg) · Umschalt+Mausrad '
-            'schieben · zwei Finger auf dem Lineal zoomen · Pos1 über der Timeline ganze Schleife'),
+            'schieben · zwei Finger auf dem Lineal zoomen · Pos1 über der Timeline ganze Schleife · '
+            'T bis „Bézier“: Griffe am gewählten Punkt ziehen (Alt: einzeln) · M über der Timeline Marker '
+            'setzen, am Lineal ziehen, Klick springt hin, Rechtsklick umbenennen/löschen · Kurven auf '
+            'dasselbe Ziel liegen in einer Spur (Pfeil im Kopf: einzeln)'),
       ]);
     }
     if (b.obj != null) {

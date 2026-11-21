@@ -9,7 +9,7 @@ box.innerHTML = `<div id="tlCorner"><span>Spuren</span><span class="grow"></span
   <div id="tlRuler"><svg width="100%" height="24"></svg></div><div id="tlBody"><div id="tlLanes"></div><div id="tlHead"></div></div>`;
 const body = $('#tlBody'), lanes = $('#tlLanes'), ruler = $('#tlRuler'), headEl = $('#tlHead');
 const PERIOD = {path: 'dur', orbit: 'period', randpos: 'interval', clock: 'interval', lfo: 'period', noise: 'period', rand: 'interval', wander: 'period'};
-const INTERP = {smooth: 'weich', lin: 'gerade', hold: 'Stufe'};
+const INTERP = {smooth: 'weich', lin: 'gerade', hold: 'Stufe', bez: 'Bézier'};
 let drag = null;
 
 on('graph sel', render);
@@ -84,7 +84,7 @@ body.onpointermove = e => {
 };
 body.onpointerup = body.onpointercancel = () => {
   if (!drag) return;
-  if (drag.k && !drag.moved) drag.k[2] = {smooth: 'lin', lin: 'hold', hold: 'smooth'}[drag.k[2]] || 'smooth';   // Klick: Übergang wechseln
+  if (drag.k && !drag.moved) drag.k[2] = {smooth: 'lin', lin: 'hold', hold: 'bez', bez: 'smooth'}[drag.k[2]] || 'smooth';   // Klick: Übergang wechseln
   drag = null; setBusy(false); commit(true);
 };
 

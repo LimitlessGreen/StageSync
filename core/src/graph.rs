@@ -201,6 +201,30 @@ fn path_at(pb: &PathBuf, u: f64) -> P {
     a.add(b.sub(a).mul((d - pb.cum[i - 1]) / (pb.cum[i] - pb.cum[i - 1]).max(1e-9)))
 }
 
+/// Griff eines Kurvenpunkts (`[dt, dv]` relativ zum Punkt) an Stelle `at` (3 = aus, 4 = ein), sonst `def`
+fn handle(e: &[Value], at: usize, def: (f64, f64)) -> (f64, f64) {
+    match e.get(at).and_then(Value::as_array) {
+        Some(h) if h.len() >= 2 => (h[0].as_f64().unwrap_or(def.0), h[1].as_f64().unwrap_or(def.1)),
+        _ => def,
+    }
+}
+
+/// Bézier-Abschnitt von (ta, va) nach (tb, vb) mit Griffen p1/p2 (absolut), Wert an der Zeit tt.
+/// Griffzeiten werden in den Abschnitt geklemmt; u per Halbierung (40 Schritte, wie in App und Browser).
+fn bez_eval(ta: f64, va: f64, p1: (f64, f64), p2: (f64, f64), tb: f64, vb: f64, tt: f64) -> f64 {
+    let (x1, x2) = (p1.0.clamp(ta, tb), p2.0.clamp(ta, tb));
+    let cub = |a: f64, b: f64, c: f64, d: f64, u: f64| {
+        let m = 1.0 - u;
+        m * m * m * a + 3.0 * m * m * u * b + 3.0 * m * u * u * c + u * u * u * d
+    };
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..40 {
+        let mid = 0.5 * (lo + hi);
+        if cub(ta, x1, x2, tb, mid) < tt { lo = mid } else { hi = mid }
+    }
+    cub(va, p1.1, p2.1, vb, 0.5 * (lo + hi))
+}
+
 fn curve_eval(keys: &[Value], tt: f64, len: f64, wrap: bool) -> f64 {
     let k = |i: usize| -> (f64, f64, String) {
         let e = keys[i].as_array().cloned().unwrap_or_default();
@@ -210,6 +234,7 @@ fn curve_eval(keys: &[Value], tt: f64, len: f64, wrap: bool) -> f64 {
             e.get(2).and_then(Value::as_str).unwrap_or("lin").to_string(),
         )
     };
+    let raw = |i: usize| keys[i].as_array().cloned().unwrap_or_default();
     let n = keys.len();
     if n == 0 {
         return 0.0;
@@ -218,6 +243,10 @@ fn curve_eval(keys: &[Value], tt: f64, len: f64, wrap: bool) -> f64 {
         return k(0).1;
     }
     let idx = (0..n).find(|i| k(*i).0 > tt);
+    let (ia, ib) = match idx {
+        None | Some(0) => (n - 1, 0),
+        Some(i) => (i - 1, i),
+    };
     let (a, b, ta, tb, edge) = match idx {
         None => {
             let (a, b) = (k(n - 1), k(0));
@@ -242,6 +271,12 @@ fn curve_eval(keys: &[Value], tt: f64, len: f64, wrap: bool) -> f64 {
     match a.2.as_str() {
         "hold" => a.1,
         "smooth" => a.1 + (b.1 - a.1) * (0.5 - 0.5 * libm::cos(PI * f)),
+        "bez" => {
+            let third = (tb - ta) / 3.0;
+            let o = handle(&raw(ia), 3, (third, 0.0));
+            let i = handle(&raw(ib), 4, (-third, 0.0));
+            bez_eval(ta, a.1, (ta + o.0, a.1 + o.1), (tb + i.0, b.1 + i.1), tb, b.1, tt)
+        }
         _ => a.1 + (b.1 - a.1) * f,
     }
 }
@@ -695,5 +730,31 @@ impl Graph {
 
     pub fn tl_json(&self) -> Value {
         json!({"t": (self.t * 100.0).round() / 100.0, "len": self.len, "playing": self.playing})
+    }
+}
+
+#[cfg(test)]
+mod bez_tests {
+    use super::curve_eval;
+    use serde_json::json;
+
+    /// Bézier-Übergang: ohne Griffe flach wie „weich“ an den Enden, symmetrisch in der Mitte;
+    /// Griffe ziehen die Kurve über das Ziel hinaus. Dieselben Zahlen prüfen App und Browser-Pult.
+    #[test]
+    fn bezier_wie_app() {
+        let flat = json!([[0, 0, "bez"], [10, 1, "lin"]]);
+        let f = flat.as_array().unwrap();
+        assert!((curve_eval(f, 5.0, 20.0, false) - 0.5).abs() < 1e-9);
+        assert!(curve_eval(f, 1.0, 20.0, false) < 0.05);
+        let over = json!([[0, 0, "bez", [3, 2]], [10, 1, "lin", [1, 0], [-3, 0.5]]]);
+        let o = over.as_array().unwrap();
+        for (t, want) in [(2.5, 1.094973), (5.0, 1.4375), (8.0, 1.291405)] {
+            let v = curve_eval(o, t, 20.0, false);
+            assert!((v - want).abs() < 1e-4, "t={t}: {v}");
+        }
+        // über die Schleifengrenze: Griffe gelten relativ zum Punkt
+        let wrap = json!([[2, 0, "lin"], [8, 1, "bez", [1, 0]]]);
+        let w = wrap.as_array().unwrap();
+        assert!((curve_eval(w, 1.0, 10.0, true) - 0.144194).abs() < 1e-5);
     }
 }

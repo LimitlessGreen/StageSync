@@ -665,3 +665,30 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     (PortAudio, 24 Ausgänge am Standardgerät?), VSTPlugin unter Windows fehlt im Installer.
   - **Als Nächstes** (braucht den Nutzer): Höreindruck über die echte PA aus dem Paket; App am Handy (Touch-Timeline,
     zwei Finger/Rahmen); Workflow per Zweig/Tag auf GitHub laufen lassen.
+- 2026-11-21: **4e-15 Timeline fertig: Bézier-Griffe, Marker, mehrere Kurven in einer Spur** (Nutzer: „Mach erst
+  einmal die Timeline fertig“, vor dem PA-Probelauf):
+  - **Bézier** (Übergang `bez`, T-Folge weich → gerade → Stufe → Bézier): Punkt `[t, v, "bez", [dt,dv] aus, [dt,dv] ein]`,
+    Griffe relativ zum Punkt; ohne Griff ein Drittel des Abschnitts, flach. `bez_eval` im Kern (Griffzeiten in den
+    Abschnitt geklemmt, u per 40 Halbierungen), gleich in App (`bezEval`) und Browser-Pult (`graphdoc.js`); gemeinsame
+    Sollwerte (unabhängig mit scipy nachgerechnet: 1.094973 / 1.4375 / 1.291405, über die Schleifengrenze 0.144194).
+    App: am gewählten Punkt Griff „aus“ (wenn er Bézier ist) und „ein“ (wenn der Punkt davor Bézier ist), ziehen hält
+    den Gegengriff auf einer Linie (Alt: einzeln), Griffwerte dürfen über den Bereich hinaus; Bézier-Punkte rund;
+    Menü „Griffe zurücksetzen“.
+  - **Marker** (`ui.markers` im Graph-Dokument, `[[Zeit, Name]]`, mit Rückgängig): Knopf in der Leiste oder M über der
+    Timeline setzt einen an der Abspielstelle (M1, M2 …); am Lineal Dreieck + Name, gestrichelte Linie über die Spuren;
+    Klick springt genau hin, ziehen verschiebt, Rechtsklick/langes Drücken: umbenennen, löschen.
+  - **Gemeinsame Spur**: Kurven auf denselben Ziel-Knoten liegen übereinander (`TlRow`), je Kurve eine Farbe und ihr
+    Name im Kopf (antippen wählt sie); die gewählte liegt oben und bekommt Doppelklick-Punkte, Treffer nimmt den
+    nächsten Punkt aller Kurven. Pfeil im Kopf zeigt sie einzeln (`tlSplit`, nicht gespeichert).
+  - Nebenbei behoben (im neuen Code, vor dem Commit): senkrechtes Ziehen an Punkt/Griff ließ die Spurenliste blättern
+    (Liste jetzt gesperrt, solange gegriffen); Marker griff erst nach der Ziehschwelle (Aufsetzstelle per Listener);
+    Namensdialog verwarf seinen Controller während des Ausblendens; neue Punkte als `List<Object>` vertrugen keinen
+    Griff (jetzt `List<dynamic>`).
+  - Geprüft: `cargo test --workspace` grün (neu `bez_tests`), Browser-Rechnung mit node gegen dieselben Zahlen,
+    `flutter analyze` sauber, `flutter test` 40 grün (neu: Bézier-Zahlen, Griffe ziehen/ausgerichtet/zurücksetzen,
+    gemeinsame Spur/einzeln, Marker setzen/M/ziehen/anspringen/umbenennen/löschen/rückgängig). Linux-App (Xvfb,
+    `GDK_BACKEND=x11` nötig, sonst geht das Fenster auf den Wayland-Bildschirm) am stummen Testserver: drei Kurven
+    auf „dampfer“ in einer Spur, Griff gezogen → Sicherung des Servers enthält `[9.158, 50.889]`, Marker per M und
+    Ziehen, nach Neustart alles wieder da, einzeln/zusammen.
+  - Nicht geprüft: Touch am Handy (Griffe mit dem Finger, langes Drücken auf Marker), Hören der Bézier-Übergänge.
+  - **Als Nächstes**: der Probelauf aus 4f (PA-Hörtest aus dem Paket, Handy-Touch, Workflow auf GitHub).

@@ -13,7 +13,43 @@ const tlPeriod = {
   'rand': 'interval',
   'wander': 'period',
 };
-const tlInterp = {'smooth': 'weich', 'lin': 'gerade', 'hold': 'Stufe'};
+const tlInterp = {
+  'smooth': 'weich',
+  'lin': 'gerade',
+  'hold': 'Stufe',
+  'bez': 'Bézier'
+};
+
+/// Griff eines Punkts ([dt, dv] relativ zum Punkt; Stelle 3 = aus, 4 = ein) oder null
+(double, double)? tlHandle(List k, int at) {
+  final h = k.length > at ? k[at] : null;
+  return h is List && h.length >= 2 ? (gnum(h[0]), gnum(h[1])) : null;
+}
+
+/// Bézier-Abschnitt wie `bez_eval` im Kern (Griffzeiten in den Abschnitt geklemmt, 40 Halbierungen)
+double bezEval(double ta, double va, (double, double) p1, (double, double) p2,
+    double tb, double vb, double tt) {
+  final x1 = p1.$1.clamp(ta, tb), x2 = p2.$1.clamp(ta, tb);
+  double cub(double a, double b, double c, double d, double u) {
+    final m = 1 - u;
+    return m * m * m * a +
+        3 * m * m * u * b +
+        3 * m * u * u * c +
+        u * u * u * d;
+  }
+
+  var lo = 0.0, hi = 1.0;
+  for (var i = 0; i < 40; i++) {
+    final mid = 0.5 * (lo + hi);
+    if (cub(ta, x1, x2, tb, mid) < tt) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return cub(va, p1.$2, p2.$2, vb, 0.5 * (lo + hi));
+}
+
 const _tlHead = 150.0, _tlCurveH = 66.0, _tlPeriodH = 30.0, _tlRuler = 22.0;
 
 /// Wert einer Kurve an der Stelle [tt] (wie `curve_eval` im Kern): Punkte [Zeit, Wert, Übergang]
@@ -40,6 +76,7 @@ double curveEval(List keys, double tt, double len, bool wrap) {
   final (double, double, String) a, b;
   final double ta, tb;
   final edge = idx == null || idx == 0;
+  final ia = edge ? n - 1 : idx - 1, ib = edge ? 0 : idx;
   if (idx == null) {
     (a, b) = (k(n - 1), k(0));
     (ta, tb) = (a.$1, b.$1 + len);
@@ -55,6 +92,13 @@ double curveEval(List keys, double tt, double len, bool wrap) {
   return switch (a.$3) {
     'hold' => a.$2,
     'smooth' => a.$2 + (b.$2 - a.$2) * (0.5 - 0.5 * math.cos(math.pi * f)),
+    'bez' => () {
+        final th = (tb - ta) / 3;
+        final o = tlHandle(keys[ia] as List, 3) ?? (th, 0.0);
+        final i = tlHandle(keys[ib] as List, 4) ?? (-th, 0.0);
+        return bezEval(ta, a.$2, (ta + o.$1, a.$2 + o.$2),
+            (tb + i.$1, b.$2 + i.$2), tb, b.$2, tt);
+      }(),
     _ => a.$2 + (b.$2 - a.$2) * f,
   };
 }
@@ -74,29 +118,86 @@ class TlLane {
 
   /// Wertebereich der Kurve (vom verbundenen Regler, sonst „Anzeige von/bis“ des Knotens)
   final SockDef range;
-  TlLane(this.n, this.title, this.sub, this.range);
+
+  /// Kurzname (Regler am Ziel) und Ziel-Knoten (null: nicht verbunden); Farbe in einer gemeinsamen Spur
+  final String short;
+  final String? target;
+  int color = 0;
+
+  /// Höhe der Spur, in der die Kurve liegt (gemeinsame Spuren sind höher)
+  double? rowH;
+  TlLane(this.n, this.title, this.sub, this.range,
+      {this.short = '', this.target});
   String get id => '${n['id']}';
   bool get curve => n['type'] == 'curve';
-  double get height => curve ? _tlCurveH : _tlPeriodH;
+  double get height => rowH ?? (curve ? _tlCurveH : _tlPeriodH);
   List get keys => (n['p'] as Map)['keys'] is List
       ? (n['p'] as Map)['keys'] as List
       : const [];
 
-  double y(double v, double h) {
+  double y(double v, double h, {bool free = false}) {
     final r = range;
     final lo = r.min!, hi = r.max!;
     final f = r.log && lo > 0
         ? math.log(math.max(v, 1e-6) / lo) / math.log(hi / lo)
         : (v - lo) / (hi - lo);
-    return 6 + (1 - f.clamp(0.0, 1.0)) * (h - 12);
+    return 6 + (1 - (free ? f : f.clamp(0.0, 1.0))) * (h - 12);
   }
 
-  double v(double y, double h) {
+  /// Wert an der Höhe [y]; mit [free] auch außerhalb des Bereichs (für Bézier-Griffe)
+  double v(double y, double h, {bool free = false}) {
     final r = range;
     final lo = r.min!, hi = r.max!;
-    final f = (1 - (y - 6) / (h - 12)).clamp(0.0, 1.0);
+    final f0 = 1 - (y - 6) / (h - 12);
+    final f = free ? f0 : f0.clamp(0.0, 1.0);
     return r.log && lo > 0 ? lo * math.pow(hi / lo, f) : lo + f * (hi - lo);
   }
+}
+
+/// Eine Zeile der Timeline: eine Spur, bei mehreren Kurven auf dasselbe Ziel diese übereinander
+class TlRow {
+  final List<TlLane> lanes;
+  TlRow(this.lanes);
+  TlLane get first => lanes.first;
+  bool get stacked => lanes.length > 1;
+  String get id => stacked ? 'to:${first.target}' : first.id;
+  double get height => first.height;
+  String get title => stacked ? first.title.split(' · ').first : first.title;
+  String get sub => stacked ? '${lanes.length} Kurven' : first.sub;
+}
+
+const tlColors = [
+  Color(0xFF8FA3C8),
+  Color(0xFFE0A63A),
+  Color(0xFF5CC46A),
+  Color(0xFFD46A8A),
+  Color(0xFF62B8D9),
+  Color(0xFFB58BE0),
+];
+
+/// Absolute Lage der Griffe des Punkts [i] (Zeit, Wert): aus (Stelle 3) gilt, wenn der Punkt Bézier ist,
+/// ein (Stelle 4), wenn der Punkt davor Bézier ist. Ohne gespeicherten Griff: ein Drittel des Abschnitts, flach.
+Map<int, (double, double)> tlHandles(List keys, int i, double len) {
+  final n = keys.length;
+  final out = <int, (double, double)>{};
+  if (n < 2 || i < 0 || i >= n) return out;
+  final k = keys[i] as List;
+  final t = gnum(k[0]), v = gnum(k[1]);
+  String kind(List x) => x.length > 2 ? '${x[2]}' : 'lin';
+  if (kind(k) == 'bez') {
+    final tn = i + 1 < n
+        ? gnum((keys[i + 1] as List)[0])
+        : gnum((keys[0] as List)[0]) + len;
+    final h = tlHandle(k, 3) ?? ((tn - t) / 3, 0.0);
+    out[3] = (t + h.$1, v + h.$2);
+  }
+  final pk = keys[i > 0 ? i - 1 : n - 1] as List;
+  if (kind(pk) == 'bez') {
+    final tp = i > 0 ? gnum(pk[0]) : gnum(pk[0]) - len;
+    final h = tlHandle(k, 4) ?? (-(t - tp) / 3, 0.0);
+    out[4] = (t + h.$1, v + h.$2);
+  }
+  return out;
 }
 
 extension GraphTimeline on GraphPaneState {
@@ -110,7 +211,8 @@ extension GraphTimeline on GraphPaneState {
       final id = '${n['id']}';
       final link =
           g.linksFrom(id).where((k) => '${k['to'][1]}' != 'snd').firstOrNull;
-      var title = 'nicht verbunden';
+      var title = 'nicht verbunden', short = '';
+      String? target;
       SockDef? spec;
       if (link != null) {
         final to = '${link['to'][0]}', sock = '${link['to'][1]}';
@@ -123,6 +225,8 @@ extension GraphTimeline on GraphPaneState {
             box?.rows.where((r) => r.key == sock).firstOrNull?.label ??
             (sock.startsWith('fx.') ? 'Plugin-Regler' : sock);
         title = '${box?.title ?? to} · $sname';
+        short = sname;
+        target = to;
         if (sock.startsWith('fx.')) {
           spec = SockDef(sock, 'num', sname, min: 0, max: 1, fmt: 'pct');
         }
@@ -140,11 +244,54 @@ extension GraphTimeline on GraphPaneState {
       final sub = ty == 'curve'
           ? name
           : '$name · ${trimNum(gnum(p[tlPeriod[ty]], 1))} s';
-      out.add(TlLane(n, title, sub, range));
+      out.add(TlLane(n, title, sub, range, short: short, target: target));
     }
     out.sort((a, b) => a.title.compareTo(b.title));
     return out;
   }
+
+  /// Zeilen der Timeline: Kurven auf dasselbe Ziel liegen übereinander in einer Spur (außer in [tlSplit])
+  List<TlRow> tlRows() {
+    final rows = <TlRow>[];
+    final byTarget = <String, TlRow>{};
+    for (final ln in tlLanes()) {
+      final to = ln.target;
+      if (ln.curve && to != null && !tlSplit.contains(to)) {
+        final r = byTarget[to];
+        if (r != null) {
+          ln.color = r.lanes.length;
+          r.lanes.add(ln);
+          continue;
+        }
+        rows.add(byTarget[to] = TlRow([ln]));
+      } else {
+        rows.add(TlRow([ln]));
+      }
+    }
+    // gemeinsame Spuren: Platz für die Namen im Kopf (höchstens vier, danach „+n“)
+    for (final r in rows) {
+      if (!r.stacked) continue;
+      final h = math.max(_tlCurveH, 24 + 13.0 * math.min(r.lanes.length, 4));
+      for (final ln in r.lanes) {
+        ln.rowH = h;
+      }
+    }
+    // geteilte Ziele: Farben trotzdem nach Reihenfolge, damit man die Kurven wiedererkennt
+    final split = <String, int>{};
+    for (final r in rows) {
+      final ln = r.lanes.first;
+      if (r.lanes.length == 1 &&
+          ln.target != null &&
+          tlSplit.contains(ln.target)) {
+        ln.color = split.update(ln.target!, (v) => v + 1, ifAbsent: () => 0);
+      }
+    }
+    return rows;
+  }
+
+  /// Wie viele Kurven auf das Ziel [to] gehen
+  int tlCurvesOn(String to) =>
+      tlLanes().where((x) => x.curve && x.target == to).length;
 
   void tlAddCurve() {
     if (_locked) return;
@@ -153,8 +300,8 @@ extension GraphTimeline on GraphPaneState {
     var at =
         toGraph(_size.center(Offset.zero)) - const Offset(nodeW / 2, headH / 2);
     // nicht auf einen vorhandenen Knoten legen: nach unten rücken, bis der Kasten frei ist
-    bool hits(Offset p) => layout.boxes.any(
-        (b) => b.rect.inflate(6).overlaps(Rect.fromLTWH(p.dx, p.dy, nodeW, 110)));
+    bool hits(Offset p) => layout.boxes.any((b) =>
+        b.rect.inflate(6).overlaps(Rect.fromLTWH(p.dx, p.dy, nodeW, 110)));
     for (var n = 0; n < 60 && hits(at); n++) {
       at += const Offset(0, 20);
     }
@@ -224,7 +371,12 @@ extension GraphTimeline on GraphPaneState {
     _snap();
     final cur = k0.length > 2 ? '${k0[2]}' : 'lin';
     final next = to ??
-        const {'smooth': 'lin', 'lin': 'hold', 'hold': 'smooth'}[cur] ??
+        const {
+          'smooth': 'lin',
+          'lin': 'hold',
+          'hold': 'bez',
+          'bez': 'smooth'
+        }[cur] ??
         'smooth';
     for (final k in all) {
       if (k.length > 2) {
@@ -269,6 +421,56 @@ extension GraphTimeline on GraphPaneState {
       tlA = na;
       tlB = na + w >= len - 1e-6 ? null : na + w;
     });
+  }
+
+  /// Marker der Szene (`ui.markers` im Graph-Dokument: `[[Zeit, Name], …]`, nach der Zeit geordnet)
+  List<List> get tlMarkers {
+    final m = g.ui['markers'];
+    if (m is! List) return const [];
+    return [
+      for (final x in m)
+        if (x is List && x.isNotEmpty) x
+    ];
+  }
+
+  /// Marker an der Stelle [t] setzen (Name M1, M2 …, ohne vorhandene zu wiederholen); gibt ihn zurück
+  List tlAddMarker(double t) {
+    _snap();
+    final names = {for (final m in tlMarkers) m.length > 1 ? '${m[1]}' : ''};
+    var i = tlMarkers.length + 1;
+    while (names.contains('M$i')) {
+      i++;
+    }
+    final m = <dynamic>[
+      double.parse(t.clamp(0.0, g.len).toStringAsFixed(2)),
+      'M$i'
+    ];
+    g.ui['markers'] = [...tlMarkers, m]
+      ..sort((a, b) => gnum(a[0]).compareTo(gnum(b[0])));
+    _commit();
+    return m;
+  }
+
+  void tlSortMarkers() => g.ui['markers'] = [...tlMarkers]
+    ..sort((a, b) => gnum(a[0]).compareTo(gnum(b[0])));
+
+  void tlRenameMarker(List m, String name) {
+    _snap();
+    if (m.length > 1) {
+      m[1] = name;
+    } else {
+      m.add(name);
+    }
+    _commit();
+  }
+
+  void tlDeleteMarker(List m) {
+    _snap();
+    g.ui['markers'] = [
+      for (final x in tlMarkers)
+        if (!identical(x, m)) x
+    ];
+    _commit();
   }
 
   /// Schleifenlänge (im Dokument; der Server übernimmt sie mit dem Graphen)
@@ -437,6 +639,15 @@ class _TimelineState extends State<TimelinePanel>
                   style: fieldDim.copyWith(fontSize: 11)),
               const SizedBox(width: 8),
             ],
+            IconButton(
+                key: const Key('tlMarker'),
+                tooltip: 'Marker an der Abspielstelle (M über der Timeline)',
+                iconSize: 18,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.bookmark_add_outlined),
+                onPressed: st._locked
+                    ? null
+                    : () => st.setTl(() => st.tlAddMarker(l.tlNow()))),
             TextButton.icon(
                 key: const Key('tlAdd'),
                 onPressed:
@@ -449,7 +660,7 @@ class _TimelineState extends State<TimelinePanel>
       });
 
   Widget _body() {
-    final lanes = st.tlLanes();
+    final rows = st.tlRows();
     return LayoutBuilder(builder: (context, box) {
       final w = math.max(50.0, box.maxWidth - _tlHead);
       final (va, vb) = st.tlView();
@@ -465,7 +676,7 @@ class _TimelineState extends State<TimelinePanel>
                     SizedBox(width: w, height: _tlRuler, child: _ruler(w)),
                   ]),
                   Expanded(
-                    child: lanes.isEmpty
+                    child: rows.isEmpty
                         ? Padding(
                             padding: const EdgeInsets.all(12),
                             child: Text(
@@ -475,7 +686,10 @@ class _TimelineState extends State<TimelinePanel>
                                 style: fieldDim))
                         : ListView(
                             padding: EdgeInsets.zero,
-                            children: [for (final ln in lanes) _lane(ln, w)]),
+                            // solange ein Punkt oder Griff gegriffen ist, blättert die Liste nicht
+                            // (sonst gewinnt sie senkrechtes Ziehen)
+                            physics: _grabbing ? const NeverScrollableScrollPhysics() : null,
+                            children: [for (final r in rows) _lane(r, w)]),
                   ),
                 ]),
                 // Abspielkopf über Lineal und Spuren
@@ -485,11 +699,59 @@ class _TimelineState extends State<TimelinePanel>
                   bottom: 0,
                   width: w,
                   child: IgnorePointer(
-                      child: CustomPaint(painter: _HeadPainter(_now, va, vb))),
+                      child: CustomPaint(
+                          painter: _HeadPainter(_now, va, vb,
+                              [for (final m in st.tlMarkers) gnum(m[0])]))),
                 ),
                 if (_box != null) _boxOverlay(),
               ])));
     });
+  }
+
+  // Marker am Lineal: gewählter (zuletzt angefasster) und gezogener
+  List? _mark;
+  bool _markDrag = false;
+
+  /// Stelle des Aufsetzens im Lineal (onScaleStart meldet sie erst nach der Ziehschwelle)
+  double? _rulerDown;
+
+  /// Marker unter der Stelle [x] im Lineal (± 7 Bildpunkte)
+  List? _markAt(double x, double w) {
+    List? best;
+    var bd = 7.0;
+    for (final m in st.tlMarkers) {
+      final d = (tx(gnum(m[0]), w) - x).abs();
+      if (d < bd) {
+        bd = d;
+        best = m;
+      }
+    }
+    return best;
+  }
+
+  Future<void> _markMenu(List m, Offset at) async {
+    if (st._locked) return;
+    setState(() => _mark = m);
+    final pick = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      items: const [
+        PopupMenuItem(
+            key: Key('markRename'), value: 'name', child: Text('Umbenennen …')),
+        PopupMenuItem(
+            key: Key('markDelete'), value: '-', child: Text('Marker löschen')),
+      ],
+    );
+    if (pick == null || !mounted) return;
+    if (pick == '-') {
+      st.setTl(() => st.tlDeleteMarker(m));
+      return;
+    }
+    final name = await showDialog<String>(
+        context: context,
+        builder: (_) => _MarkerName(m.length > 1 ? '${m[1]}' : ''));
+    if (name == null || !mounted) return;
+    st.setTl(() => st.tlRenameMarker(m, name.trim()));
   }
 
   Widget _ruler(double w) {
@@ -497,24 +759,65 @@ class _TimelineState extends State<TimelinePanel>
     final (a, b) = st.tlView();
     return Listener(
       onPointerSignal: (e) => _wheel(e, w, ruler: true),
+      onPointerDown: (e) => _rulerDown = e.localPosition.dx,
       child: GestureDetector(
         key: const Key('tlRuler'),
         behavior: HitTestBehavior.opaque,
-        onTapDown: st._locked ? null : (d) => seek(d.localPosition),
+        onTapDown: st._locked
+            ? null
+            : (d) {
+                // auf einem Marker: genau zu ihm springen
+                final m = _markAt(d.localPosition.dx, w);
+                if (m != null) {
+                  setState(() => _mark = m);
+                  l.tlSeek(gnum(m[0]).clamp(0.0, len - 0.01));
+                } else {
+                  seek(d.localPosition);
+                }
+              },
+        onSecondaryTapUp: (d) {
+          final m = _markAt(d.localPosition.dx, w);
+          if (m != null) _markMenu(m, d.globalPosition);
+        },
+        onLongPressStart: (d) {
+          final m = _markAt(d.localPosition.dx, w);
+          if (m != null) _markMenu(m, d.globalPosition);
+        },
         onScaleStart: (d) {
+          _markDrag = false;
           if (d.pointerCount >= 2) {
             final (a, b) = st.tlView();
             _pinchW = b - a;
             _pinchAt = xt(d.localFocalPoint.dx, w);
           } else {
             _pinchW = null;
-            if (!st._locked) seek(d.localFocalPoint);
+            if (st._locked) return;
+            // Marker greifen (wo der Finger aufsetzte) und verschieben, sonst springen
+            final m = _markAt(_rulerDown ?? d.localFocalPoint.dx, w);
+            if (m != null) {
+              st._snap();
+              l.graphBusy = true;
+              _markDrag = true;
+              setState(() => _mark = m);
+              return;
+            }
+            seek(d.localFocalPoint);
           }
         },
         onScaleUpdate: (d) {
           final pw = _pinchW;
           if (pw == null) {
-            if (d.pointerCount == 1 && !st._locked) seek(d.localFocalPoint);
+            if (d.pointerCount != 1 || st._locked) return;
+            final m = _mark;
+            if (_markDrag && m != null) {
+              m[0] = double.parse(xt(d.localFocalPoint.dx, w)
+                  .clamp(0.0, len)
+                  .toStringAsFixed(2));
+              st.tlSortMarkers();
+              st._commit(now: false);
+              return;
+            }
+            seek(d.localFocalPoint);
             return;
           }
           // Breite aus dem Abstand der Finger, die Stelle unter den Fingern bleibt unter den Fingern
@@ -527,8 +830,15 @@ class _TimelineState extends State<TimelinePanel>
             st.tlB = na + nw >= len - 1e-6 ? null : na + nw;
           });
         },
-        onScaleEnd: (_) => _pinchW = null,
-        child: CustomPaint(painter: _RulerPainter(a, b)),
+        onScaleEnd: (_) {
+          _pinchW = null;
+          if (_markDrag) {
+            _markDrag = false;
+            l.graphBusy = false;
+            st._commit();
+          }
+        },
+        child: CustomPaint(painter: _RulerPainter(a, b, st.tlMarkers, _mark)),
       ),
     );
   }
@@ -562,87 +872,159 @@ class _TimelineState extends State<TimelinePanel>
         st.tlSel.clear();
         st.tlKey = null;
       }
-      for (final ln in st.tlLanes()) {
-        if (!ln.curve) continue;
+      for (final row in st.tlRows()) {
+        if (!row.first.curve) continue;
         final rb =
-            _areaKeys[ln.id]?.currentContext?.findRenderObject() as RenderBox?;
+            _areaKeys[row.id]?.currentContext?.findRenderObject() as RenderBox?;
         if (rb == null || !rb.attached) continue;
-        for (final k in ln.keys) {
-          final p = rb.localToGlobal(
-              Offset(tx(gnum((k as List)[0]), w), ln.y(gnum(k[1]), ln.height)));
-          if (r.contains(p)) st.tlSel.add(k);
+        for (final ln in row.lanes) {
+          for (final k in ln.keys) {
+            final p = rb.localToGlobal(Offset(
+                tx(gnum((k as List)[0]), w), ln.y(gnum(k[1]), ln.height)));
+            if (r.contains(p)) st.tlSel.add(k);
+          }
         }
       }
       _box = null;
     });
   }
 
-  Widget _lane(TlLane ln, double w) {
-    final on = st.sel.contains(ln.id);
-    final head = GestureDetector(
-      onTap: () => st.setTl(() {
+  /// Die Kurve einer Zeile, auf der gearbeitet wird: gewählter Knoten, sonst die mit dem aktiven Punkt, sonst die erste
+  TlLane _activeLane(TlRow row) =>
+      row.lanes.where((x) => st.sel.contains(x.id)).firstOrNull ??
+      row.lanes.where((x) => x.id == st.tlKey?.$1).firstOrNull ??
+      row.first;
+
+  void _selectNode(String id) => st.setTl(() {
         st.sel
           ..clear()
-          ..add(ln.id);
+          ..add(id);
         st.tlKey = null;
         st.tlSel.clear();
-      }),
+      });
+
+  Widget _lane(TlRow row, double w) {
+    final ln = row.first;
+    final on = row.lanes.any((x) => st.sel.contains(x.id));
+    final to = ln.target;
+    final canStack = ln.curve && to != null && st.tlCurvesOn(to) > 1;
+    final head = GestureDetector(
+      onTap: () => _selectNode(_activeLane(row).id),
       child: Container(
         width: _tlHead,
-        height: ln.height,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        height: row.height,
+        padding: const EdgeInsets.only(left: 8),
         decoration: BoxDecoration(
             color: on ? ScColors.surface2 : null,
             border: const Border(
                 bottom: BorderSide(color: ScColors.divider),
                 right: BorderSide(color: ScColors.divider))),
-        child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(ln.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: fieldText.copyWith(fontSize: 11.5)),
-              Text(ln.sub,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: fieldDim.copyWith(fontSize: 10.5)),
-            ]),
+        child: Row(children: [
+          Expanded(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(row.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: fieldText.copyWith(fontSize: 11.5)),
+                  if (!row.stacked)
+                    Text(row.sub,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: fieldDim.copyWith(fontSize: 10.5))
+                  else
+                    // je Kurve ein Name in ihrer Farbe; Antippen wählt sie
+                    for (final x
+                        in row.lanes.take(row.lanes.length > 4 ? 3 : 4))
+                      GestureDetector(
+                        key: Key('tlCurve:${x.id}'),
+                        onTap: () => _selectNode(x.id),
+                        child: Text('● ${x.short}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: fieldDim.copyWith(
+                                fontSize: 10.5,
+                                color: tlColors[x.color % tlColors.length],
+                                fontWeight: st.sel.contains(x.id)
+                                    ? FontWeight.w700
+                                    : null)),
+                      ),
+                  if (row.stacked && row.lanes.length > 4)
+                    Text('+ ${row.lanes.length - 3} weitere',
+                        style: fieldDim.copyWith(fontSize: 10.5)),
+                ]),
+          ),
+          if (canStack)
+            IconButton(
+                key: Key('tlStack:$to'),
+                tooltip: row.stacked
+                    ? 'Kurven einzeln zeigen'
+                    : 'Kurven übereinander in einer Spur',
+                iconSize: 15,
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                icon: Icon(row.stacked ? Icons.unfold_more : Icons.unfold_less),
+                onPressed: () => st.setTl(() => st.tlSplit.contains(to)
+                    ? st.tlSplit.remove(to)
+                    : st.tlSplit.add(to))),
+        ]),
       ),
     );
     final area = SizedBox(
-      key: _areaKeys.putIfAbsent(ln.id, GlobalKey.new),
+      key: _areaKeys.putIfAbsent(row.id, GlobalKey.new),
       width: w,
-      height: ln.height,
-      child: ln.curve ? _curveArea(ln, w) : _periodArea(ln, w),
+      height: row.height,
+      child: ln.curve ? _curveArea(row, w) : _periodArea(ln, w),
     );
     return Container(
-      key: Key('lane:${ln.id}'),
+      key: Key('lane:${row.id}'),
       decoration: const BoxDecoration(
           border: Border(bottom: BorderSide(color: ScColors.divider))),
       child: Row(children: [head, area]),
     );
   }
 
-  int? _hit(TlLane ln, Offset p, double w) {
-    final keys = ln.keys;
-    int? best;
+  /// Nächster Punkt unter [p] in der Zeile; die aktive Kurve gewinnt bei Gleichstand
+  (TlLane, int)? _hit(TlRow row, Offset p, double w) {
+    final act = _activeLane(row);
+    (TlLane, int)? best;
     var bd = 14.0;
-    for (var i = 0; i < keys.length; i++) {
-      final k = keys[i] as List;
-      final q = Offset(tx(gnum(k[0]), w), ln.y(gnum(k[1]), ln.height));
-      final d = (q - p).distance;
-      if (d < bd) {
-        bd = d;
-        best = i;
+    for (final ln in [act, ...row.lanes.where((x) => x != act)]) {
+      final keys = ln.keys;
+      for (var i = 0; i < keys.length; i++) {
+        final k = keys[i] as List;
+        final q = Offset(tx(gnum(k[0]), w), ln.y(gnum(k[1]), ln.height));
+        final d = (q - p).distance;
+        if (d < bd) {
+          bd = d;
+          best = (ln, i);
+        }
       }
     }
     return best;
   }
 
+  /// Griff des aktiven Punkts unter [p]: (Spur, Punkt, 3 = aus / 4 = ein)
+  (TlLane, List, int)? _hitHandle(TlRow row, Offset p, double w) {
+    final s = st.tlKey;
+    if (s == null) return null;
+    final ln = row.lanes.where((x) => x.id == s.$1).firstOrNull;
+    if (ln == null || s.$2 >= ln.keys.length) return null;
+    for (final e in tlHandles(ln.keys, s.$2, len).entries) {
+      final q =
+          Offset(tx(e.value.$1, w), ln.y(e.value.$2, ln.height, free: true));
+      if ((q - p).distance < 10) return (ln, ln.keys[s.$2] as List, e.key);
+    }
+    return null;
+  }
+
   /// Punkt wählen. Mit [add] (Umschalt) wie in Blender dazu bzw. wieder heraus; ohne Punkt: Auswahl aufheben.
-  void _pick(TlLane ln, int? i, {bool add = false}) => st.setTl(() {
+  void _pick(TlRow row, (TlLane, int)? hit, {bool add = false}) => st.setTl(() {
+        final ln = hit?.$1 ?? _activeLane(row);
+        final i = hit?.$2;
         st.sel
           ..clear()
           ..add(ln.id);
@@ -672,126 +1054,214 @@ class _TimelineState extends State<TimelinePanel>
     if (act != null) st.tlKey = (ln.id, keys.indexOf(act));
   }
 
-  Widget _curveArea(TlLane ln, double w) {
+  // Ziehen eines Bézier-Griffs: Spur, Punkt, Stelle (3/4)
+  (TlLane, List, int)? _dragHandle;
+
+  /// Griff [at] des Punkts [k] auf die Bildstelle [p] setzen. Ohne Alt bleibt der Gegengriff auf einer Linie
+  /// (gleiche Länge in Bildpunkten wie vorher), wie „ausgerichtet“ in Blender.
+  void _moveHandle(TlLane ln, List k, int at, Offset p, double w) {
     final h = ln.height;
-    final selI = st.tlKey?.$1 == ln.id ? st.tlKey!.$2 : null;
-    final marked = {
-      for (var i = 0; i < ln.keys.length; i++)
-        if (st.tlSel.contains(ln.keys[i])) i
-    };
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      // Punkt dort greifen, wo der Finger aufsetzt (nicht erst nach der Ziehschwelle)
-      dragStartBehavior: DragStartBehavior.down,
-      onTapUp: (d) => _pick(ln, _hit(ln, d.localPosition, w), add: _shift),
-      onDoubleTapDown: st._locked
-          ? null
-          : (d) {
-              // neuer Punkt (weich) an der Stelle
-              final p = d.localPosition;
-              if (_hit(ln, p, w) != null) return;
-              st._snap();
-              final k = [
-                double.parse(xt(p.dx, w).clamp(0.0, len).toStringAsFixed(2)),
-                double.parse(ln.v(p.dy, h).toStringAsFixed(3)),
-                'smooth'
-              ];
-              ln.keys.add(k);
-              _sort(ln, k);
-              st.sel
-                ..clear()
-                ..add(ln.id);
-              st.tlSel
-                ..clear()
-                ..add(k);
-              st._commit();
-            },
-      onDoubleTap: () {},
-      onSecondaryTapUp: (d) =>
-          _menu(ln, _hit(ln, d.localPosition, w), d.globalPosition),
-      onLongPressStart: (d) =>
-          _menu(ln, _hit(ln, d.localPosition, w), d.globalPosition),
-      onPanStart: st._locked
-          ? null
-          : (d) {
-              final i = _hit(ln, d.localPosition, w);
-              if (i == null) {
-                // freie Stelle: Rahmen aufziehen (mit Umschalt zur Auswahl dazu)
-                _boxAdd = _shift;
-                setState(() => _box = (d.globalPosition, d.globalPosition));
-                return;
-              }
-              final k = ln.keys[i] as List;
-              // ungewählten Punkt greifen = nur ihn wählen; gewählten greifen = alle gewählten mitnehmen
-              if (!st.tlSel.contains(k)) _pick(ln, i);
-              st.setTl(() => st.tlKey = (ln.id, i));
-              st._snap();
-              l.graphBusy = true;
-              _dragKey = k;
-              _moveFrom = d.localPosition;
-              final lanes = {for (final x in st.tlLanes()) x.id: x};
-              _moving = [
-                for (final e in st.tlSelected().entries)
-                  if (lanes[e.key] != null)
-                    for (final q in e.value.$2)
-                      (
-                        lanes[e.key]!,
-                        q,
-                        gnum(q[0]),
-                        lanes[e.key]!.y(gnum(q[1]), lanes[e.key]!.height)
-                      )
-              ];
-            },
-      onPanUpdate: (d) {
-        if (_box != null) {
-          setState(() => _box = (_box!.$1, d.globalPosition));
-          return;
-        }
-        final from = _moveFrom;
-        if (_dragKey == null || from == null) return;
-        final p = d.localPosition;
-        final dt = xt(p.dx, w) - xt(from.dx, w), dy = p.dy - from.dy;
-        for (final (lane, q, t0, y0) in _moving) {
-          q[0] = double.parse((t0 + dt).clamp(0.0, len).toStringAsFixed(2));
-          q[1] = double.parse(lane.v(y0 + dy, lane.height).toStringAsFixed(3));
-        }
-        for (final lane in {for (final m in _moving) m.$1}) {
-          _sort(lane, identical(lane.n, ln.n) ? _dragKey : null);
-        }
-        st._commit(now: false);
-      },
-      onPanEnd: (_) {
-        if (_box != null) {
-          _boxSelect(w);
-          return;
-        }
-        if (_dragKey == null) return;
-        _dragKey = null;
-        _moveFrom = null;
-        _moving = const [];
-        l.graphBusy = false;
-        st._commit();
-      },
-      child: CustomPaint(
-          painter: _CurvePainter(
-              ln.keys,
-              ln.range,
-              len,
-              st.tlView(),
-              _wrap(ln.n['p'] as Map),
-              selI,
-              marked,
-              st.sel.contains(ln.id),
-              ln.y,
-              ln.v)),
-    );
+    final t = gnum(k[0]), v = gnum(k[1]);
+    final kp = Offset(tx(t, w), ln.y(v, h));
+    // aus nur nach rechts, ein nur nach links
+    final x = at == 3 ? math.max(p.dx, kp.dx) : math.min(p.dx, kp.dx);
+    final pp = Offset(x, p.dy);
+    double r2(double x) => double.parse(x.toStringAsFixed(3));
+    // Griffe vor dem Ändern festhalten: ein fehlender „aus“ wird mit seiner bisherigen Lage gefüllt
+    final i0 = ln.keys.indexOf(k);
+    final before = tlHandles(ln.keys, i0, len);
+    void put(int j, Offset q) {
+      final hv = <dynamic>[
+        r2(xt(q.dx, w) - t),
+        r2(ln.v(q.dy, h, free: true) - v)
+      ];
+      if (k.length < 3) k.add('lin');
+      if (j == 4 && k.length < 4) {
+        final o = before[3];
+        k.add(<dynamic>[
+          o == null ? 0.0 : r2(o.$1 - t),
+          o == null ? 0.0 : r2(o.$2 - v)
+        ]);
+      }
+      if (k.length <= j) {
+        k.add(hv);
+      } else {
+        k[j] = hv;
+      }
+    }
+
+    put(at, pp);
+    if (HardwareKeyboard.instance.isAltPressed) return;
+    final other = before[at == 3 ? 4 : 3];
+    if (other == null) return;
+    final op = Offset(tx(other.$1, w), ln.y(other.$2, h, free: true));
+    final d = pp - kp;
+    if (d.distance < 1) return;
+    put(at == 3 ? 4 : 3, kp - d / d.distance * (op - kp).distance);
   }
 
-  Future<void> _menu(TlLane ln, int? i, Offset at) async {
-    if (i == null || st._locked) return;
-    _pick(ln, i);
+  bool _grabbing = false;
+
+  Widget _curveArea(TlRow row, double w) {
+    final h = row.height;
+    final act = _activeLane(row);
+    void grab(bool on) {
+      if (_grabbing != on) setState(() => _grabbing = on);
+    }
+
+    return Listener(
+        onPointerDown: (e) => grab(!st._locked &&
+            (_hitHandle(row, e.localPosition, w) != null ||
+                _hit(row, e.localPosition, w) != null)),
+        onPointerUp: (_) => grab(false),
+        onPointerCancel: (_) => grab(false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          // Punkt dort greifen, wo der Finger aufsetzt (nicht erst nach der Ziehschwelle)
+          dragStartBehavior: DragStartBehavior.down,
+          onTapUp: (d) =>
+              _pick(row, _hit(row, d.localPosition, w), add: _shift),
+          onDoubleTapDown: st._locked
+              ? null
+              : (d) {
+                  // neuer Punkt (weich) an der Stelle, in der aktiven Kurve der Spur
+                  final p = d.localPosition;
+                  if (_hit(row, p, w) != null) return;
+                  final ln = act;
+                  st._snap();
+                  final k = [
+                    double.parse(
+                        xt(p.dx, w).clamp(0.0, len).toStringAsFixed(2)),
+                    double.parse(ln.v(p.dy, h).toStringAsFixed(3)),
+                    'smooth'
+                  ];
+                  ln.keys.add(k);
+                  _sort(ln, k);
+                  st.sel
+                    ..clear()
+                    ..add(ln.id);
+                  st.tlSel
+                    ..clear()
+                    ..add(k);
+                  st._commit();
+                },
+          onDoubleTap: () {},
+          onSecondaryTapUp: (d) =>
+              _menu(row, _hit(row, d.localPosition, w), d.globalPosition),
+          onLongPressStart: (d) =>
+              _menu(row, _hit(row, d.localPosition, w), d.globalPosition),
+          onPanStart: st._locked
+              ? null
+              : (d) {
+                  final hh = _hitHandle(row, d.localPosition, w);
+                  if (hh != null) {
+                    st._snap();
+                    l.graphBusy = true;
+                    _dragHandle = hh;
+                    return;
+                  }
+                  final hit = _hit(row, d.localPosition, w);
+                  if (hit == null) {
+                    // freie Stelle: Rahmen aufziehen (mit Umschalt zur Auswahl dazu)
+                    _boxAdd = _shift;
+                    setState(() => _box = (d.globalPosition, d.globalPosition));
+                    return;
+                  }
+                  final (ln, i) = hit;
+                  final k = ln.keys[i] as List;
+                  // ungewählten Punkt greifen = nur ihn wählen; gewählten greifen = alle gewählten mitnehmen
+                  if (!st.tlSel.contains(k)) _pick(row, hit);
+                  st.setTl(() => st.tlKey = (ln.id, i));
+                  st._snap();
+                  l.graphBusy = true;
+                  _dragKey = k;
+                  _dragLane = ln;
+                  _moveFrom = d.localPosition;
+                  final lanes = {for (final x in st.tlLanes()) x.id: x};
+                  _moving = [
+                    for (final e in st.tlSelected().entries)
+                      if (lanes[e.key] != null)
+                        for (final q in e.value.$2)
+                          (
+                            lanes[e.key]!,
+                            q,
+                            gnum(q[0]),
+                            lanes[e.key]!.y(gnum(q[1]), lanes[e.key]!.height)
+                          )
+                  ];
+                },
+          onPanUpdate: (d) {
+            if (_box != null) {
+              setState(() => _box = (_box!.$1, d.globalPosition));
+              return;
+            }
+            final hd = _dragHandle;
+            if (hd != null) {
+              _moveHandle(hd.$1, hd.$2, hd.$3, d.localPosition, w);
+              st._commit(now: false);
+              return;
+            }
+            final from = _moveFrom;
+            if (_dragKey == null || from == null) return;
+            final p = d.localPosition;
+            final dt = xt(p.dx, w) - xt(from.dx, w), dy = p.dy - from.dy;
+            for (final (lane, q, t0, y0) in _moving) {
+              q[0] = double.parse((t0 + dt).clamp(0.0, len).toStringAsFixed(2));
+              q[1] =
+                  double.parse(lane.v(y0 + dy, lane.height).toStringAsFixed(3));
+            }
+            for (final lane in {for (final m in _moving) m.$1}) {
+              _sort(lane, lane.id == _dragLane?.id ? _dragKey : null);
+            }
+            st._commit(now: false);
+          },
+          onPanEnd: (_) {
+            if (_box != null) {
+              _boxSelect(w);
+              return;
+            }
+            if (_dragHandle != null) {
+              _dragHandle = null;
+              l.graphBusy = false;
+              st._commit();
+              return;
+            }
+            if (_dragKey == null) return;
+            _dragKey = null;
+            _dragLane = null;
+            _moveFrom = null;
+            _moving = const [];
+            l.graphBusy = false;
+            st._commit();
+          },
+          child: CustomPaint(
+              painter: _CurvePainter([
+            // die aktive Kurve zuletzt, also obenauf
+            for (final ln in [...row.lanes.where((x) => x != act), act])
+              _CurveLayer(
+                  ln.keys,
+                  ln.range,
+                  _wrap(ln.n['p'] as Map),
+                  st.tlKey?.$1 == ln.id ? st.tlKey!.$2 : null,
+                  {
+                    for (var i = 0; i < ln.keys.length; i++)
+                      if (st.tlSel.contains(ln.keys[i])) i
+                  },
+                  st.sel.contains(ln.id),
+                  ln == act,
+                  row.stacked ? tlColors[ln.color % tlColors.length] : null,
+                  ln.y)
+          ], len, st.tlView())),
+        ));
+  }
+
+  Future<void> _menu(TlRow row, (TlLane, int)? hit, Offset at) async {
+    if (hit == null || st._locked) return;
+    final (ln, i) = hit;
+    _pick(row, hit);
     final k = ln.keys[i] as List;
     final cur = k.length > 2 ? '${k[2]}' : 'lin';
+    final hasHandles = k.length > 3;
     final pick = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
@@ -802,6 +1272,11 @@ class _TimelineState extends State<TimelinePanel>
               value: e.key,
               checked: e.key == cur,
               child: Text(e.value)),
+        if (hasHandles)
+          const PopupMenuItem(
+              key: Key('keyFlat'),
+              value: 'flat',
+              child: Text('Griffe zurücksetzen')),
         const PopupMenuDivider(),
         PopupMenuItem(
             key: const Key('keyDelete'),
@@ -811,6 +1286,12 @@ class _TimelineState extends State<TimelinePanel>
       ],
     );
     if (pick == null || !mounted) return;
+    if (pick == 'flat') {
+      st._snap();
+      k.removeRange(3, k.length);
+      st._commit();
+      return;
+    }
     pick == '-' ? st.tlDeleteKey() : st.tlInterpKey(pick);
   }
 
@@ -827,14 +1308,14 @@ class _TimelineState extends State<TimelinePanel>
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _pick(ln, null),
+      onTap: () => _selectNode(ln.id),
       onHorizontalDragStart: st._locked
           ? null
           : (d) {
               st._snap();
               l.graphBusy = true;
               _dragLane = ln;
-              _pick(ln, null);
+              _selectNode(ln.id);
               set(d.localPosition);
             },
       onHorizontalDragUpdate: (d) {
@@ -859,9 +1340,41 @@ class _TimelineState extends State<TimelinePanel>
 
 class _RulerPainter extends CustomPainter {
   final double a, b;
-  _RulerPainter(this.a, this.b);
+  final List<List> marks;
+  final List? active;
+  _RulerPainter(this.a, this.b, this.marks, this.active);
   @override
   void paint(Canvas c, Size s) {
+    _ticks(c, s);
+    // Marker: Dreieck unten am Lineal und Name daneben
+    for (final m in marks) {
+      final t = gnum(m[0]);
+      if (t < a || t > b) continue;
+      final x = (t - a) / (b - a) * s.width;
+      final on = identical(m, active);
+      final col = on ? const Color(0xFFFFA033) : const Color(0xFFE4E7EC);
+      c.drawPath(
+          Path()
+            ..moveTo(x - 5, s.height - 9)
+            ..lineTo(x + 5, s.height - 9)
+            ..lineTo(x, s.height)
+            ..close(),
+          Paint()..color = col);
+      final name = m.length > 1 ? '${m[1]}' : '';
+      if (name.isEmpty) continue;
+      final tp = TextPainter(
+          text: TextSpan(
+              text: name,
+              style: TextStyle(
+                  fontSize: 9.5, color: col, fontWeight: FontWeight.w600)),
+          textDirection: TextDirection.ltr,
+          maxLines: 1)
+        ..layout(maxWidth: 90);
+      tp.paint(c, Offset(x + 6, s.height - 12));
+    }
+  }
+
+  void _ticks(Canvas c, Size s) {
     const steps = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
     final span = b - a;
     final step = steps
@@ -882,15 +1395,27 @@ class _RulerPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_RulerPainter o) => o.a != a || o.b != b;
+  bool shouldRepaint(_RulerPainter o) => true;
 }
 
 class _HeadPainter extends CustomPainter {
   final ValueNotifier<double> now;
   final double a, b;
-  _HeadPainter(this.now, this.a, this.b) : super(repaint: now);
+  final List<double> marks;
+  _HeadPainter(this.now, this.a, this.b, this.marks) : super(repaint: now);
   @override
   void paint(Canvas c, Size s) {
+    // Marker: gestrichelte Linien über die Spuren (unter dem Lineal)
+    final mp = Paint()
+      ..color = const Color(0x66E4E7EC)
+      ..strokeWidth = 1;
+    for (final m in marks) {
+      if (m < a || m > b) continue;
+      final x = (m - a) / (b - a) * s.width;
+      for (var y = _tlRuler; y < s.height; y += 8) {
+        c.drawLine(Offset(x, y), Offset(x, math.min(y + 4, s.height)), mp);
+      }
+    }
     final t = now.value;
     if (t < a - 1e-6 || t > b + 1e-6) return; // außerhalb des Ausschnitts
     final x = (t - a) / (b - a) * s.width;
@@ -910,21 +1435,28 @@ class _HeadPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_HeadPainter o) => o.a != a || o.b != b;
+  bool shouldRepaint(_HeadPainter o) =>
+      o.a != a || o.b != b || !listEquals(o.marks, marks);
+}
+
+/// Eine Kurve zum Zeichnen; [color] nur in gemeinsamen Spuren
+class _CurveLayer {
+  final List keys;
+  final SockDef range;
+  final bool wrap, on, active;
+  final int? selI;
+  final Set<int> marked;
+  final Color? color;
+  final double Function(double, double, {bool free}) y;
+  _CurveLayer(this.keys, this.range, this.wrap, this.selI, this.marked, this.on,
+      this.active, this.color, this.y);
 }
 
 class _CurvePainter extends CustomPainter {
-  final List keys;
-  final SockDef range;
+  final List<_CurveLayer> layers;
   final double len;
   final (double, double) view;
-  final bool wrap, on;
-  final int? selI;
-  final Set<int> marked;
-  final double Function(double, double) y;
-  final double Function(double, double) v;
-  _CurvePainter(this.keys, this.range, this.len, this.view, this.wrap,
-      this.selI, this.marked, this.on, this.y, this.v);
+  _CurvePainter(this.layers, this.len, this.view);
 
   @override
   void paint(Canvas c, Size s) {
@@ -939,51 +1471,91 @@ class _CurvePainter extends CustomPainter {
           .paint(c, Offset(3, yy));
     }
 
-    label(range.show(range.max!), 1);
-    label(range.show(range.min!), h - 13);
+    // Beschriftung nach der aktiven (obersten) Kurve
+    final top = layers.last;
+    label(top.range.show(top.range.max!), 1);
+    label(top.range.show(top.range.min!), h - 13);
     final (a, b) = view;
     double px(double t) => (t - a) / (b - a) * w;
+    for (final ly in layers) {
+      _paintLayer(c, ly, w, h, a, b, px);
+    }
+  }
+
+  void _paintLayer(Canvas c, _CurveLayer ly, double w, double h, double a,
+      double b, double Function(double) px) {
+    final keys = ly.keys, y = ly.y;
+    final base = ly.color ?? const Color(0xFF8FA3C8);
+    final dim = !ly.active;
     final n = math.max(40, (w / 3).round());
     final path = Path();
     for (var i = 0; i <= n; i++) {
       final t = a + i / n * (b - a);
-      final yy = y(curveEval(keys, math.min(t, len - 1e-4), len, wrap), h);
+      final yy = y(curveEval(keys, math.min(t, len - 1e-4), len, ly.wrap), h);
       i == 0 ? path.moveTo(0, yy) : path.lineTo(px(t), yy);
     }
     c.drawPath(
         path,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = on ? 2 : 1.6
-          ..color = const Color(0xFF8FA3C8));
+          ..strokeWidth = ly.on ? 2 : (dim ? 1.2 : 1.6)
+          ..color = dim ? base.withValues(alpha: 0.55) : base);
     for (var i = 0; i < keys.length; i++) {
       final k = keys[i] as List;
       final p = Offset(px(gnum(k[0])), y(gnum(k[1]), h));
       if (p.dx < -8 || p.dx > w + 8) continue; // außerhalb des Ausschnitts
       final kind = k.length > 2 ? '${k[2]}' : 'lin';
-      final sel = i == selI || marked.contains(i);
+      final sel = i == ly.selI || ly.marked.contains(i);
       final fill = Paint()
         ..color = sel
             ? const Color(0xFFFFA033)
             : kind == 'hold'
                 ? const Color(0xFF0C0E11)
                 : kind == 'lin'
-                    ? const Color(0xFF8FA3C8)
-                    : const Color(0xFFE4E7EC);
+                    ? base
+                    : kind == 'bez'
+                        ? const Color(0xFFB8C4DA)
+                        : const Color(0xFFE4E7EC);
       final edge = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2
-        ..color = sel ? Colors.white : const Color(0xFF8FA3C8);
-      // Raute wie die Schlüsselbilder in Blender
-      final r = sel ? 6.0 : 5.0;
-      final d = Path()
-        ..moveTo(p.dx, p.dy - r)
-        ..lineTo(p.dx + r, p.dy)
-        ..lineTo(p.dx, p.dy + r)
-        ..lineTo(p.dx - r, p.dy)
-        ..close();
-      c.drawPath(d, fill);
-      c.drawPath(d, edge);
+        ..color = sel ? Colors.white : base;
+      // Raute wie die Schlüsselbilder in Blender (Bézier: rund)
+      final r = sel ? 6.0 : (dim ? 4.0 : 5.0);
+      if (kind == 'bez') {
+        c.drawCircle(p, r - 0.5, fill);
+        c.drawCircle(p, r - 0.5, edge);
+      } else {
+        final d = Path()
+          ..moveTo(p.dx, p.dy - r)
+          ..lineTo(p.dx + r, p.dy)
+          ..lineTo(p.dx, p.dy + r)
+          ..lineTo(p.dx - r, p.dy)
+          ..close();
+        c.drawPath(d, fill);
+        c.drawPath(d, edge);
+      }
+    }
+    // Griffe am aktiven Punkt
+    final si = ly.selI;
+    if (si == null || si >= keys.length) return;
+    final k = keys[si] as List;
+    final kp = Offset(px(gnum(k[0])), y(gnum(k[1]), h));
+    for (final e in tlHandles(keys, si, len).entries) {
+      final q = Offset(px(e.value.$1), y(e.value.$2, h, free: true));
+      c.drawLine(
+          kp,
+          q,
+          Paint()
+            ..color = const Color(0xFFFFC27A)
+            ..strokeWidth = 1.2);
+      c.drawCircle(q, 4, Paint()..color = const Color(0xFFFFC27A));
+      c.drawCircle(
+          q,
+          4,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..color = Colors.white70);
     }
   }
 
@@ -1035,4 +1607,41 @@ class _PeriodPainter extends CustomPainter {
   @override
   bool shouldRepaint(_PeriodPainter o) =>
       o.per != per || o.len != len || o.view != view || o.color != color;
+}
+
+/// Dialog zum Benennen eines Markers (hält seinen Controller selbst, bis er ganz ausgeblendet ist)
+class _MarkerName extends StatefulWidget {
+  final String name;
+  const _MarkerName(this.name);
+  @override
+  State<_MarkerName> createState() => _MarkerNameState();
+}
+
+class _MarkerNameState extends State<_MarkerName> {
+  late final _c = TextEditingController(text: widget.name);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Marker benennen'),
+        content: TextField(
+            key: const Key('markName'),
+            controller: _c,
+            autofocus: true,
+            onSubmitted: (v) => Navigator.pop(context, v)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Abbrechen')),
+          TextButton(
+              key: const Key('markOk'),
+              onPressed: () => Navigator.pop(context, _c.text),
+              child: const Text('OK')),
+        ],
+      );
 }
