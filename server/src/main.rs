@@ -1,8 +1,8 @@
 //! Live-Wirt: der Kern in Echtzeit gegen ein laufendes scsynth (Schritt 3g-1 aus PLAN_FUSION.md).
 //!
-//!   stageserver [--root <repo>] [--data <ordner>] [--audio pw|jack] [--restore]
-//!               [--cmd-port 57150] [--synth-port 57140] [--scene <name>]
-//!   Umgebung: SC80_HTTP_PORT (8080), SC80_WS_PORT (8765), PULT_HOST (127.0.0.1), PULT_PIN
+//!   stageserver [--port 8080] [--ws-port 8765] [--host 127.0.0.1] [--pin <pin>] [--scene <name>] [--restore]
+//!               [--audio pw|jack|native|off] [--root <repo>] [--data <ordner>] [--cmd-port 57150] [--synth-port 57140]
+//!   Alle Optionen: `stageserver --help`. Umgebung (Optionen gehen vor): SC80_HTTP_PORT, SC80_WS_PORT, PULT_HOST, PULT_PIN
 //!             SC80_TRACKING (andere Datei statt config/tracking.json)
 //!             SC80_MDNS=0 (im Netz nicht als `_stagesync._tcp` ankündigen)
 //!             Backup-Rechner: SHOW_ROLE=backup SHOW_PRIMARY=<Hauptrechner>[:8765] [SHOW_TAKEOVER=2.5]
@@ -75,26 +75,123 @@ struct Opt {
     scsynth: PathBuf,
 }
 
-fn options() -> Opt {
-    let a: Vec<String> = env::args().collect();
-    let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
-    let root = PathBuf::from(get("--root").unwrap_or_else(|| ".".into()));
-    Opt {
-        data: get("--data").map(PathBuf::from).unwrap_or_else(|| root.join("kerndata")),
-        audio: get("--audio").or_else(|| env::var("SC80_AUDIO").ok()).unwrap_or_else(|| if cfg!(target_os = "linux") { "pw" } else { "native" }.into()),
-        restore: a.iter().any(|x| x == "--restore") || env::var("SC80_RESTORE").is_ok_and(|v| v == "1"),
-        cmd_port: get("--cmd-port").and_then(|p| p.parse().ok()).unwrap_or(57150),
-        synth_port: get("--synth-port").and_then(|p| p.parse().ok()).unwrap_or(57140),
-        scene: get("--scene"),
-        host: env::var("PULT_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
-        http_port: env::var("SC80_HTTP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080),
-        ws_port: env::var("SC80_WS_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8765),
-        pin: env::var("PULT_PIN").unwrap_or_default(),
-        backup: env::var("SHOW_ROLE").is_ok_and(|r| r == "backup"),
-        primary: env::var("SHOW_PRIMARY").unwrap_or_default(),
-        takeover: env::var("SHOW_TAKEOVER").ok().and_then(|t| t.parse().ok()).unwrap_or(2.5),
-        scsynth: env::var("SC80_SCSYNTH").map(PathBuf::from).unwrap_or_else(|_| bundled_scsynth()),
+const HELP: &str = "\
+stageserver – StageSync-Server (Kern + scsynth + Bedienplätze)
+
+Aufruf: stageserver [Optionen]
+
+Optionen:
+  --port <n>          HTTP-Port des Pults und der App (8080; Umgebung SC80_HTTP_PORT)
+  --ws-port <n>       WebSocket-Port (8765; Umgebung SC80_WS_PORT)
+  --host <adresse>    Adresse, auf der gelauscht wird (127.0.0.1 = nur dieser Rechner,
+                      0.0.0.0 = im Netz; Umgebung PULT_HOST)
+  --pin <pin>         PIN für Bedienplätze (Umgebung PULT_PIN)
+  --scene <name>      Szene beim Start laden (scenes/kern/<name>.json)
+  --restore           letzten Zustand aus <data>/state/autosave.json wiederherstellen
+  --audio <art>       pw = scsynth über PipeWire (Linux-Standard); jack bzw. native = scsynth direkt
+                      (laufender JACK-Server bzw. Standardgerät, z. B. Windows) (Umgebung SC80_AUDIO)
+  --root <ordner>     Programmordner mit config/, scenes/, engine/ (Standard: aktueller Ordner)
+  --data <ordner>     Ordner für Zustand, Shows, Mitschnitte (Standard: <root>/kerndata)
+  --cmd-port <n>      OSC-Befehlsport (57150)
+  --synth-port <n>    Port für scsynth (57140)
+  -h, --help          diese Hilfe
+  -V, --version       Version
+
+Weitere Umgebungsvariablen:
+  SC80_SCSYNTH (Pfad zu scsynth), SC80_MDNS=0 (nicht im Netz ankündigen), SC80_WIRE=0 (nicht verkabeln),
+  SC80_TRACKING (andere Tracking-Datei), SC80_DEBUG=1, SC80_RESTORE=1,
+  Backup-Rechner: SHOW_ROLE=backup SHOW_PRIMARY=<Hauptrechner>[:8765] [SHOW_TAKEOVER=2.5]
+";
+
+/// Ergebnis der Befehlszeile: starten, oder Hilfe/Version ausgeben
+enum Cli {
+    Run(Opt),
+    Help,
+    Version,
+}
+
+/// Befehlszeile lesen; `envv` liefert Umgebungsvariablen (im Test austauschbar). Optionen gehen vor Umgebung.
+fn parse_args(args: &[String], envv: &dyn Fn(&str) -> Option<String>) -> Result<Cli, String> {
+    let mut o: HashMap<&str, String> = HashMap::new();
+    let mut restore = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let (k, inline) = match a.split_once('=') {
+            Some((k, v)) if k.starts_with("--") => (k, Some(v.to_string())),
+            _ => (a.as_str(), None),
+        };
+        let key = match k {
+            "-h" | "--help" => return Ok(Cli::Help),
+            "-V" | "--version" => return Ok(Cli::Version),
+            "--restore" => {
+                restore = true;
+                continue;
+            }
+            "--port" | "--http-port" => "port",
+            "--ws-port" => "ws",
+            "--host" => "host",
+            "--pin" => "pin",
+            "--scene" => "scene",
+            "--audio" => "audio",
+            "--root" => "root",
+            "--data" => "data",
+            "--cmd-port" => "cmd",
+            "--synth-port" => "synth",
+            _ => return Err(format!("unbekannte Option „{a}“ (stageserver --help zeigt alle)")),
+        };
+        let v = match inline {
+            Some(v) => v,
+            None => it.next().cloned().ok_or_else(|| format!("{k} braucht einen Wert"))?,
+        };
+        o.insert(key, v);
+    }
+    let pick = |k: &str, var: &str| o.get(k).cloned().or_else(|| envv(var));
+    let port = |k: &str, var: &str, def: u16| -> Result<u16, String> {
+        match pick(k, var) {
+            None => Ok(def),
+            Some(p) => p.parse::<u16>().ok().filter(|n| *n > 0).ok_or_else(|| format!("ungültiger Port „{p}“ für {k}")),
+        }
+    };
+    let audio = pick("audio", "SC80_AUDIO").unwrap_or_else(|| if cfg!(target_os = "linux") { "pw" } else { "native" }.into());
+    if !["pw", "jack", "native"].contains(&audio.as_str()) {
+        return Err(format!("unbekannte Audio-Art „{audio}“ (pw, jack, native)"));
+    }
+    let root = PathBuf::from(o.get("root").cloned().unwrap_or_else(|| ".".into()));
+    Ok(Cli::Run(Opt {
+        data: o.get("data").map(PathBuf::from).unwrap_or_else(|| root.join("kerndata")),
+        audio,
+        restore: restore || envv("SC80_RESTORE").is_some_and(|v| v == "1"),
+        cmd_port: port("cmd", "", 57150)?,
+        synth_port: port("synth", "", 57140)?,
+        scene: o.get("scene").cloned(),
+        host: pick("host", "PULT_HOST").unwrap_or_else(|| "127.0.0.1".into()),
+        http_port: port("port", "SC80_HTTP_PORT", 8080)?,
+        ws_port: port("ws", "SC80_WS_PORT", 8765)?,
+        pin: pick("pin", "PULT_PIN").unwrap_or_default(),
+        backup: envv("SHOW_ROLE").is_some_and(|r| r == "backup"),
+        primary: envv("SHOW_PRIMARY").unwrap_or_default(),
+        takeover: envv("SHOW_TAKEOVER").and_then(|t| t.parse().ok()).unwrap_or(2.5),
+        scsynth: envv("SC80_SCSYNTH").map(PathBuf::from).unwrap_or_else(bundled_scsynth),
         root,
+    }))
+}
+
+fn options() -> Opt {
+    let args: Vec<String> = env::args().skip(1).collect();
+    match parse_args(&args, &|k| if k.is_empty() { None } else { env::var(k).ok() }) {
+        Ok(Cli::Run(o)) => o,
+        Ok(Cli::Help) => {
+            print!("{HELP}");
+            std::process::exit(0);
+        }
+        Ok(Cli::Version) => {
+            println!("stageserver {}", env!("CARGO_PKG_VERSION"));
+            std::process::exit(0);
+        }
+        Err(e) => {
+            eprintln!("stageserver: {e}");
+            std::process::exit(2);
+        }
     }
 }
 
@@ -1083,4 +1180,44 @@ fn main() {
         }
     }
     h.engine.stop();
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    fn run(args: &[&str], env: &[(&str, &str)]) -> Result<Cli, String> {
+        let a: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let e: HashMap<String, String> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        parse_args(&a, &|k| e.get(k).cloned())
+    }
+
+    fn opt(args: &[&str], env: &[(&str, &str)]) -> Opt {
+        match run(args, env) {
+            Ok(Cli::Run(o)) => o,
+            Ok(_) => panic!("Hilfe statt Start"),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    #[test]
+    fn ports_und_hilfe() {
+        let o = opt(&[], &[]);
+        assert_eq!((o.http_port, o.ws_port, o.host.as_str()), (8080, 8765, "127.0.0.1"));
+        let o = opt(&["--port", "9000", "--ws-port=9001", "--host", "0.0.0.0", "--pin", "12", "--restore"], &[]);
+        assert_eq!((o.http_port, o.ws_port, o.host.as_str(), o.pin.as_str(), o.restore), (9000, 9001, "0.0.0.0", "12", true));
+        // Option geht vor Umgebung, Umgebung vor Vorgabe
+        assert_eq!(opt(&["--port", "9100"], &[("SC80_HTTP_PORT", "9200")]).http_port, 9100);
+        assert_eq!(opt(&[], &[("SC80_HTTP_PORT", "9200")]).http_port, 9200);
+        assert!(matches!(run(&["--help"], &[]), Ok(Cli::Help)));
+        assert!(matches!(run(&["-h"], &[]), Ok(Cli::Help)));
+        assert!(matches!(run(&["--version"], &[]), Ok(Cli::Version)));
+        // Fehler statt stillem Übergehen
+        assert!(run(&["--prot", "1"], &[]).err().unwrap_or_default().contains("unbekannte Option"));
+        assert!(run(&["--port"], &[]).err().unwrap_or_default().contains("braucht einen Wert"));
+        assert!(run(&["--port", "abc"], &[]).err().unwrap_or_default().contains("ungültiger Port"));
+        assert!(run(&["--port", "0"], &[]).is_err());
+        assert!(run(&["--audio", "alsa"], &[]).is_err());
+        assert_eq!(opt(&["--scene", "hafen", "--data", "/tmp/x"], &[]).scene.as_deref(), Some("hafen"));
+    }
 }
