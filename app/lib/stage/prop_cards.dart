@@ -466,7 +466,7 @@ class _BigBenCardState extends State<BigBenCard> {
                     onTap: locked ? null : () => _cmd(['stop']))),
             const SizedBox(width: 4),
             Expanded(
-                child: PultKey('Abdämpfen',
+                child: PultKey('Dämpfen',
                     icon: Icons.volume_off_outlined,
                     key: const Key('bbDamp'),
                     tip: 'Anhalten und die Glocken in einer Sekunde abdämpfen',
