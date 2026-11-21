@@ -71,3 +71,4 @@ probe/web/layout.json
 engine/defs/out/
 kerndata/
 dist/
+akustik/ergebnisse/*.log
