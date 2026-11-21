@@ -13,6 +13,7 @@ const _bbAccent = Color(0xFFC8A24A);
 /// Kompakter Umschaltknopf, wie in Pulten üblich: klein, rechteckig, aktiv farbig hinterlegt.
 class PultKey extends StatelessWidget {
   final String text;
+  final IconData? icon;
   final String tip;
   final bool on;
   final Color color;
@@ -24,7 +25,8 @@ class PultKey extends StatelessWidget {
       this.on = false,
       this.color = ScColors.warn,
       this.onTap,
-      this.minWidth = 36});
+      this.minWidth = 36,
+      this.icon});
 
   @override
   Widget build(BuildContext context) {
@@ -44,15 +46,41 @@ class PultKey extends StatelessWidget {
             child: Center(
               widthFactor: 1,
               heightFactor: 1,
-              child: Text(text,
-                  style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: on ? FontWeight.w600 : FontWeight.w500,
-                      color: onTap == null
-                          ? ScColors.textDim
-                          : on
-                              ? Colors.black
-                              : ScColors.textPrimary)),
+              child: icon == null
+                  ? Text(text,
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+                          color: onTap == null
+                              ? ScColors.textDim
+                              : on
+                                  ? Colors.black
+                                  : ScColors.textPrimary))
+                  : Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(icon,
+                          size: 16,
+                          color: onTap == null
+                              ? ScColors.textDim
+                              : on
+                                  ? Colors.black
+                                  : ScColors.textPrimary),
+                      if (text.isNotEmpty) ...[
+                        const SizedBox(width: 4),
+                        Flexible(
+                            child: Text(text,
+                                overflow: TextOverflow.ellipsis,
+                                maxLines: 1,
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight:
+                                        on ? FontWeight.w600 : FontWeight.w500,
+                                    color: onTap == null
+                                        ? ScColors.textDim
+                                        : on
+                                            ? Colors.black
+                                            : ScColors.textPrimary))),
+                      ],
+                    ]),
             )),
       ),
     );
@@ -109,8 +137,8 @@ const _bbMore = [
   ('probe', 'Glockenprobe', 'Alle fünf Glocken nacheinander'),
 ];
 const _bbBells = [
-  ('G♯', '1. Viertelglocke · 1,1 t', 16.0),
-  ('F♯', '2. Viertelglocke · 1,3 t', 18.0),
+  ('Gis', '1. Viertelglocke · 1,1 t', 16.0),
+  ('Fis', '2. Viertelglocke · 1,3 t', 18.0),
   ('E', '3. Viertelglocke · 1,7 t', 20.0),
   ('H', '4. Viertelglocke · 4 t', 23.0),
   ('Big Ben', 'Große Glocke · 13,7 t', 30.0),
@@ -282,7 +310,7 @@ class _BigBenCardState extends State<BigBenCard> {
     final modeInfo =
         _bbModes.firstWhere((m) => m.$1 == mode, orElse: () => _bbModes[0]);
 
-    return Column(
+    return propPanel(Column(
         key: const Key('bigbenCard'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -432,12 +460,14 @@ class _BigBenCardState extends State<BigBenCard> {
             const SizedBox(width: 4),
             Expanded(
                 child: PultKey('Stopp',
+                    icon: Icons.stop,
                     key: const Key('bbStop'),
                     tip: 'Schlagwerk anhalten – die Glocken klingen aus',
                     onTap: locked ? null : () => _cmd(['stop']))),
             const SizedBox(width: 4),
             Expanded(
                 child: PultKey('Abdämpfen',
+                    icon: Icons.volume_off_outlined,
                     key: const Key('bbDamp'),
                     tip: 'Anhalten und die Glocken in einer Sekunde abdämpfen',
                     on: false,
@@ -526,7 +556,7 @@ class _BigBenCardState extends State<BigBenCard> {
               step: 0.05,
               fmt: (v) => '${v.toStringAsFixed(2)}×',
               onChanged: locked ? null : (v) => _cmd(['tempo', v])),
-        ]);
+        ]));
   }
 }
 
@@ -584,7 +614,7 @@ class LocoCard extends StatelessWidget {
     double v(String k) => _n(L, _locoIdx[k]!);
     void cmd(String k, Object v) => l.send('/obj/$id/loco', [k, v]);
     final physics = v('physics') != 0;
-    return Column(
+    return propPanel(Column(
         key: const Key('locoCard'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -634,7 +664,8 @@ class LocoCard extends StatelessWidget {
                   key: Key('loco:$k'),
                   on: v(k) != 0,
                   onTap: locked ? null : () => cmd(k, v(k) != 0 ? 0 : 1)),
-            PultKey(v('dir') >= 0 ? '→' : '←',
+            PultKey('Richtung',
+                icon: v('dir') >= 0 ? Icons.arrow_forward : Icons.arrow_back,
                 key: const Key('loco:dir'),
                 tip: 'Fahrtrichtung auf der Strecke',
                 onTap: locked
@@ -642,7 +673,7 @@ class LocoCard extends StatelessWidget {
                     : () => cmd('dir', -(v('dir') == 0 ? 1 : v('dir')))),
             _Whistle(l, id, enabled: !locked),
           ]),
-        ]);
+        ]));
   }
 }
 
@@ -678,6 +709,19 @@ class _WhistleState extends State<_Whistle> {
         onPointerUp: (_) => _set(false),
         onPointerCancel: (_) => _set(false),
         child: PultKey('Pfeife (halten)',
-            on: _on, onTap: widget.enabled ? () {} : null),
+            icon: Icons.campaign_outlined,
+            on: _on,
+            onTap: widget.enabled ? () {} : null),
       );
 }
+
+/// Abgesetzte Fläche für eine Bedienkarte, damit sie sich vom übrigen Inspektor abhebt
+Widget propPanel(Widget child) => Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      decoration: BoxDecoration(
+          color: const Color(0xFF181818),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: ScColors.divider)),
+      child: child,
+    );
