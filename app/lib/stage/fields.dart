@@ -9,16 +9,19 @@ class StageHead extends StatelessWidget {
   const StageHead(this.text, {super.key, this.action});
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 18, bottom: 4),
+        padding: const EdgeInsets.only(top: 12, bottom: 4),
         child: Row(children: [
-          Expanded(
-              child: Text(text.toUpperCase(),
-                  style: const TextStyle(
-                      color: ScColors.textSecondary,
-                      fontSize: 12,
-                      letterSpacing: 1,
-                      fontWeight: FontWeight.w600))),
-          if (action != null) action!,
+          Text(text.toUpperCase(),
+              style: const TextStyle(
+                  color: ScColors.textSecondary,
+                  fontSize: 11,
+                  letterSpacing: 1.2,
+                  fontWeight: FontWeight.w600)),
+          const Spacer(),
+          if (action != null)
+            Flexible(
+                flex: 1000,
+                child: Align(alignment: Alignment.centerRight, child: action!)),
         ]),
       );
 }

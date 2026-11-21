@@ -617,6 +617,75 @@ void main() {
     return r.topLeft + st.view.toPx(x, y, r.size);
   }
 
+  testWidgets('Bühne: Big-Ben- und Lok-Karte im Inspektor', (t) async {
+    final l = stageFed();
+    l.handle('/state/objs', [
+      ...['ben', 'src_bigben', 'prop', 1, 2, -4.0, 0.3, 0, 1],
+      ...[0, 1, 20000, 20, 1, 0, 'sampler', 0],
+      ...['lok', 'src_loco', 'prop', -8, 20, -6.0, 0.5, 0, 0],
+      ...[0, 1, 8000, 20, 1, 0, 'synth', 0],
+    ]);
+    l.handle('/state/bigben', [
+      'ben',
+      'jetzt',
+      12,
+      0,
+      0.0,
+      1.0,
+      1,
+      '20:45',
+      'sampler',
+      10,
+      0,
+      0,
+      8,
+      20
+    ]);
+    l.handle(
+        '/state/loco', ['lok', 5.0, 0.4, 0.5, 0, 0, 0, 0, 1, 0, 1, 10.0, 0, 0]);
+    await pump(t, l, size: const Size(1200, 800));
+    await t.tap(find.text('Bühne'));
+    await settle(t);
+
+    await t.tapAt(at(t, 1, 2));
+    await settle(t);
+    expect(find.byKey(const Key('bigbenCard')), findsOneWidget);
+    expect(find.byKey(const Key('bbRunning')), findsOneWidget); // läutet: 20:45
+    // Anlass wählen, Stunde einstellen, läuten
+    await t.tap(find.byKey(const Key('seg:voll')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('bbUp')));
+    await settle(t);
+    expect(find.text('1 Uhr'), findsOneWidget); // Start 12 Uhr vom Server
+    await t.tap(find.byKey(const Key('bbBell4')));
+    await t.ensureVisible(find.byKey(const Key('bbGo')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('bbGo')));
+    await t.tap(find.byKey(const Key('bbDamp')));
+    expect(l.sent, [
+      '/obj/ben/bigben ["strike",4]',
+      '/obj/ben/bigben ["play","voll",1,0]',
+      '/obj/ben/bigben ["damp"]',
+    ]);
+    l.sent.clear();
+    // Engine schlägt an: Glocke leuchtet, danach wieder aus
+    l.handle('/bigben/strike', ['ben', 2]);
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+
+    // Lok: Tacho, Schalter, Regler
+    await t.tapAt(at(t, -8, 20));
+    await settle(t);
+    expect(find.byKey(const Key('locoCard')), findsOneWidget);
+    expect(find.text('18'), findsOneWidget); // 5 m/s
+    expect(find.byKey(const Key('loco:sampleMix')), findsNothing);
+    await t.tap(find.byKey(const Key('loco:cocks')));
+    await t.drag(find.byKey(const Key('loco:reg')), const Offset(30, 0));
+    await settle(t);
+    expect(l.sent.first, '/obj/lok/loco ["cocks",1]');
+    expect(l.sent.last, startsWith('/obj/lok/loco ["reg",'));
+  });
+
   testWidgets('Bühne (breit): wählen, ziehen, Regler, Lautsprecher, neu',
       (t) async {
     final l = stageFed();
@@ -935,7 +1004,8 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Bühne: Szene laden/speichern, Raumhall, Hall-Plugins', (t) async {
+  testWidgets('Bühne: Szene laden/speichern, Raumhall, Hall-Plugins',
+      (t) async {
     final l = stageFed();
     l.handle('/setup/scenes', ['hafen', 'markt']);
     l.handle('/setup/rooms', ['salon', 'kirche']);
@@ -948,15 +1018,38 @@ void main() {
     ]);
     l.handle('/setup/plugins', [
       jsonEncode([
-        {'key': 'Dragonfly Hall.vst3', 'name': 'Dragonfly Hall', 'vendor': 'Michael Willis', 'category': 'Fx|Reverb', 'editor': true},
-        {'key': 'LSP Limiter.vst3', 'name': 'LSP Limiter', 'vendor': 'LSP', 'category': 'Fx|Dynamics'},
+        {
+          'key': 'Dragonfly Hall.vst3',
+          'name': 'Dragonfly Hall',
+          'vendor': 'Michael Willis',
+          'category': 'Fx|Reverb',
+          'editor': true
+        },
+        {
+          'key': 'LSP Limiter.vst3',
+          'name': 'LSP Limiter',
+          'vendor': 'LSP',
+          'category': 'Fx|Dynamics'
+        },
       ])
     ]);
     l.handle('/state/fx', [
       jsonEncode({
         'room': [
-          {'fid': 'a', 'key': 'Dragonfly Hall.vst3', 'name': 'Dragonfly Hall', 'mix': 0.5, 'bypass': 0, 'ready': true,
-           'editor': true, 'nparams': 3, 'params': [['Decay', 0.4], ['Size', 0.3]]}
+          {
+            'fid': 'a',
+            'key': 'Dragonfly Hall.vst3',
+            'name': 'Dragonfly Hall',
+            'mix': 0.5,
+            'bypass': 0,
+            'ready': true,
+            'editor': true,
+            'nparams': 3,
+            'params': [
+              ['Decay', 0.4],
+              ['Size', 0.3]
+            ]
+          }
         ]
       })
     ]);
@@ -987,7 +1080,10 @@ void main() {
     // Raum: Preset, Regler, speichern
     await t.tap(find.byKey(const Key('room:kirche')));
     expect(l.sent.last, '/room/preset ["kirche"]');
-    await t.drag(find.descendant(of: find.byKey(const Key('rp:t60')), matching: find.byType(Slider)), const Offset(60, 0));
+    await t.drag(
+        find.descendant(
+            of: find.byKey(const Key('rp:t60')), matching: find.byType(Slider)),
+        const Offset(60, 0));
     await settle(t);
     expect(l.sent.last, startsWith('/room/set ["t60",'));
     await t.enterText(find.byKey(const Key('roomName')), 'Park');
@@ -1002,12 +1098,18 @@ void main() {
     await settle(t);
     await t.tap(find.byKey(const Key('fxByp:a')));
     expect(l.sent.last, '/room/fx ["bypass","a",1]');
-    await t.tap(find.descendant(of: find.byKey(const Key('fx:a')), matching: find.byTooltip('Regler zeigen')));
+    await t.tap(find.descendant(
+        of: find.byKey(const Key('fx:a')),
+        matching: find.byTooltip('Regler zeigen')));
     await settle(t);
     expect(find.text('Decay'), findsOneWidget);
     expect(find.text('1 weitere Regler im Plugin-Fenster.'), findsOneWidget);
     await t.ensureVisible(find.byKey(const Key('fxMix:a')));
-    await t.drag(find.descendant(of: find.byKey(const Key('fxMix:a')), matching: find.byType(Slider)), const Offset(30, 0));
+    await t.drag(
+        find.descendant(
+            of: find.byKey(const Key('fxMix:a')),
+            matching: find.byType(Slider)),
+        const Offset(30, 0));
     await settle(t);
     expect(l.sent.last, startsWith('/room/fx ["mix","a",'));
     await t.tap(find.byKey(const Key('fxDel:a')));
@@ -1018,7 +1120,8 @@ void main() {
     await t.enterText(find.byKey(const Key('pluginSearch')), 'limit');
     await settle(t);
     final pick = find.byType(AlertDialog);
-    expect(find.descendant(of: pick, matching: find.text('Dragonfly Hall')), findsNothing);
+    expect(find.descendant(of: pick, matching: find.text('Dragonfly Hall')),
+        findsNothing);
     await t.tap(find.descendant(of: pick, matching: find.text('LSP Limiter')));
     await settle(t);
     expect(l.sent.last, '/room/fx ["add","LSP Limiter.vst3"]');
@@ -1040,24 +1143,55 @@ void main() {
     await t.tap(find.byKey(const Key('sceneBtn')));
     await settle(t);
     expect(find.byKey(const Key('sceneInspector')), findsOneWidget);
-    await t.tap(find.descendant(of: find.byKey(const Key('sceneInspector')), matching: find.byTooltip('Schließen')));
+    await t.tap(find.descendant(
+        of: find.byKey(const Key('sceneInspector')),
+        matching: find.byTooltip('Schließen')));
     await settle(t);
     expect(find.byKey(const Key('sceneInspector')), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Bühne: Effekte im Objekt-Inspektor – Kette, nach vorn, Kurve', (t) async {
+  testWidgets('Bühne: Effekte im Objekt-Inspektor – Kette, nach vorn, Kurve',
+      (t) async {
     final l = stageFed();
     l.handle('/setup/plugins', [
       jsonEncode([
-        {'key': 'LSP Limiter.vst3', 'name': 'LSP Limiter', 'vendor': 'LSP', 'category': 'Fx|Dynamics'},
+        {
+          'key': 'LSP Limiter.vst3',
+          'name': 'LSP Limiter',
+          'vendor': 'LSP',
+          'category': 'Fx|Dynamics'
+        },
       ])
     ]);
     l.handle('/state/fx', [
       jsonEncode({
         'obj:moewen': [
-          {'fid': 'a', 'key': 'X.vst3', 'name': 'Erstes', 'mix': 1, 'bypass': 0, 'ready': true, 'nparams': 1, 'params': [['Gain', 0.5]]},
-          {'fid': 'b', 'key': 'Y.vst3', 'name': 'Zweites', 'mix': 1, 'bypass': 1, 'ready': true, 'nparams': 2, 'params': [['Drive', 0.25], ['Tone', 0.7]]},
+          {
+            'fid': 'a',
+            'key': 'X.vst3',
+            'name': 'Erstes',
+            'mix': 1,
+            'bypass': 0,
+            'ready': true,
+            'nparams': 1,
+            'params': [
+              ['Gain', 0.5]
+            ]
+          },
+          {
+            'fid': 'b',
+            'key': 'Y.vst3',
+            'name': 'Zweites',
+            'mix': 1,
+            'bypass': 1,
+            'ready': true,
+            'nparams': 2,
+            'params': [
+              ['Drive', 0.25],
+              ['Tone', 0.7]
+            ]
+          },
         ]
       })
     ]);
@@ -1069,15 +1203,20 @@ void main() {
     final sec = find.byKey(const Key('fxsec:moewen'));
     await t.ensureVisible(sec);
     await settle(t);
-    expect(find.descendant(of: sec, matching: find.text('Erstes')), findsOneWidget);
-    expect(find.byKey(const Key('fxUp:a')), findsNothing, reason: 'erstes Glied kann nicht nach vorn');
+    expect(find.descendant(of: sec, matching: find.text('Erstes')),
+        findsOneWidget);
+    expect(find.byKey(const Key('fxUp:a')), findsNothing,
+        reason: 'erstes Glied kann nicht nach vorn');
     l.sent.clear();
     await t.tap(find.byKey(const Key('fxUp:b')));
     await t.tap(find.byKey(const Key('fxByp:b')));
-    expect(l.sent, ['/obj/moewen/fx ["up","b"]', '/obj/moewen/fx ["bypass","b",0]']);
+    expect(l.sent,
+        ['/obj/moewen/fx ["up","b"]', '/obj/moewen/fx ["bypass","b",0]']);
 
     // Regler aufklappen, ◆ legt eine Kurve auf den Regler, nochmal ◆ löst sie (die Kurve fliegt mit raus)
-    await t.tap(find.descendant(of: find.byKey(const Key('fx:b')), matching: find.byTooltip('Regler zeigen')));
+    await t.tap(find.descendant(
+        of: find.byKey(const Key('fx:b')),
+        matching: find.byTooltip('Regler zeigen')));
     await settle(t);
     await t.ensureVisible(find.byKey(const Key('fxCurve:b:1')));
     await t.tap(find.byKey(const Key('fxCurve:b:1')));
@@ -1085,23 +1224,33 @@ void main() {
     final k = l.graph.linkInto('obj:moewen', 'fx.b.1')!;
     final curve = l.graph.node('${k['from'][0]}')!;
     expect(curve['type'], 'curve');
-    expect(curve['p']['keys'], [[0, 0.7, 'smooth']]);
+    expect(curve['p']['keys'], [
+      [0, 0.7, 'smooth']
+    ]);
     expect(lastDocS(l)['links'].any((x) => x['to'][1] == 'fx.b.1'), isTrue);
     // verbundener Regler ist gesperrt
-    expect(t.widget<Slider>(find.descendant(of: find.byKey(const Key('fxP:b:1')), matching: find.byType(Slider))).onChanged, isNull);
+    expect(
+        t
+            .widget<Slider>(find.descendant(
+                of: find.byKey(const Key('fxP:b:1')),
+                matching: find.byType(Slider)))
+            .onChanged,
+        isNull);
     await t.ensureVisible(find.byKey(const Key('fxCurve:b:1')));
     await settle(t);
     await t.tap(find.byKey(const Key('fxCurve:b:1')));
     await settle(t);
     expect(l.graph.linkInto('obj:moewen', 'fx.b.1'), isNull);
     expect(find.byTooltip('Kurve lösen'), findsNothing);
-    expect(l.graphUndo.length, 2, reason: 'beide Schritte im gemeinsamen Rückgängig');
+    expect(l.graphUndo.length, 2,
+        reason: 'beide Schritte im gemeinsamen Rückgängig');
 
     // Plugin hinzufügen
     await t.ensureVisible(find.byKey(const Key('fxAdd:obj:moewen')));
     await t.tap(find.byKey(const Key('fxAdd:obj:moewen')));
     await settle(t);
-    await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('LSP Limiter')));
+    await t.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: find.text('LSP Limiter')));
     await settle(t);
     expect(l.sent.last, '/obj/moewen/fx ["add","LSP Limiter.vst3"]');
     await t.pumpWidget(const SizedBox());

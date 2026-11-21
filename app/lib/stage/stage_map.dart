@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import '../showcontrol/ui/design_system/sc_colors.dart';
 import 'fields.dart';
 import 'motion.dart';
+import 'prop_cards.dart';
 import 'scene_panel.dart';
 import 'stage_link.dart';
 
@@ -1027,7 +1028,7 @@ class ObjInspector extends StatelessWidget {
     final driven = l.driven.contains(o.id);
     final mode = _modeNames[o.mode];
     return ListView(
-        padding: const EdgeInsets.fromLTRB(14, 8, 8, 16),
+        padding: const EdgeInsets.fromLTRB(12, 6, 6, 12),
         children: [
           Row(children: [
             Container(
@@ -1044,7 +1045,7 @@ class ObjInspector extends StatelessWidget {
                         key: const Key('objName'),
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            fontSize: 17, fontWeight: FontWeight.w600)),
+                            fontSize: 15, fontWeight: FontWeight.w600)),
                     Text(
                         o.isMic
                             ? 'Mikroport'
@@ -1112,6 +1113,9 @@ class ObjInspector extends StatelessWidget {
               const SizedBox(width: 6),
               const Text('m', style: TextStyle(color: ScColors.textSecondary)),
             ]),
+          if (o.src == 'src_bigben')
+            BigBenCard(l, o.id, key: Key('bb:${o.id}')),
+          if (o.src == 'src_loco') LocoCard(l, o.id, key: Key('loco:${o.id}')),
           if (!o.isMic) ..._motion(context, locked),
           const StageHead('Pegel & Klang'),
           for (final p in objParams)
@@ -1303,7 +1307,7 @@ class SpkInspector extends StatelessWidget {
           ),
         );
     return ListView(
-        padding: const EdgeInsets.fromLTRB(14, 8, 8, 16),
+        padding: const EdgeInsets.fromLTRB(12, 6, 6, 12),
         children: [
           Row(children: [
             Expanded(
@@ -1313,7 +1317,7 @@ class SpkInspector extends StatelessWidget {
                     Text('Lautsprecher ${sp.name}',
                         key: const Key('spkName'),
                         style: const TextStyle(
-                            fontSize: 17, fontWeight: FontWeight.w600)),
+                            fontSize: 15, fontWeight: FontWeight.w600)),
                     Text('Ausgang ${i + 1} · ${_roleNames[sp.role] ?? sp.role}',
                         style: const TextStyle(
                             color: ScColors.textSecondary, fontSize: 12)),
@@ -1398,36 +1402,50 @@ class _ParamSliderState extends State<ParamSlider> {
     return Tooltip(
       message: widget.tip,
       waitDuration: const Duration(milliseconds: 600),
-      child: Row(children: [
-        SizedBox(
-            width: 84,
-            child: Text(widget.name, overflow: TextOverflow.ellipsis)),
-        Expanded(
-          child: Slider(
-            value: _toPos(v),
-            activeColor: ScColors.warn,
-            onChangeStart: widget.onChanged == null
-                ? null
-                : (t) => setState(() => _drag = _fromPos(t)),
-            onChanged: widget.onChanged == null
-                ? null
-                : (t) {
-                    final x = _fromPos(t);
-                    setState(() => _drag = x);
-                    widget.onChanged!(x);
-                  },
-            onChangeEnd: (_) => setState(() => _drag = null),
+      child: SizedBox(
+        height: 30,
+        child: Row(children: [
+          SizedBox(
+              width: 84,
+              child: Text(widget.name,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13))),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                  trackHeight: 2,
+                  thumbShape:
+                      const RoundSliderThumbShape(enabledThumbRadius: 6),
+                  overlayShape:
+                      const RoundSliderOverlayShape(overlayRadius: 12),
+                  inactiveTrackColor: ScColors.divider),
+              child: Slider(
+                value: _toPos(v),
+                activeColor: ScColors.warn,
+                onChangeStart: widget.onChanged == null
+                    ? null
+                    : (t) => setState(() => _drag = _fromPos(t)),
+                onChanged: widget.onChanged == null
+                    ? null
+                    : (t) {
+                        final x = _fromPos(t);
+                        setState(() => _drag = x);
+                        widget.onChanged!(x);
+                      },
+                onChangeEnd: (_) => setState(() => _drag = null),
+              ),
+            ),
           ),
-        ),
-        SizedBox(
-            width: 68,
-            child: Text(widget.fmt(v),
-                textAlign: TextAlign.right,
-                style: const TextStyle(
-                    color: ScColors.textSecondary,
-                    fontSize: 12,
-                    fontFeatures: [FontFeature.tabularFigures()]))),
-      ]),
+          SizedBox(
+              width: 68,
+              child: Text(widget.fmt(v),
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                      color: ScColors.textSecondary,
+                      fontSize: 12,
+                      fontFeatures: [FontFeature.tabularFigures()]))),
+        ]),
+      ),
     );
   }
 }

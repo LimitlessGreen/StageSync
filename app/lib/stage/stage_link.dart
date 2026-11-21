@@ -154,6 +154,12 @@ class StageLink extends ChangeNotifier {
   /// Objekte, deren Position der Steuergraph bewegt (Verbindung auf `obj:<id>` / `pos`)
   Set<String> driven = const {};
 
+  /// Big-Ben- und Lok-Zustand je Objekt (`/state/bigben`, `/state/loco`), roh wie gesendet
+  final Map<String, List> bigbens = {}, locos = {};
+
+  /// zuletzt angeschlagene Glocke je Big-Ben-Objekt: (Glocke, Zeitpunkt) – zum Aufleuchten
+  final Map<String, (int, DateTime)> bbStrike = {};
+
   /// Steuergraph der Szene (Bewegungen). Änderungen über [commitGraph].
   GraphDoc graph = GraphDoc();
   bool _graphReady = false; // erst nach dem ersten Stand vom Server senden
@@ -585,6 +591,17 @@ class StageLink extends ChangeNotifier {
               doppler: _d(a[i + 16])));
         }
         objs = out;
+        return true;
+      case '/state/bigben':
+        if (a.length >= 14) bigbens[a[0].toString()] = a.sublist(1);
+        return true;
+      case '/state/loco':
+        if (a.length >= 14) locos[a[0].toString()] = a.sublist(1);
+        return true;
+      case '/bigben/strike':
+        if (a.length >= 2) {
+          bbStrike[a[0].toString()] = (_d(a[1]).toInt(), DateTime.now());
+        }
         return true;
       case '/state/meta':
         scene = a.isNotEmpty ? a[0].toString() : '';
