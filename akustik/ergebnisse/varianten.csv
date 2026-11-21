@@ -1,0 +1,49 @@
+szene,stimme,weg,ohne,kalman,schieber5,kalman+schieber5,kalman+kerben,kerben_anzahl
+park,S1,steht Mitte,15.0,25.0,5.0,25.0,25.0,1
+park,S1,steht vorn links,12.0,22.0,3.0,22.0,22.0,2
+park,S1,quer 4 m,18.0,6.0,4.0,5.0,6.0,3
+park,S1,nach vorn 4 m,12.0,4.0,4.0,6.0,4.0,0
+park,S2,steht Mitte,15.0,28.0,6.0,30.0,28.0,1
+park,S2,steht vorn links,12.0,24.0,4.0,26.0,24.0,1
+park,S2,quer 4 m,17.0,8.0,6.0,9.0,8.0,4
+park,S2,nach vorn 4 m,12.0,6.0,5.0,8.0,6.0,5
+park,S3,steht Mitte,15.0,27.0,5.0,27.0,27.0,0
+park,S3,steht vorn links,12.0,23.0,2.0,25.0,23.0,1
+park,S3,quer 4 m,17.0,6.0,6.0,8.0,6.0,1
+park,S3,nach vorn 4 m,13.0,2.0,3.0,4.0,2.0,1
+park,S4,steht Mitte,15.0,23.0,5.0,26.0,23.0,1
+park,S4,steht vorn links,12.0,22.0,3.0,23.0,22.0,0
+park,S4,quer 4 m,18.0,6.0,4.0,7.0,6.0,1
+park,S4,nach vorn 4 m,12.0,6.0,4.0,5.0,6.0,3
+park,S5,steht Mitte,15.0,23.0,5.0,24.0,23.0,3
+park,S5,steht vorn links,12.0,21.0,4.0,20.0,21.0,1
+park,S5,quer 4 m,18.0,6.0,4.0,6.0,6.0,1
+park,S5,nach vorn 4 m,12.0,6.0,3.0,7.0,6.0,2
+park,S6,steht Mitte,15.0,22.0,6.0,21.0,22.0,1
+park,S6,steht vorn links,11.0,21.0,5.0,19.0,21.0,0
+park,S6,quer 4 m,18.0,7.0,5.0,8.0,7.0,3
+park,S6,nach vorn 4 m,13.0,5.0,4.0,6.0,5.0,2
+saal,S1,steht Mitte,8.0,12.0,8.0,11.0,12.0,0
+saal,S1,steht vorn links,7.0,12.0,6.0,14.0,12.0,0
+saal,S1,quer 4 m,16.0,3.0,2.0,3.0,3.0,1
+saal,S1,nach vorn 4 m,10.0,7.0,4.0,6.0,7.0,0
+saal,S2,steht Mitte,8.0,11.0,8.0,11.0,11.0,0
+saal,S2,steht vorn links,7.0,14.0,7.0,14.0,14.0,0
+saal,S2,quer 4 m,15.0,4.0,3.0,4.0,4.0,2
+saal,S2,nach vorn 4 m,10.0,6.0,5.0,7.0,6.0,0
+saal,S3,steht Mitte,8.0,11.0,8.0,11.0,11.0,0
+saal,S3,steht vorn links,7.0,14.0,7.0,14.0,14.0,0
+saal,S3,quer 4 m,15.0,5.0,3.0,4.0,5.0,0
+saal,S3,nach vorn 4 m,10.0,6.0,4.0,5.0,6.0,0
+saal,S4,steht Mitte,8.0,12.0,8.0,11.0,12.0,0
+saal,S4,steht vorn links,7.0,14.0,6.0,14.0,14.0,0
+saal,S4,quer 4 m,15.0,5.0,3.0,4.0,5.0,0
+saal,S4,nach vorn 4 m,10.0,6.0,5.0,6.0,6.0,1
+saal,S5,steht Mitte,8.0,12.0,7.0,11.0,12.0,0
+saal,S5,steht vorn links,7.0,14.0,7.0,14.0,14.0,0
+saal,S5,quer 4 m,14.0,5.0,4.0,5.0,5.0,0
+saal,S5,nach vorn 4 m,10.0,5.0,4.0,6.0,6.0,1
+saal,S6,steht Mitte,8.0,11.0,8.0,11.0,10.0,0
+saal,S6,steht vorn links,7.0,9.0,8.0,14.0,12.0,0
+saal,S6,quer 4 m,16.0,3.0,2.0,3.0,3.0,2
+saal,S6,nach vorn 4 m,11.0,6.0,5.0,6.0,6.0,0

@@ -1,0 +1,97 @@
+szene,stimme,weg,A_hoch,ohne,gewinn,fehler
+park,S1,steht Mitte,,15.0,25.0,-22.6
+park,S1,steht Mitte,0.99,15.0,25.0,-20.6
+park,S1,steht Mitte,0.97,15.0,18.0,-14.4
+park,S1,steht Mitte,0.9,15.0,1.0,-0.9
+park,S1,quer 4 m,,18.0,5.0,-0.4
+park,S1,quer 4 m,0.99,18.0,5.0,-0.7
+park,S1,quer 4 m,0.97,18.0,6.0,-1.0
+park,S1,quer 4 m,0.9,18.0,3.0,0.0
+park,S1,nach vorn 4 m,,12.0,6.0,-0.3
+park,S1,nach vorn 4 m,0.99,12.0,6.0,-0.4
+park,S1,nach vorn 4 m,0.97,12.0,6.0,-0.4
+park,S1,nach vorn 4 m,0.9,12.0,5.0,-0.3
+park,S1,quer 8 m,,16.0,3.0,0.1
+park,S1,quer 8 m,0.99,16.0,4.0,-0.3
+park,S1,quer 8 m,0.97,16.0,4.0,-0.3
+park,S1,quer 8 m,0.9,16.0,5.0,-0.3
+park,S2,steht Mitte,,15.0,27.0,-24.0
+park,S2,steht Mitte,0.99,15.0,27.0,-22.0
+park,S2,steht Mitte,0.97,15.0,19.0,-15.4
+park,S2,steht Mitte,0.9,15.0,1.0,-1.9
+park,S2,quer 4 m,,18.0,7.0,-0.7
+park,S2,quer 4 m,0.99,18.0,8.0,-1.7
+park,S2,quer 4 m,0.97,18.0,9.0,-2.0
+park,S2,quer 4 m,0.9,18.0,3.0,-0.4
+park,S2,nach vorn 4 m,,12.0,6.0,-0.8
+park,S2,nach vorn 4 m,0.99,12.0,6.0,-0.8
+park,S2,nach vorn 4 m,0.97,12.0,6.0,-0.8
+park,S2,nach vorn 4 m,0.9,12.0,5.0,-0.5
+park,S2,quer 8 m,,17.0,4.0,-0.1
+park,S2,quer 8 m,0.99,17.0,4.0,-0.5
+park,S2,quer 8 m,0.97,17.0,4.0,-0.6
+park,S2,quer 8 m,0.9,17.0,1.0,-0.1
+park,S3,steht Mitte,,16.0,26.0,-24.3
+park,S3,steht Mitte,0.99,16.0,26.0,-22.1
+park,S3,steht Mitte,0.97,16.0,19.0,-16.3
+park,S3,steht Mitte,0.9,16.0,0.0,-1.8
+park,S3,quer 4 m,,18.0,6.0,-0.9
+park,S3,quer 4 m,0.99,18.0,7.0,-1.7
+park,S3,quer 4 m,0.97,18.0,8.0,-2.1
+park,S3,quer 4 m,0.9,18.0,2.0,-0.3
+park,S3,nach vorn 4 m,,13.0,2.0,-0.4
+park,S3,nach vorn 4 m,0.99,13.0,2.0,-0.4
+park,S3,nach vorn 4 m,0.97,13.0,4.0,-0.6
+park,S3,nach vorn 4 m,0.9,13.0,3.0,-0.5
+park,S3,quer 8 m,,16.0,4.0,-0.2
+park,S3,quer 8 m,0.99,16.0,4.0,-0.6
+park,S3,quer 8 m,0.97,16.0,4.0,-0.7
+park,S3,quer 8 m,0.9,16.0,4.0,-0.5
+saal,S1,steht Mitte,,8.0,11.0,-8.7
+saal,S1,steht Mitte,0.99,8.0,11.0,-7.0
+saal,S1,steht Mitte,0.97,8.0,11.0,-5.3
+saal,S1,steht Mitte,0.9,8.0,2.0,-1.0
+saal,S1,quer 4 m,,12.0,7.0,-0.8
+saal,S1,quer 4 m,0.99,12.0,7.0,-1.1
+saal,S1,quer 4 m,0.97,12.0,6.0,-1.1
+saal,S1,quer 4 m,0.9,12.0,7.0,-1.1
+saal,S1,nach vorn 4 m,,9.0,8.0,-1.0
+saal,S1,nach vorn 4 m,0.99,9.0,9.0,-1.6
+saal,S1,nach vorn 4 m,0.97,9.0,7.0,-1.1
+saal,S1,nach vorn 4 m,0.9,9.0,7.0,-1.1
+saal,S1,quer 8 m,,13.0,4.0,-0.5
+saal,S1,quer 8 m,0.99,13.0,4.0,-0.7
+saal,S1,quer 8 m,0.97,13.0,4.0,-0.7
+saal,S1,quer 8 m,0.9,13.0,4.0,-0.6
+saal,S2,steht Mitte,,8.0,11.0,-8.4
+saal,S2,steht Mitte,0.99,8.0,11.0,-6.6
+saal,S2,steht Mitte,0.97,8.0,10.0,-4.6
+saal,S2,steht Mitte,0.9,8.0,6.0,-2.2
+saal,S2,quer 4 m,,12.0,7.0,-0.9
+saal,S2,quer 4 m,0.99,12.0,7.0,-1.1
+saal,S2,quer 4 m,0.97,12.0,7.0,-1.3
+saal,S2,quer 4 m,0.9,12.0,7.0,-1.0
+saal,S2,nach vorn 4 m,,9.0,8.0,-1.0
+saal,S2,nach vorn 4 m,0.99,9.0,9.0,-1.7
+saal,S2,nach vorn 4 m,0.97,9.0,9.0,-1.5
+saal,S2,nach vorn 4 m,0.9,9.0,8.0,-1.2
+saal,S2,quer 8 m,,12.0,6.0,-0.5
+saal,S2,quer 8 m,0.99,12.0,6.0,-0.6
+saal,S2,quer 8 m,0.97,12.0,6.0,-0.8
+saal,S2,quer 8 m,0.9,12.0,6.0,-0.7
+saal,S3,steht Mitte,,8.0,11.0,-9.7
+saal,S3,steht Mitte,0.99,8.0,11.0,-7.5
+saal,S3,steht Mitte,0.97,8.0,10.0,-5.0
+saal,S3,steht Mitte,0.9,8.0,4.0,-2.0
+saal,S3,quer 4 m,,12.0,7.0,-1.1
+saal,S3,quer 4 m,0.99,12.0,7.0,-1.3
+saal,S3,quer 4 m,0.97,12.0,7.0,-1.4
+saal,S3,quer 4 m,0.9,12.0,7.0,-1.3
+saal,S3,nach vorn 4 m,,10.0,6.0,-1.1
+saal,S3,nach vorn 4 m,0.99,10.0,6.0,-1.2
+saal,S3,nach vorn 4 m,0.97,10.0,6.0,-1.3
+saal,S3,nach vorn 4 m,0.9,10.0,1.0,-0.6
+saal,S3,quer 8 m,,13.0,4.0,-0.7
+saal,S3,quer 8 m,0.99,13.0,4.0,-0.8
+saal,S3,quer 8 m,0.97,13.0,4.0,-0.9
+saal,S3,quer 8 m,0.9,13.0,5.0,-0.8
