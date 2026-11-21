@@ -71,6 +71,8 @@ struct Opt {
     backup: bool,
     primary: String,
     takeover: f64,
+    /// Programm der Engine: SC80_SCSYNTH, sonst ein mitgeliefertes neben dem Server, sonst `scsynth` aus PATH
+    scsynth: PathBuf,
 }
 
 fn options() -> Opt {
@@ -79,7 +81,7 @@ fn options() -> Opt {
     let root = PathBuf::from(get("--root").unwrap_or_else(|| ".".into()));
     Opt {
         data: get("--data").map(PathBuf::from).unwrap_or_else(|| root.join("kerndata")),
-        audio: get("--audio").or_else(|| env::var("SC80_AUDIO").ok()).unwrap_or_else(|| "pw".into()),
+        audio: get("--audio").or_else(|| env::var("SC80_AUDIO").ok()).unwrap_or_else(|| if cfg!(target_os = "linux") { "pw" } else { "native" }.into()),
         restore: a.iter().any(|x| x == "--restore") || env::var("SC80_RESTORE").is_ok_and(|v| v == "1"),
         cmd_port: get("--cmd-port").and_then(|p| p.parse().ok()).unwrap_or(57150),
         synth_port: get("--synth-port").and_then(|p| p.parse().ok()).unwrap_or(57140),
@@ -91,8 +93,22 @@ fn options() -> Opt {
         backup: env::var("SHOW_ROLE").is_ok_and(|r| r == "backup"),
         primary: env::var("SHOW_PRIMARY").unwrap_or_default(),
         takeover: env::var("SHOW_TAKEOVER").ok().and_then(|t| t.parse().ok()).unwrap_or(2.5),
+        scsynth: env::var("SC80_SCSYNTH").map(PathBuf::from).unwrap_or_else(|_| bundled_scsynth()),
         root,
     }
+}
+
+/// `<Paket>/scsynth/scsynth[.exe]` neben `bin/` bzw. neben dem Programm (Windows-Installer)
+fn bundled_scsynth() -> PathBuf {
+    let exe = if cfg!(windows) { "scsynth.exe" } else { "scsynth" };
+    if let Some(dir) = env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        for c in [dir.join("scsynth").join(exe), dir.join("..").join("scsynth").join(exe)] {
+            if c.is_file() {
+                return c;
+            }
+        }
+    }
+    PathBuf::from("scsynth")
 }
 
 fn log(level: &str, text: &str) {
@@ -124,10 +140,10 @@ impl Engine {
                     "-m", "524288", "-n", "8192", "-w", "256", "-b", "2048", "-l", "4", "-R", "0"];
         let mut cmd = if opt.audio == "pw" {
             let mut c = Command::new("pw-jack");
-            c.arg("scsynth");
+            c.arg(&opt.scsynth);
             c
         } else {
-            Command::new("scsynth")
+            Command::new(&opt.scsynth)
         };
         // nicht von selbst an die Standard-Ausgabe hängen: die Verkabelung macht wire.rs
         for k in ["SC_JACK_DEFAULT_OUTPUTS", "SC_JACK_DEFAULT_INPUTS"] {
