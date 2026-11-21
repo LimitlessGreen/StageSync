@@ -646,3 +646,22 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Spuren gemeinsam gezogen, neue Kurve frei platziert.
   - Nicht geprüft: Touch am Handy (zwei Finger, Rahmen mit dem Finger), viele Spuren mit Bildlauf während des Rahmens.
   - Offen (Timeline): mehrere Kurven übereinander in einer Spur, Marker, Bézier-Griffe.
+- 2026-11-21: **4f Paketieren** (Abschluss Schritt 4: echter Probelauf vor weiteren Timeline-Extras):
+  - `tools/package_linux.sh [--samples] [--no-app]` → `dist/stagesync-<ver>-linux-<arch>.tar.gz`: `bin/stageserver`,
+    `app/` (Flutter), `engine/defs/{out,build.scd}`, `config/`, `scenes/kern/`, `shows/`, `ui/`, `samples/` (ohne
+    `--samples` nur `index.json`, ~12 MB statt ~450 MB), `start-show.sh` (Daten in `~/.local/share/stagesync`,
+    Neustart mit `--restore`), `check-deps.sh`. scsynth, VSTPlugin und pw-jack bleiben Systempakete.
+  - Server: `SC80_SCSYNTH` bzw. mitgeliefertes `scsynth/scsynth[.exe]` neben dem Programm, sonst PATH; Standard-Audio
+    `pw` nur unter Linux (Commit d8d952c).
+  - Synthdefs brauchen nur Kern-UGens + VSTPlugin (geprüft: scsynth nur mit Kern-Plugins lädt alles außer den
+    VST-Defs) → unter Windows reichen `scsynth.exe` + `plugins/*.scx` aus dem offiziellen Zip (SC 3.14.1).
+  - `release.yml` neu: Job `defs` baut die Synthdefs mit sclang (+ VSTPlugin) als Artefakt; Linux = Paketskript;
+    Windows = NSIS-Benutzerinstallation nach `%LOCALAPPDATA%\StageSync\app` mit App, `bin\stageserver.exe`,
+    `scsynth\`, `start-show.cmd`; macOS nur App; Go-DLL und Go-Server-Job entfernt (AppImage/deb/rpm/arm64 vorerst weg).
+  - Geprüft: Paket entpackt in leerem Ordner, stumm auf eigenen Ports: Pult 200, Hafen geladen, keine fehlenden
+    Klänge, Mitschnitt 15 Kanäle −34 dBFS RMS; Attrappe für mitgeliefertes scsynth wird genommen; Synthdefs aus
+    sauberem Checkout headless gebaut; `cargo check` für x86_64-pc-windows-msvc grün.
+  - Nicht geprüft: Workflow auf GitHub (Zweig nicht gepusht), Windows-Installer und scsynth unter Windows
+    (PortAudio, 24 Ausgänge am Standardgerät?), VSTPlugin unter Windows fehlt im Installer.
+  - **Als Nächstes** (braucht den Nutzer): Höreindruck über die echte PA aus dem Paket; App am Handy (Touch-Timeline,
+    zwei Finger/Rahmen); Workflow per Zweig/Tag auf GitHub laufen lassen.

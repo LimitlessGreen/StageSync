@@ -24,18 +24,51 @@ concurrency:
 
 env:
   FLUTTER_VERSION: '3.50.0'
-  GO_VERSION: '1.25'
+  RUST_TOOLCHAIN: stable
+  SC_WIN_VERSION: '3.14.1'
 
 jobs:
-  # ── Windows Installer (NSIS) ─────────────────────────────────────────────────
-  windows:
-    name: Windows Installer
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: app
+  # ── Klangdefinitionen (sclang, plattformunabhängig) ─────────────────────────
+  defs:
+    name: SynthDefs
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+
+      - name: Install SuperCollider + VSTPlugin
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y supercollider-language supercollider-server unzip
+          tools/install_vstplugin.sh
+
+      - name: Build SynthDefs
+        env:
+          QT_QPA_PLATFORM: offscreen
+          SC80_LAYOUT: config/layout.json
+          SC80_DEFS: engine/defs/out
+        run: |
+          timeout 300 sclang engine/defs/build.scd </dev/null
+          test -f engine/defs/out/defs.json
+          grep -q fxVst <(ls engine/defs/out)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: synthdefs
+          path: engine/defs/out
+          retention-days: 5
+
+  # ── Windows Installer (NSIS): App + stageserver + scsynth ─────────────────────
+  windows:
+    name: Windows Installer
+    needs: defs
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: synthdefs
+          path: engine/defs/out
 
       - uses: subosito/flutter-action@v2
         with:
@@ -43,22 +76,16 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Flutter pub get
-        run: flutter pub get
+      - uses: dtolnay/rust-toolchain@stable
 
       - name: Build Flutter Windows
-        run: flutter build windows --release
-
-      - name: Build core library (Windows DLL)
-        working-directory: legacy/stagesync-server
-        shell: pwsh
-        env:
-          CGO_ENABLED: '1'
+        working-directory: app
         run: |
-          go build -buildmode=c-shared `
-            -ldflags="-s -w -extldflags=-static-libgcc" `
-            -o "..\app\build\windows\x64\runner\Release\stagesync_core.dll" `
-            .\cmd\corelib\
+          flutter pub get
+          flutter build windows --release
+
+      - name: Build stageserver
+        run: cargo build --release -p stageserver
 
       - name: Get version
         id: version
@@ -69,36 +96,60 @@ jobs:
           echo "TAG=$tag" >> $env:GITHUB_OUTPUT
           echo "VER=$ver" >> $env:GITHUB_OUTPUT
 
+      # Layout wie das Linux-Paket: App im Wurzelordner, Server unter bin\, scsynth unter scsynth\
+      - name: Assemble install folder
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dst = "pkg"
+          New-Item -ItemType Directory -Force "$dst\bin","$dst\engine\defs","$dst\scenes","$dst\samples\lib","$dst\tools" | Out-Null
+          Copy-Item -Recurse "app\build\windows\x64\runner\Release\*" $dst
+          Copy-Item "target\release\stageserver.exe" "$dst\bin\"
+          Copy-Item -Recurse "engine\defs\out" "$dst\engine\defs\out"
+          Copy-Item "engine\defs\build.scd" "$dst\engine\defs\"
+          if (Test-Path "engine\bigben_model.scd") { Copy-Item "engine\bigben_model.scd" "$dst\engine\" }
+          Copy-Item -Recurse config,shows,ui $dst
+          Copy-Item -Recurse "scenes\kern" "$dst\scenes\kern"
+          Copy-Item "samples\extra.json" "$dst\samples\"
+          Copy-Item "samples\lib\index.json" "$dst\samples\lib\"
+          Copy-Item "tools\soundlib.py" "$dst\tools\"
+          # scsynth aus dem offiziellen SuperCollider-Zip (ohne IDE/Qt, ohne supernova)
+          gh release download "Version-${{ env.SC_WIN_VERSION }}" -R supercollider/supercollider -p "SuperCollider-${{ env.SC_WIN_VERSION }}-win64.zip" -O sc.zip
+          Expand-Archive sc.zip -DestinationPath sc
+          New-Item -ItemType Directory -Force "$dst\scsynth\plugins" | Out-Null
+          Copy-Item "sc\SuperCollider\scsynth.exe" "$dst\scsynth\"
+          Get-ChildItem "sc\SuperCollider\*.dll" | Where-Object { $_.Name -notmatch '^(Qt6|D3D|dx|opengl32sw)' } | Copy-Item -Destination "$dst\scsynth\"
+          Get-ChildItem "sc\SuperCollider\plugins\*.scx" | Where-Object { $_.Name -notmatch '_supernova' } | Copy-Item -Destination "$dst\scsynth\plugins\"
+          @"
+          @echo off
+          rem Startet den Show-Server. Daten liegen in %LOCALAPPDATA%\StageSync\data.  Browser-Pult: http://localhost:8080
+          cd /d "%~dp0"
+          bin\stageserver.exe --root . --data "%LOCALAPPDATA%\StageSync\data" %*
+          "@ | Out-File -FilePath "$dst\start-show.cmd" -Encoding ascii
+
       - name: Install NSIS
         shell: pwsh
         run: choco install nsis --no-progress -y
 
       - name: Download VC++ Redistributable
         shell: pwsh
-        run: |
-          Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" `
-            -OutFile "build\windows\x64\runner\Release\vc_redist.x64.exe"
+        run: Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile "pkg\vc_redist.x64.exe"
 
+      # Benutzer-Installation nach %LOCALAPPDATA%: der Server schreibt in config\ und samples\ (Layout, Bibliothek)
       - name: Write NSIS script
         shell: pwsh
         run: |
           $ver = "${{ steps.version.outputs.VER }}"
-          $src = (Resolve-Path "build\windows\x64\runner\Release").Path
-          $srcNsis = $src.Replace('\','/')
-          $outFile = "StageSync-${ver}-windows-x64-setup.exe"
+          $src = (Resolve-Path "pkg").Path.Replace('\','/')
           $nsi = @"
-          !define APP_NAME    "StageSync"
           !define APP_VERSION "${ver}"
-          !define INSTALL_DIR "`$PROGRAMFILES64\StageSync"
-          !define SRC_DIR     "${srcNsis}"
-
           Unicode true
-          Name              "`${APP_NAME} `${APP_VERSION}"
-          OutFile           "${outFile}"
-          InstallDir        "`${INSTALL_DIR}"
-          InstallDirRegKey  HKLM "Software\StageSync" "Install_Dir"
-          RequestExecutionLevel admin
-          SetCompressor     zlib
+          Name              "StageSync `${APP_VERSION}"
+          OutFile           "StageSync-${ver}-windows-x64-setup.exe"
+          InstallDir        "`$LOCALAPPDATA\StageSync\app"
+          RequestExecutionLevel user
+          SetCompressor     /SOLID lzma
 
           !include "MUI2.nsh"
           !insertmacro MUI_PAGE_WELCOME
@@ -107,32 +158,33 @@ jobs:
           !insertmacro MUI_PAGE_FINISH
           !insertmacro MUI_UNPAGE_CONFIRM
           !insertmacro MUI_UNPAGE_INSTFILES
-          !insertmacro MUI_LANGUAGE "English"
           !insertmacro MUI_LANGUAGE "German"
+          !insertmacro MUI_LANGUAGE "English"
 
           Section "StageSync" SecMain
             SetOutPath "`$INSTDIR"
-            File /r "`${SRC_DIR}\*.*"
-            ; Install VC++ Redistributable silently if not already present
-            ExecWait '"`$INSTDIR\vc_redist.x64.exe" /install /quiet /norestart'
+            ; Layout und Bibliothek des Nutzers nicht überschreiben
+            SetOverwrite ifnewer
+            File /r /x "vc_redist.x64.exe" "${src}/*.*"
+            SetOverwrite on
+            File "${src}/vc_redist.x64.exe"
+            ExecShellWait "" '"`$INSTDIR\vc_redist.x64.exe"' "/install /quiet /norestart"
             Delete "`$INSTDIR\vc_redist.x64.exe"
-            WriteRegStr HKLM "Software\StageSync" "Install_Dir" "`$INSTDIR"
-            WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync" "DisplayName" "StageSync"
-            WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync" "UninstallString" "`$INSTDIR\uninstall.exe"
-            WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync" "DisplayVersion" "`${APP_VERSION}"
+            WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync" "DisplayName" "StageSync"
+            WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync" "UninstallString" "`$INSTDIR\uninstall.exe"
+            WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync" "DisplayVersion" "`${APP_VERSION}"
             WriteUninstaller "`$INSTDIR\uninstall.exe"
             CreateDirectory "`$SMPROGRAMS\StageSync"
             CreateShortcut "`$SMPROGRAMS\StageSync\StageSync.lnk" "`$INSTDIR\app.exe"
+            CreateShortcut "`$SMPROGRAMS\StageSync\StageSync Server.lnk" "`$INSTDIR\start-show.cmd"
             CreateShortcut "`$DESKTOP\StageSync.lnk" "`$INSTDIR\app.exe"
           SectionEnd
 
           Section "Uninstall"
             RMDir /r "`$INSTDIR"
-            Delete "`$SMPROGRAMS\StageSync\StageSync.lnk"
-            RMDir "`$SMPROGRAMS\StageSync"
+            RMDir /r "`$SMPROGRAMS\StageSync"
             Delete "`$DESKTOP\StageSync.lnk"
-            DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync"
-            DeleteRegKey HKLM "Software\StageSync"
+            DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync"
           SectionEnd
           "@
           $nsi | Out-File -FilePath installer.nsi -Encoding UTF8
@@ -145,7 +197,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: windows-installer
-          path: app/StageSync-${{ steps.version.outputs.VER }}-windows-x64-setup.exe
+          path: StageSync-${{ steps.version.outputs.VER }}-windows-x64-setup.exe
           retention-days: 30
           compression-level: 0
 
@@ -161,11 +213,6 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v6
-
-      - uses: actions/setup-go@v6
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: legacy/stagesync-server/go.sum
 
       - uses: subosito/flutter-action@v2
         with:
@@ -197,20 +244,6 @@ jobs:
 
       - name: Build Flutter macOS
         run: flutter build macos --release
-
-      - name: Build core library (macOS dylib)
-        working-directory: legacy/stagesync-server
-        env:
-          CGO_ENABLED: '1'
-        run: |
-          APP="../app/build/macos/Build/Products/Release/StageSync.app"
-          go build -buildmode=c-shared -ldflags="-s -w" \
-            -o /tmp/libstagesync_core.dylib \
-            ./cmd/corelib/
-          install_name_tool -id "@rpath/libstagesync_core.dylib" \
-            /tmp/libstagesync_core.dylib
-          mkdir -p "$APP/Contents/Frameworks"
-          cp /tmp/libstagesync_core.dylib "$APP/Contents/Frameworks/libstagesync_core.dylib"
 
       - name: Get version
         id: version
@@ -280,29 +313,20 @@ jobs:
           retention-days: 30
           compression-level: 0
 
-  # ── Linux packages (AppImage + .deb + .rpm + tar.gz, x86_64 + aarch64) ────────
+  # ── Linux Show-Paket (tar.gz): App + stageserver; scsynth aus dem System ──────
   linux:
-    name: Linux ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-latest
-            flutter_arch: x64
-            deb_arch: amd64
-            rpm_arch: x86_64
-    defaults:
-      run:
-        working-directory: app
+    name: Linux x86_64
+    needs: defs
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-
-      - uses: actions/setup-go@v6
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: legacy/stagesync-server/go.sum
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: synthdefs
+          path: engine/defs/out
 
       - uses: subosito/flutter-action@v2
         with:
@@ -310,140 +334,31 @@ jobs:
           channel: stable
           cache: true
 
+      - uses: dtolnay/rust-toolchain@stable
+
       - name: Install system dependencies
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y \
-            ninja-build libgtk-3-dev libblkid-dev liblzma-dev \
-            libstdc++-12-dev cmake clang pkg-config libbluetooth-dev \
-            libasound2-dev libfuse2 fuse imagemagick rpm ruby-dev
-          sudo gem install fpm --no-document
-
-      - name: Flutter pub get
-        run: flutter pub get
-
-      - name: Build Flutter Linux
-        run: flutter build linux --release
-
-      - name: Build core library (Linux .so)
-        working-directory: legacy/stagesync-server
-        env:
-          CGO_ENABLED: '1'
-        run: |
-          go build -buildmode=c-shared -ldflags="-s -w" \
-            -o ../app/build/linux/${{ matrix.flutter_arch }}/release/bundle/lib/libstagesync_core.so \
-            ./cmd/corelib/
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libasound2-dev
 
       - name: Get version
         id: version
         run: |
           TAG="${{ github.ref_name }}"
           [ -z "$TAG" ] && TAG="${{ inputs.tag }}"
-          VER="${TAG#v}"
-          echo "TAG=$TAG" >> "$GITHUB_OUTPUT"
-          echo "VER=$VER" >> "$GITHUB_OUTPUT"
+          echo "VER=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Download appimagetool
+      - name: Build package
         run: |
-          wget -q \
-            "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage" \
-            -O /usr/local/bin/appimagetool
-          chmod +x /usr/local/bin/appimagetool
+          (cd app && flutter pub get)
+          tools/package_linux.sh --out dist
+          mv dist/stagesync-*-linux-x86_64.tar.gz "dist/StageSync-${{ steps.version.outputs.VER }}-linux-x86_64.tar.gz"
 
-      - name: Prepare AppDir
-        run: |
-          BUNDLE="build/linux/${{ matrix.flutter_arch }}/release/bundle"
-          APPDIR="AppDir"
-
-          mkdir -p \
-            "$APPDIR/usr/bin" \
-            "$APPDIR/usr/share/applications" \
-            "$APPDIR/usr/share/icons/hicolor/256x256/apps"
-
-          cp -r "$BUNDLE/." "$APPDIR/usr/bin/"
-
-          printf '#!/bin/bash\nHERE="$(dirname "$(readlink -f "$0")")"\nexport LD_LIBRARY_PATH="$HERE/usr/bin/lib:${LD_LIBRARY_PATH}"\nexec "$HERE/usr/bin/app" "$@"\n' \
-            > "$APPDIR/AppRun"
-          chmod +x "$APPDIR/AppRun"
-
-          printf '[Desktop Entry]\nName=StageSync\nExec=app\nIcon=stagesync\nType=Application\nCategories=AudioVideo;Music;\n' \
-            > "$APPDIR/stagesync.desktop"
-          cp "$APPDIR/stagesync.desktop" "$APPDIR/usr/share/applications/stagesync.desktop"
-
-          ICON_SRC="linux/assets/stagesync.png"
-          if [ -f "$ICON_SRC" ]; then
-            cp "$ICON_SRC" "$APPDIR/stagesync.png"
-          else
-            convert -size 256x256 xc:'#1A1A2E' \
-              -fill white -gravity Center -font DejaVu-Sans-Bold -pointsize 72 \
-              -annotate 0 'SS' "$APPDIR/stagesync.png"
-          fi
-          cp "$APPDIR/stagesync.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/stagesync.png"
-
-      - name: Build AppImage
-        run: |
-          VER="${{ steps.version.outputs.VER }}"
-          ARCH=${{ matrix.arch }} appimagetool AppDir \
-            "StageSync-${VER}-linux-${{ matrix.arch }}.AppImage"
-
-      - name: Build .deb
-        run: |
-          VER="${{ steps.version.outputs.VER }}"
-          BUNDLE="build/linux/${{ matrix.flutter_arch }}/release/bundle"
-          printf '#!/bin/bash\nln -sf /opt/stagesync/app /usr/local/bin/stagesync\n' \
-            > /tmp/postinstall.sh
-          chmod +x /tmp/postinstall.sh
-          fpm -s dir -t deb \
-            --name stagesync \
-            --version "$VER" \
-            --architecture ${{ matrix.deb_arch }} \
-            --description "StageSync - Theatre Companion App" \
-            --url "https://github.com/${{ github.repository }}" \
-            --maintainer "StageSync Team" \
-            --category sound \
-            --depends libgtk-3-0 \
-            --depends libblkid1 \
-            --after-install /tmp/postinstall.sh \
-            --prefix /opt/stagesync \
-            --package "StageSync-${VER}-linux-${{ matrix.deb_arch }}.deb" \
-            "$BUNDLE/=."
-
-      - name: Build .rpm
-        run: |
-          VER="${{ steps.version.outputs.VER }}"
-          BUNDLE="build/linux/${{ matrix.flutter_arch }}/release/bundle"
-          # RPM versions cannot contain hyphens — replace with ~
-          RPM_VER="${VER//-/\~}"
-          fpm -s dir -t rpm \
-            --name stagesync \
-            --version "$RPM_VER" \
-            --architecture ${{ matrix.rpm_arch }} \
-            --description "StageSync - Theatre Companion App" \
-            --url "https://github.com/${{ github.repository }}" \
-            --maintainer "StageSync Team" \
-            --category "Applications/Multimedia" \
-            --prefix /opt/stagesync \
-            --package "StageSync-${VER}-linux-${{ matrix.rpm_arch }}.rpm" \
-            "$BUNDLE/=."
-
-      - name: Build tar.gz
-        run: |
-          VER="${{ steps.version.outputs.VER }}"
-          BUNDLE="build/linux/${{ matrix.flutter_arch }}/release/bundle"
-          TARNAME="StageSync-${VER}-linux-${{ matrix.arch }}"
-          mkdir "$TARNAME"
-          cp -r "$BUNDLE/." "$TARNAME/"
-          tar -czf "${TARNAME}.tar.gz" "$TARNAME"
-
-      - name: Upload packages
+      - name: Upload package
         uses: actions/upload-artifact@v7
         with:
-          name: linux-${{ matrix.arch }}-packages
-          path: |
-            app/StageSync-${{ steps.version.outputs.VER }}-linux-${{ matrix.arch }}.AppImage
-            app/StageSync-${{ steps.version.outputs.VER }}-linux-${{ matrix.deb_arch }}.deb
-            app/StageSync-${{ steps.version.outputs.VER }}-linux-${{ matrix.rpm_arch }}.rpm
-            app/StageSync-${{ steps.version.outputs.VER }}-linux-${{ matrix.arch }}.tar.gz
+          name: linux-x86_64-packages
+          path: dist/StageSync-${{ steps.version.outputs.VER }}-linux-x86_64.tar.gz
           retention-days: 30
           compression-level: 0
 
@@ -540,96 +455,10 @@ jobs:
           retention-days: 30
           compression-level: 0
 
-  # ── Standalone Server Binaries ───────────────────────────────────────────────
-  server:
-    name: Server ${{ matrix.goos }}/${{ matrix.goarch }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: windows
-            goarch: amd64
-            runner: windows-latest
-            output: stagesync-server-windows-amd64.exe
-            cc: ''
-            cxx: ''
-          - goos: linux
-            goarch: amd64
-            runner: ubuntu-latest
-            output: stagesync-server-linux-amd64
-            cc: gcc
-            cxx: g++
-          - goos: linux
-            goarch: arm64
-            runner: ubuntu-latest
-            output: stagesync-server-linux-arm64
-            cc: aarch64-linux-gnu-gcc
-            cxx: aarch64-linux-gnu-g++
-          - goos: darwin
-            goarch: amd64
-            runner: macos-latest
-            output: stagesync-server-darwin-amd64
-            cc: ''
-            cxx: ''
-          - goos: darwin
-            goarch: arm64
-            runner: macos-latest
-            output: stagesync-server-darwin-arm64
-            cc: ''
-            cxx: ''
-    defaults:
-      run:
-        working-directory: legacy/stagesync-server
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-go@v6
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: legacy/stagesync-server/go.sum
-
-      - name: Install Linux deps (amd64)
-        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
-        run: sudo apt-get update -y && sudo apt-get install -y libasound2-dev
-
-      - name: Install Linux deps (arm64 cross-compile)
-        if: matrix.goos == 'linux' && matrix.goarch == 'arm64'
-        run: |
-          sudo dpkg --add-architecture arm64
-          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-            sudo sed -i '/^Types: deb/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
-          fi
-          CODENAME="$(lsb_release -cs)"
-          sudo tee /etc/apt/sources.list.d/arm64-ports.list << EOF
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports ${CODENAME} main restricted universe multiverse
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports ${CODENAME}-updates main restricted universe multiverse
-          EOF
-          sudo apt-get update -y
-          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libasound2-dev:arm64
-
-      - name: Build
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: '1'
-          CC: ${{ matrix.cc }}
-          CXX: ${{ matrix.cxx }}
-          PKG_CONFIG_PATH: ${{ matrix.goarch == 'arm64' && matrix.goos == 'linux' && '/usr/lib/aarch64-linux-gnu/pkgconfig' || '' }}
-        run: go build -ldflags="-s -w" -o ${{ matrix.output }} ./cmd/server/
-
-      - name: Upload binary
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.output }}
-          path: legacy/stagesync-server/${{ matrix.output }}
-          retention-days: 30
-          compression-level: 0
-
   # ── GitHub Release ────────────────────────────────────────────────────────────
   release:
     name: Publish Release
-    needs: [windows, macos, linux, android, ios, server]
+    needs: [windows, macos, linux, android, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -660,14 +489,6 @@ jobs:
           files: |
             dist/windows-installer/StageSync-${{ steps.version.outputs.VER }}-windows-x64-setup.exe
             dist/macos-dmg/StageSync-${{ steps.version.outputs.VER }}-macos.dmg
-            dist/linux-x86_64-packages/StageSync-${{ steps.version.outputs.VER }}-linux-x86_64.AppImage
-            dist/linux-x86_64-packages/StageSync-${{ steps.version.outputs.VER }}-linux-amd64.deb
-            dist/linux-x86_64-packages/StageSync-${{ steps.version.outputs.VER }}-linux-x86_64.rpm
             dist/linux-x86_64-packages/StageSync-${{ steps.version.outputs.VER }}-linux-x86_64.tar.gz
-            dist/stagesync-server-windows-amd64.exe/stagesync-server-windows-amd64.exe
-            dist/stagesync-server-linux-amd64/stagesync-server-linux-amd64
-            dist/stagesync-server-linux-arm64/stagesync-server-linux-arm64
-            dist/stagesync-server-darwin-amd64/stagesync-server-darwin-amd64
-            dist/stagesync-server-darwin-arm64/stagesync-server-darwin-arm64
             dist/android-apk/StageSync-${{ steps.version.outputs.VER }}-android.apk
             dist/ios-ipa/StageSync-${{ steps.version.outputs.VER }}-ios.ipa

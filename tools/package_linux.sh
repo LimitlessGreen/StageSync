@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Baut das Show-Paket für Linux: stageserver + Bedienplatz-App + alles, was der Server zur Laufzeit liest.
+#
+#   tools/package_linux.sh [--samples] [--no-app] [--out DIR]
+#
+#   --samples   Klangbibliothek (samples/lib, bigben, loco) mit einpacken (~500 MB); sonst nur index.json –
+#               die Klänge kommen dann mit tools/sync_backup.sh oder von Hand nach <Paket>/samples.
+#   --no-app    Flutter-App nicht bauen/einpacken (nur Server)
+#   --out DIR   Zielordner (Standard: dist/)
+#
+# Ergebnis: dist/stagesync-<version>-linux-<arch>.tar.gz mit einem Ordner stagesync/:
+#   bin/stageserver, app/ (Flutter-Bundle), engine/defs/{out,build.scd}, engine/bigben_model.scd, config/,
+#   scenes/kern/, shows/, ui/, samples/, tools/soundlib.py, start-show.sh, check-deps.sh, LIESMICH.txt
+# Nicht im Paket (Systempakete): scsynth (supercollider-server), VSTPlugin-Erweiterung, pw-jack/pw-link.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+SAMPLES=0 APP=1 OUT=dist
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --samples) SAMPLES=1;; --no-app) APP=0;; --out) OUT=$2; shift;;
+    *) echo "unbekannt: $1"; exit 1;;
+  esac; shift
+done
+export PATH="$HOME/.cargo/bin:$HOME/opt/flutter/bin:$PATH"
+VER=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
+ARCH=$(uname -m)
+NAME=stagesync-$VER-linux-$ARCH
+STAGE=$(mktemp -d)/stagesync
+trap 'rm -rf "$(dirname "$STAGE")"' EXIT
+mkdir -p "$STAGE"/{bin,engine/defs,scenes,samples/lib,tools}
+
+echo "== stageserver (release)"
+cargo build --release -p stageserver
+cp target/release/stageserver "$STAGE/bin/"
+
+[ -f engine/defs/out/defs.json ] || { echo "engine/defs/out fehlt – erst engine/defs/build.scd laufen lassen"; exit 1; }
+cp -r engine/defs/out engine/defs/build.scd "$STAGE/engine/defs/"
+[ -f engine/bigben_model.scd ] && cp engine/bigben_model.scd "$STAGE/engine/"
+cp -r config shows ui "$STAGE/"
+cp -r scenes/kern "$STAGE/scenes/"
+cp samples/extra.json "$STAGE/samples/" 2>/dev/null || true
+cp samples/lib/index.json "$STAGE/samples/lib/"
+cp tools/soundlib.py "$STAGE/tools/"
+if [ $SAMPLES = 1 ]; then
+  echo "== Klangbibliothek"
+  cp -r samples/lib samples/bigben samples/loco "$STAGE/samples/"
+fi
+
+if [ $APP = 1 ]; then
+  echo "== Flutter-App (Linux, release)"
+  (cd app && flutter build linux --release)
+  cp -r app/build/linux/x64/release/bundle "$STAGE/app"
+fi
+
+cat > "$STAGE/start-show.sh" <<'EOF'
+#!/usr/bin/env bash
+# Startet den Show-Server aus diesem Ordner. Daten (Shows, Abläufe, Sicherung, Mitschnitte) liegen in
+# $STAGESYNC_DATA (Standard: ~/.local/share/stagesync), damit ein neues Paket sie nicht überschreibt.
+#   ./start-show.sh            über PipeWire
+#   ./start-show.sh --jack     an laufenden JACK-Server (z. B. WING)
+#   ./start-show.sh --dummy    ohne Ton (Test)
+# Netz freigeben: PULT_HOST=0.0.0.0 PULT_PIN=1234 ./start-show.sh
+# Backup-Rechner: SHOW_ROLE=backup SHOW_PRIMARY=<IP> PULT_HOST=0.0.0.0 PULT_PIN=1234 ./start-show.sh
+cd "$(dirname "$0")"
+./check-deps.sh || exit 1
+DATA=${STAGESYNC_DATA:-$HOME/.local/share/stagesync}
+case "${1:-}" in --jack) AUDIO=jack;; --dummy) AUDIO=off;; *) AUDIO=pw;; esac
+RESTORE=""
+while true; do
+  ./bin/stageserver --root . --data "$DATA" --audio "$AUDIO" $RESTORE && break
+  echo "[start-show] Server beendet ($?) – Neustart mit letztem Zustand"; sleep 1
+  RESTORE=--restore
+done
+EOF
+cat > "$STAGE/check-deps.sh" <<'EOF'
+#!/usr/bin/env bash
+# Prüft, ob die Systemteile da sind, die nicht im Paket stecken.
+ok=1
+command -v scsynth >/dev/null || { echo "FEHLT: scsynth  →  sudo apt install supercollider-server sc3-plugins-server"; ok=0; }
+command -v pw-jack >/dev/null || echo "Hinweis: pw-jack fehlt (nur für --jack/--dummy egal)  →  sudo apt install pipewire-jack"
+[ -d "$HOME/.local/share/SuperCollider/Extensions/VSTPlugin" ] || [ -d /usr/share/SuperCollider/Extensions/VSTPlugin ] \
+  || echo "Hinweis: VSTPlugin fehlt – VST3-Effekte aus  →  tools/install_vstplugin.sh im Quell-Repo"
+[ -f samples/lib/index.json ] && n=$(find samples/lib -name '*.wav' -o -name '*.flac' 2>/dev/null | wc -l) && [ "$n" -gt 0 ] \
+  || echo "Hinweis: keine Klänge in samples/lib – mit tools/sync_backup.sh vom Arbeitsrechner holen"
+[ $ok = 1 ]
+EOF
+chmod +x "$STAGE"/start-show.sh "$STAGE"/check-deps.sh
+cat > "$STAGE/LIESMICH.txt" <<EOF
+StageSync $VER – Show-Paket für Linux ($ARCH)
+
+1. Systemteile: ./check-deps.sh  (scsynth ist Pflicht, VSTPlugin und pw-jack je nach Einsatz)
+2. Server:      ./start-show.sh   → Browser-Pult http://localhost:8080
+3. Bedienplatz: app/theatre_companion_app  (oder die Handy-App, Server per Adresse/QR)
+Daten liegen in ~/.local/share/stagesync (STAGESYNC_DATA), nicht im Paket.
+EOF
+
+mkdir -p "$OUT"
+tar -C "$(dirname "$STAGE")" -czf "$OUT/$NAME.tar.gz" stagesync
+ls -lh "$OUT/$NAME.tar.gz"
