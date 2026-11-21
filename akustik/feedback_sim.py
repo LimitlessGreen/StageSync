@@ -111,7 +111,97 @@ def lpc(x, ordnung=16):
     return np.r_[1.0, -solve_toeplitz(r[:-1], r[1:])]
 
 
-def schleife(hs, s, K_db, fs, afc=None, N=1024, mu=0.005, D=96, B=96, einlauf=3.0, cue=None, A=0.999, weiss=True):
+class Kerben:
+    """Pfeifdetektor + Kerbfilter im Mikroweg (Sicherheitsnetz hinter dem Auslöscher).
+
+    Erkennung je Block auf dem Lautsprechersignal (Fenster `fen`): Spitze >= `papr` dB über dem Median,
+    ohne Obertöne wie bei Stimme (PHPR: bei 2f und 3f mindestens `phpr` dB weniger) und `halten` Sekunden
+    lang an derselben Stelle, oberhalb `f_min` (darunter Grundton, Brummen, Wind). Dann eine Kerbe dort (Güte `q`), erst -6 dB, bei erneutem Pfeifen je 3 dB tiefer
+    bis `tiefe_max`; höchstens `anzahl` Kerben, die älteste weicht."""
+
+    def __init__(self, fs, B, fen=2048, papr=15.0, phpr=10.0, halten=0.3, q=30.0, tiefe_max=-18.0, anzahl=8, f_min=150.0):
+        self.k_min = int(f_min * fen / fs)
+        self.fs, self.fen, self.papr, self.phpr, self.q = fs, fen, papr, phpr, q
+        self.tiefe_max, self.anzahl = tiefe_max, anzahl
+        self.blöcke = max(int(halten * fs / B), 1)
+        self.zähler = {}  # Bin -> Blöcke in Folge
+        self.liste = []  # [frequenz, tiefe_db, b, a, zustand]
+        self.fenster = np.hanning(fen)
+        self.protokoll = []  # (zeit, frequenz, tiefe)
+
+    def _biquad(self, f, tiefe_db):
+        # Glockenfilter (RBJ-Peaking) mit negativer Verstärkung: endliche Tiefe statt vollständiger Kerbe
+        A = 10 ** (tiefe_db / 40)
+        w = 2 * np.pi * f / self.fs
+        al = np.sin(w) / (2 * self.q)
+        b = np.array([1 + al * A, -2 * np.cos(w), 1 - al * A])
+        a = np.array([1 + al / A, -2 * np.cos(w), 1 - al / A])
+        return b / a[0], a / a[0]
+
+    def filtern(self, blk):
+        for k in self.liste:
+            blk, k[4] = lfilter(k[2], k[3], blk, zi=k[4])
+        return blk
+
+    def prüfen(self, x_hist, zeit):
+        if len(x_hist) < self.fen:
+            return
+        X = np.abs(np.fft.rfft(x_hist[-self.fen:] * self.fenster)) ** 2 + 1e-20
+        db = 10 * np.log10(X)
+        k = int(np.argmax(db[self.k_min :])) + self.k_min
+        frei = db[k] - np.median(db) >= self.papr
+        for h in (2, 3):
+            if h * k < len(db) - 1 and db[h * k - 1 : h * k + 2].max() > db[k] - self.phpr:
+                frei = False
+        if not frei:
+            self.zähler.clear()
+            return
+        # benachbarte Bins zählen gemeinsam (Frequenz wandert leicht)
+        alt = next((b for b in self.zähler if abs(b - k) <= 1), None)
+        n = self.zähler.pop(alt, 0) + 1 if alt is not None else 1
+        self.zähler = {k: n}
+        if n < self.blöcke:
+            return
+        self.zähler.clear()
+        f = k * self.fs / self.fen
+        breite = f / self.q
+        vorh = next((e for e in self.liste if abs(e[0] - f) < breite), None)
+        if vorh is not None:
+            vorh[1] = max(vorh[1] - 3.0, self.tiefe_max)
+            vorh[2], vorh[3] = self._biquad(vorh[0], vorh[1])
+        else:
+            if len(self.liste) >= self.anzahl:
+                self.liste.pop(0)
+            b, a = self._biquad(f, -6.0)
+            vorh = [f, -6.0, b, a, np.zeros(2)]
+            self.liste.append(vorh)
+        self.protokoll.append((round(zeit, 2), round(f), vorh[1]))
+
+
+class Schieber:
+    """Frequenzschieber im Mikroweg (um `hz` nach oben): Hilbert-FIR + komplexe Mischung, blockweise mit Zustand.
+    Bricht die Korrelation zwischen Stimme und Rückweg und verschiebt Resonanzen bei jedem Umlauf."""
+
+    def __init__(self, fs, hz, taps=127):
+        from scipy.signal import firwin2
+        self.w = 2 * np.pi * hz / fs
+        n = np.arange(taps) - (taps - 1) // 2
+        h = np.where(n % 2, 2 / (np.pi * np.where(n == 0, 1, n)), 0.0) * np.hamming(taps)  # Hilbert-FIR
+        self.h, self.verz = h, (taps - 1) // 2
+        self.puffer = np.zeros(taps - 1)
+        self.t = 0
+
+    def __call__(self, blk):
+        x = np.r_[self.puffer, blk]
+        q = np.convolve(x, self.h, "valid")
+        i = x[len(x) - len(blk) - self.verz : len(x) - self.verz]
+        self.puffer = x[-len(self.puffer) :]
+        ph = self.w * (self.t + np.arange(len(blk)))
+        self.t += len(blk)
+        return i * np.cos(ph) - q * np.sin(ph)
+
+
+def schleife(hs, s, K_db, fs, afc=None, N=1024, mu=0.005, D=96, B=96, einlauf=3.0, cue=None, A=0.999, weiss=True, A_hoch=None, kerben=None, lowcut=None, schieben=None):
     """Geschlossene Schleife blockweise. hs: Gesamtpfade entlang des Wegs, s: Sprache am Mikro.
 
     afc: None | "nlms" | "pem" (vorgeweißt mit Sprachmodell) | "kalman" (Frequenzbereich, Schrittweite
@@ -130,11 +220,32 @@ def schleife(hs, s, K_db, fs, afc=None, N=1024, mu=0.005, D=96, B=96, einlauf=3.
     P = np.full((Pn, M // 2 + 1), 1e-3)  # Unsicherheit des Pfads
     Ps = np.full(M // 2 + 1, 1e-6)  # Leistung von allem, was nicht Rückweg ist (Sprache)
     kante = int(einlauf * fs)
+    if kerben is True:
+        kerben = Kerben(fs, B)
+    elif isinstance(kerben, dict):
+        kerben = Kerben(fs, B, **kerben)
+    schleife.kerben = kerben  # zum Nachsehen nach dem Lauf
+    # Low-Cut im Kanalzug (Headset am Pult typisch 80–120 Hz, 2. Ordnung); None = keiner (wie die Reihe vom 13.11.)
+    schieber = Schieber(fs, schieben) if schieben else None
+    if lowcut:
+        from scipy.signal import butter
+        lc_b, lc_a = butter(2, lowcut, "highpass", fs=fs)
+        lc_z = np.zeros(2)
+    # Beständigkeit je Frequenz: geht der Darsteller, dreht sich die Phase oben schneller als unten.
+    # 1 - A wächst mit f² von A (0 Hz) bis A_hoch (fs/2); A_hoch=None = überall gleich (alte Fassung)
+    Af = A if A_hoch is None else 1 - ((1 - A) + ((1 - A_hoch) - (1 - A)) * np.linspace(0, 1, M // 2 + 1) ** 2)
     for n0 in range(0, T - B, B):
         # Verstärkung und Rückweg für diesen Block (x hängt nur von e bis n0-1 ab, weil D >= B)
         k_db = K_db - 6 * np.clip(1 - (n0 - kante) / fs, 0, 1)
         blk = slice(n0, n0 + B)
         alt = e[max(n0 - D, 0) : n0 + B - D]
+        if lowcut and len(alt):
+            alt, lc_z = lfilter(lc_b, lc_a, alt, zi=lc_z)
+        if schieber is not None and len(alt):
+            alt = schieber(alt)
+        if kerben is not None and len(alt):
+            kerben.prüfen(x[max(n0 - kerben.fen, 0) : n0], n0 / fs)
+            alt = kerben.filtern(alt)
         x[n0 + B - len(alt) : n0 + B] = 10 ** (k_db / 20) * alt
         if cue is not None:
             x[blk] += cue[blk]
@@ -162,10 +273,10 @@ def schleife(hs, s, K_db, fs, afc=None, N=1024, mu=0.005, D=96, B=96, einlauf=3.
             Ps = 0.9 * Ps + 0.1 * E2 if n0 else np.full_like(Ps, E2.mean() + 1e-6)
             Ps = np.maximum(Ps, 1e-3 * Ps.mean())  # keine Frequenz gilt je als völlig störungsfrei
             gew = P / ((P * X2).sum(0) + Ps + 1e-12)
-            w = np.fft.irfft(A * (W + gew * np.conj(X) * E))
+            w = np.fft.irfft(Af * (W + gew * np.conj(X) * E))
             w[:, Lp:] = 0
             W = np.fft.rfft(w)
-            P = A * A * (1 - gew * X2) * P + (1 - A * A) * (np.abs(W) ** 2 + 1e-6)
+            P = Af * Af * (1 - gew * X2) * P + (1 - Af * Af) * (np.abs(W) ** 2 + 1e-6)
             hd = w[:, :Lp].ravel()
             m = min(len(hd), nh)
             fehl.append(10 * np.log10(np.sum((h[:m] - hd[:m]) ** 2) / np.sum(h**2) + 1e-12))
@@ -190,13 +301,16 @@ def schleife(hs, s, K_db, fs, afc=None, N=1024, mu=0.005, D=96, B=96, einlauf=3.
 
 
 def hoechste(hs, s, start_db, fs, **kw):
-    """Höchste Verstärkung in 1-dB-Schritten, bei der die Schleife ruhig bleibt."""
+    """Höchste Verstärkung in 1-dB-Schritten, bei der die Schleife ruhig bleibt.
+    Mit Kerben steht danach in hoechste.kerben das Protokoll des letzten stabilen Laufs."""
     letzte, fehl = None, []
+    hoechste.kerben = []
     for k in np.arange(start_db, start_db + 40, 1.0):
         ok, _, f = schleife(hs, s, k, fs, **kw)
         if not ok:
             break
         letzte, fehl = k, f
+        hoechste.kerben = schleife.kerben.protokoll if schleife.kerben else []
     return letzte, (np.mean(fehl[-len(fehl) // 4 :]) if fehl else None)
 
 
