@@ -59,17 +59,27 @@ cat > "$STAGE/start-show.sh" <<'EOF'
 # $STAGESYNC_DATA (Standard: ~/.local/share/stagesync), damit ein neues Paket sie nicht überschreibt.
 #   ./start-show.sh            über PipeWire
 #   ./start-show.sh --jack     an laufenden JACK-Server (z. B. WING)
-#   ./start-show.sh --dummy    ohne Ton (Test)
-# Netz freigeben: PULT_HOST=0.0.0.0 PULT_PIN=1234 ./start-show.sh
+#   ./start-show.sh --dummy    ohne Ton (Test): JACK mit Dummy-Treiber
+# Weitere Angaben gehen an den Server, z. B. ./start-show.sh --port 9000 --scene hafen  (alle: bin/stageserver --help)
+# Netz freigeben: ./start-show.sh --host 0.0.0.0 --pin 1234  (oder PULT_HOST/PULT_PIN)
 # Backup-Rechner: SHOW_ROLE=backup SHOW_PRIMARY=<IP> PULT_HOST=0.0.0.0 PULT_PIN=1234 ./start-show.sh
 cd "$(dirname "$0")"
 ./check-deps.sh || exit 1
 DATA=${STAGESYNC_DATA:-$HOME/.local/share/stagesync}
-case "${1:-}" in --jack) AUDIO=jack;; --dummy) AUDIO=off;; *) AUDIO=pw;; esac
+AUDIO=pw
+case "${1:-}" in
+  --jack) AUDIO=jack; shift;;
+  --dummy) AUDIO=jack; shift
+    pgrep -x jackd >/dev/null || { jackd -d dummy -r 48000 -p 256 >/tmp/stagesync_jack.log 2>&1 & sleep 1.5; };;
+esac
+./bin/stageserver --help >/dev/null  # Programm lauffähig?
 RESTORE=""
 while true; do
-  ./bin/stageserver --root . --data "$DATA" --audio "$AUDIO" $RESTORE && break
-  echo "[start-show] Server beendet ($?) – Neustart mit letztem Zustand"; sleep 1
+  ./bin/stageserver --root . --data "$DATA" --audio "$AUDIO" $RESTORE "$@"; rc=$?
+  [ $rc = 0 ] && break
+  # falsche Angaben (2) nicht endlos wiederholen
+  [ $rc = 2 ] && exit 2
+  echo "[start-show] Server beendet ($rc) – Neustart mit letztem Zustand"; sleep 1
   RESTORE=--restore
 done
 EOF
@@ -85,13 +95,15 @@ command -v pw-jack >/dev/null || echo "Hinweis: pw-jack fehlt (nur für --jack/-
   || echo "Hinweis: keine Klänge in samples/lib – mit tools/sync_backup.sh vom Arbeitsrechner holen"
 [ $ok = 1 ]
 EOF
-chmod +x "$STAGE"/start-show.sh "$STAGE"/check-deps.sh
+cp tools/start_app.sh "$STAGE/start-app.sh"
+chmod +x "$STAGE"/start-show.sh "$STAGE"/check-deps.sh "$STAGE"/start-app.sh
 cat > "$STAGE/LIESMICH.txt" <<EOF
 StageSync $VER – Show-Paket für Linux ($ARCH)
 
 1. Systemteile: ./check-deps.sh  (scsynth ist Pflicht, VSTPlugin und pw-jack je nach Einsatz)
 2. Server:      ./start-show.sh   → Browser-Pult http://localhost:8080
-3. Bedienplatz: app/theatre_companion_app  (oder die Handy-App, Server per Adresse/QR)
+3. Bedienplatz: ./start-app.sh  (nimmt bei NVIDIA-Treiber Mesa, sonst zeichnet das Fenster verschoben;
+                oder die Handy-App, Server per Adresse/QR)
 Daten liegen in ~/.local/share/stagesync (STAGESYNC_DATA), nicht im Paket.
 EOF
 

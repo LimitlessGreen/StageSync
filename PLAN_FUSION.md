@@ -692,3 +692,17 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     Ziehen, nach Neustart alles wieder da, einzeln/zusammen.
   - Nicht geprüft: Touch am Handy (Griffe mit dem Finger, langes Drücken auf Marker), Hören der Bézier-Übergänge.
   - **Als Nächstes**: der Probelauf aus 4f (PA-Hörtest aus dem Paket, Handy-Touch, Workflow auf GitHub).
+- 2026-11-21: **Start unter Linux nachgebessert** (Nutzer-Test am Arbeitsplatz):
+  - `stageserver` hatte keine Hilfe und überging unbekannte Optionen still (`--port` wirkte nicht, Ports nur über
+    Umgebung). Jetzt `parse_args`: `--help`/`-h`, `--version`, `--port`, `--ws-port`, `--host`, `--pin` (Umgebung
+    bleibt Vorgabe, Option geht vor), `--opt=wert`; unbekannte Option, fehlender Wert, ungültiger Port oder
+    unbekannte Audio-Art → Meldung und Ende mit 2. Test `cli_tests`.
+  - `start-show.sh` gab bei `--dummy` `--audio off` weiter (gab es nie; scsynth lief dann direkt) – jetzt JACK mit
+    Dummy-Treiber wie im alten `start.sh`; weitere Angaben gehen an den Server; Ende mit 2 startet nicht neu.
+  - App mit NVIDIA-Treiber (RTX 2060 SUPER, 595.99): Bild verschoben nach unten links, auch mit `GDK_BACKEND=x11`
+    und ohne Impeller; über Mesa (`__GLX_VENDOR_LIBRARY_NAME=mesa`, `__EGL_VENDOR_LIBRARY_FILENAMES=…50_mesa.json`)
+    richtig (vom Nutzer bestätigt). `tools/start_app.sh` (im Paket `start-app.sh`) nimmt Mesa, wenn
+    `/proc/driver/nvidia/version` da ist; `STAGESYNC_GL=mesa|system` erzwingt.
+  - Geprüft: Paket (`--no-app`) in leerem Ordner: `--prot` endet sofort mit 2; `--port 18090 --ws-port 18795 --scene
+    hafen` → `/cfg` meldet die Ports; Auswahl Mesa/System im App-Starter trocken geprüft.
+  - Offen: Ursache bei NVIDIA (Flutter-Engine/GTK) eingrenzen, damit die App auch mit Hardware-Grafik läuft.
