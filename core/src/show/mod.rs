@@ -436,13 +436,13 @@ impl Runner {
     // ------------------------------------------------------------ Befehle
     /// Befehl von Bedienplatz, Fernsteuerung oder Hauptrechner (`mirrored`).
     /// /show/go · fire id · stop [id [fade]] · panic [fade] · playhead id · next · prev · op json · undo · redo
-    /// golist Liste · list Liste · load id s · devamp id [ganze Datei] · track id ±1 · reset [id] · key Taste [1|0]
+    /// golist Liste · cuelist Liste · load id s · devamp id [ganze Datei] · track id ±1 · reset [id] · key Taste [1|0]
     pub fn command(&mut self, addr: &str, args: &[Val], mirrored: bool, now: f64) {
         self.tick(now);
         self.clock = now;
         const TRANSPORT: [&str; 16] = [
             "/show/go", "/show/fire", "/show/stop", "/show/panic", "/show/playhead", "/show/next", "/show/prev", "/show/pause",
-            "/show/lock", "/show/golist", "/show/list", "/show/load", "/show/seek", "/show/devamp", "/show/track", "/show/reset",
+            "/show/lock", "/show/golist", "/show/cuelist", "/show/load", "/show/seek", "/show/devamp", "/show/track", "/show/reset",
         ];
         if addr == "/show/key" {
             let key = match args.first() {
@@ -513,7 +513,7 @@ impl Runner {
                 }
                 "/show/pause" => self.pause(&a0, now),
                 "/show/golist" => self.go_in(&a0, now),
-                "/show/list" => self.show_list(&a0),
+                "/show/cuelist" => self.show_list(&a0),
                 "/show/load" | "/show/seek" => self.load(&a0, num(args.get(1)).unwrap_or(0.0), now),
                 "/show/devamp" => {
                     self.devamp(&a0, num(args.get(1)).unwrap_or(0.0) > 0.0, now);

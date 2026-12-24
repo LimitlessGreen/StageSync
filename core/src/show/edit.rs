@@ -14,6 +14,7 @@ impl Runner {
             Ok(true) => {
                 self.push_undo(before);
                 self.changed();
+                self.live(now);
                 Ok(())
             }
             Ok(false) => Ok(()),

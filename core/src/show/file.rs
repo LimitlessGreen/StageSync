@@ -123,6 +123,16 @@ impl Runner {
         }
     }
 
+    /// Eben gestartete Dateien klingen erst `by` Sekunden später (der Klang musste noch geladen werden)
+    pub fn late(&mut self, by: f64, now: f64) {
+        for a in self.active.iter_mut().filter(|a| a.player.as_ref().is_some_and(|p| p.n == 0 && now - p.seg_start() < 0.02)) {
+            a.t0 += by;
+            let p = a.player.as_mut().unwrap();
+            p.shift(by);
+            a.due = a.hold.is_none().then(|| p.due());
+        }
+    }
+
     /// Rückmeldung der Engine: Sprung Nummer `n` des Objekts war zur Zeit `at`
     pub fn on_seg(&mut self, obj: &str, n: i64, at: f64) {
         let Some(a) = self.active.iter_mut().find(|a| a.hold.is_none() && Self::obj_of(&a.id) == obj) else { return };
@@ -133,6 +143,68 @@ impl Runner {
                 a.due = Some(p.due());
             }
         }
+    }
+
+    /// Änderungen an laufenden Cues sofort hörbar machen
+    pub(super) fn live(&mut self, now: f64) {
+        let edits: Vec<(String, Cue, Cue)> = self
+            .active
+            .iter()
+            .filter_map(|a| Some((a.id.clone(), a.cue.clone(), self.cue(&a.id).filter(|c| **c != a.cue)?.clone())))
+            .collect();
+        for (id, old, new) in edits {
+            let diff = |keys: &[&str]| keys.iter().any(|k| old.get(*k) != new.get(*k));
+            let a = self.active.iter_mut().find(|a| a.id == id).unwrap();
+            a.cue = new.clone();
+            if !a.started || s(&new, "type") != "audio" || diff(&["src"]) {
+                continue; // anderer Klang: gilt ab dem nächsten Auslösen
+            }
+            let obj = Self::obj_of(&id);
+            if diff(&["gain"]) {
+                self.eng(format!("/obj/{obj}/gain"), vec![Val::F(f(&new, "gain")), Val::F(0.1)]);
+            }
+            if diff(&["x", "y"]) {
+                self.eng(format!("/obj/{obj}/pos"), vec![Val::F(f(&new, "x")), Val::F(f(&new, "y"))]);
+            }
+            if diff(&["width"]) {
+                self.eng(format!("/obj/{obj}/width"), vec![Val::F(f(&new, "width"))]);
+            }
+            if diff(&["route", "levels"]) {
+                let direct = s(&new, "route") == "direct";
+                let l = if direct { new.get("levels").cloned().unwrap_or(json!({})) } else { Value::Null };
+                self.eng(format!("/obj/{obj}/levels"), vec![Val::S(l.to_string())]);
+            }
+            if diff(&["start", "end", "slices", "loops", "rate", "keep", "env"]) {
+                self.recut(&id, &new, now);
+            }
+        }
+    }
+
+    /// Schnitt, Schleifen, Tempo oder Kurve geändert: an derselben Stelle mit den neuen Angaben weiterspielen
+    fn recut(&mut self, id: &str, c: &Cue, now: f64) {
+        let Some(a) = self.active.iter().find(|a| a.id == id) else { return };
+        let Some(p) = &a.player else { return };
+        let at = a.hold.map(|h| h.0).unwrap_or(now);
+        let Ok((segs, env, rate, src, scale)) = self.file_parts(c) else { return };
+        let pos = p.pos(at) * a.scale / scale;
+        // die Stelle ist weggeschnitten: was läuft, spielt so zu Ende
+        let Some(i) = segs.iter().position(|g| g.0 <= pos && pos < g.1) else { return };
+        let left = if segs[i].2 < 0 { -1 } else { segs[i].2 - 1 };
+        let outer = match x(c, "loops") as i64 {
+            n if n <= 0 => -1,
+            n => n - 1,
+        };
+        let Some(p) = Player::resume(segs, rate, env, (i, left, outer, pos), 0.0, at) else { return };
+        self.emit_play(c, &p, &src, Some(0.01), now);
+        let a = self.active.iter_mut().find(|a| a.id == id).unwrap();
+        a.dur = p.remaining(at).map(|r| at - a.t0 + r).unwrap_or(-1.0);
+        a.due = a.hold.is_none().then(|| p.due());
+        a.player = Some(p);
+        a.scale = scale;
+        if a.hold.is_some() {
+            self.eng(format!("/obj/{}/pause", Self::obj_of(id)), vec![Val::I(1)]);
+        }
+        self.state_dirty = true;
     }
 
     /// In einem laufenden Cue an eine andere Stelle springen (s ab Beginn, negativ vom Ende)

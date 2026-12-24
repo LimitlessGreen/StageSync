@@ -20,10 +20,11 @@
 //!   /quit                beenden
 //! Daten des Wirts unter `<data>` (Vorgabe `<root>/kerndata`): state/autosave.json, state/fx/, state/plugins.ini,
 //! state/session.json (offene Show, Zeiger, Sperre), seq/<name>.json, shows/<name>.json (frühere Stände in
-//! shows/.verlauf/), logs/<Tag>.log, rec/. Endet scsynth, startet der Wirt es neu und spielt die Sicherung ein.
+//! shows/.verlauf/), media/ (Audio-Dateien der Cues, siehe `media.rs`), logs/<Tag>.log, rec/. Endet scsynth, startet der Wirt es neu und spielt die Sicherung ein.
 //! Beim Start öffnet er die Show, die zuletzt offen war.
 
 mod find;
+mod media;
 mod mirror;
 mod net;
 mod psn;
@@ -32,18 +33,19 @@ mod showio;
 mod ui;
 mod wire;
 
-use chrono::{Local, Timelike};
+use chrono::{Datelike, Local, Timelike};
+use media::Media;
 use mirror::MEv;
 use record::{Journal, Session};
 use showio::{Act, Ev, ShowIo};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use net::{msg, In, Net, NetCfg};
 use serde_json::{json, Value};
-use stagecore::desk::{Desk, HostJob};
+use stagecore::desk::{self, Desk, HostJob};
 use stagecore::osc::{self, Arg};
 use stagecore::show::{Out, Val};
 use stagecore::stage::{Config, Layout, Stage};
@@ -350,11 +352,21 @@ impl Engine {
         out
     }
 
+    /// Marke setzen: `/synced` mit dieser Nummer kommt, wenn alles bisher Geschickte erledigt ist
+    fn mark(&mut self) -> i32 {
+        self.sync_id += 1;
+        self.send(&osc::msg("/sync", &[Arg::I(self.sync_id)]));
+        self.sync_id
+    }
+
     /// warten, bis die Engine alles bisher Geschickte erledigt hat (Klänge laden, Definitionen lesen)
     fn sync(&mut self, max: Duration) -> bool {
-        self.sync_id += 1;
-        let id = self.sync_id as i64;
-        self.send(&osc::msg("/sync", &[Arg::I(self.sync_id)]));
+        let id = self.mark();
+        self.wait(id, max)
+    }
+
+    fn wait(&mut self, id: i32, max: Duration) -> bool {
+        let id = id as i64;
         let t0 = Instant::now();
         while t0.elapsed() < max {
             let got = self.replies();
@@ -435,6 +447,18 @@ struct Host {
     t_check: f64,
     /// letzter gemeldeter Schreibfehler
     write_err: String,
+    media: Media,
+    /// zuletzt übernommener Stand der Audio-Dateien
+    media_rev: u64,
+    /// Puffer, die scsynth gerade lädt: (Nummer des `/sync` danach, Puffer)
+    loading: Vec<(i32, i32)>,
+    t_loading: f64,
+    /// Backup: Audio-Dateien werden gerade geholt
+    fetching: Arc<Mutex<()>>,
+    /// Backup: laufende Dateien des Hauptrechners, sobald sie hier bereitliegen (Stand, Zeit)
+    join: Option<(Vec<stagecore::show::Saved>, f64)>,
+    t_clock: i64,
+    t_play: f64,
 }
 
 enum Next {
@@ -508,7 +532,8 @@ impl Host {
                 }
             }
         }
-        let net = Net::start(NetCfg { root: opt.root.clone(), host: opt.host.clone(), http_port: opt.http_port,
+        let media = Media::open(&opt.data);
+        let net = Net::start(NetCfg { media: media.files(), root: opt.root.clone(), host: opt.host.clone(), http_port: opt.http_port,
                                       ws_port: opt.ws_port, pin: opt.pin.clone() })?;
         if opt.host != "127.0.0.1" && env::var("SC80_MDNS").map(|v| v != "0").unwrap_or(true) {
             match find::announce(opt.http_port, opt.ws_port, !opt.pin.is_empty(), opt.backup) {
@@ -573,12 +598,19 @@ impl Host {
                               t_state: 0.0, t_slow: 0.0, t_show: 0.0, io, io_cfg: String::new(), t_scan: 0.0,
                               mirrors: HashMap::new(), t_hb: 0.0, standby, mirror_tx, mirror_rx, primary_url,
                               journal, session: Session::default(), t_version: f64::NEG_INFINITY, t_check: 0.0,
-                              write_err: String::new() };
+                              write_err: String::new(), media, media_rev: 0, loading: Vec::new(), t_loading: 0.0,
+                              fetching: Arc::new(Mutex::new(())), join: None, t_clock: -1, t_play: 0.0 };
         h.desk.runner.go_lock = GO_LOCK;
         h.show_log("info", &format!("Server gestartet (Version {})", env!("CARGO_PKG_VERSION")));
         let full = h.opt.restore;
+        let session = h.opt.data.join("state/session.json");
+        let (age, was) = (record::session_age(&session), Session::read(&session));
+        h.take_media(0.0);
         h.open_last(full);
         h.start_engine(full)?;
+        if let (true, Some(age), Some((s, true))) = (full, age, was) {
+            h.resume_files(&s, age);
+        }
         h.configure_io();
         if h.standby.load(Ordering::Relaxed) {
             h.desk.runner.standby = true;
@@ -615,6 +647,64 @@ impl Host {
                                        if restore { "" } else { "; laufende Klänge wurden nicht fortgesetzt" }));
     }
 
+    /// Nach einem Absturz mit `--restore`: Audio-Dateien dort fortsetzen, wo sie jetzt wären
+    fn resume_files(&mut self, s: &Session, age: f64) {
+        if s.show != self.show_name() || s.playing.is_empty() {
+            return;
+        }
+        self.load_now();
+        let now = self.now();
+        let n = s.playing.iter().filter(|p| self.desk.with_runner(now, |r| r.resume_file(p, age + now, now))).count();
+        if n > 0 {
+            self.show_log("info", &format!("{n} laufende Audio-Datei(en) fortgesetzt"));
+        }
+    }
+
+    /// Audio-Dateien an den Kern melden, wenn sich im Ordner etwas getan hat
+    fn take_media(&mut self, now: f64) {
+        let rev = self.media.rev();
+        if rev == self.media_rev {
+            return;
+        }
+        self.media_rev = rev;
+        let ready: Vec<desk::Media> = self.media.items().iter().filter(|(_, i)| !i.file.is_empty())
+            .map(|(k, i)| desk::Media { name: k.clone(), path: self.media.ready(i), stereo: i.channels > 1, seconds: i.seconds }).collect();
+        self.desk.set_media(&ready, now);
+        self.desk.preload();
+        self.t_check = 0.0;
+        self.t_loading = 0.0;
+        self.want_media();
+        self.to_mirrors("/mirror/media", vec![json!(self.media_sizes())]);
+    }
+
+    /// Fassungen mit gleicher Tonhöhe bestellen, die die Show braucht
+    fn want_media(&self) {
+        for (n, r) in self.desk.runner.wanted() {
+            self.media.stretch(&n, r);
+        }
+    }
+
+    /// Ladeaufträge an scsynth geben, ohne auf sie zu warten
+    fn send_loads(&mut self) {
+        for l in self.desk.take_loads() {
+            // absolute Pfade (Audio-Dateien) ersetzen den Ordner der Klangbibliothek
+            let p = abs(&self.opt.root.join("samples/lib").join(&l.file));
+            self.engine.send(&osc::msg("/b_allocReadChannel",
+                                       &[Arg::I(l.buf), Arg::S(&p), Arg::I(0), Arg::I(0), Arg::I(l.channel)]));
+            let id = self.engine.mark();
+            self.loading.push((id, l.buf));
+        }
+    }
+
+    /// alles laden und darauf warten (Neustart)
+    fn load_now(&mut self) {
+        self.send_loads();
+        if !self.loading.is_empty() && !self.engine.sync(Duration::from_secs(120)) {
+            self.show_log("warn", "Klänge laden dauert zu lange");
+        }
+        self.loading.clear();
+    }
+
     /// Klangdefinitionen laden, Engine-Struktur aufbauen, Sicherung einspielen
     fn start_engine(&mut self, restore_full: bool) -> Result<(), String> {
         self.engine.send(&osc::msg("/d_loadDir", &[Arg::S(&abs(&self.opt.root.join("engine/defs/out")))]));
@@ -648,8 +738,11 @@ impl Host {
         let (stage, has_vst) = Self::new_stage(&self.opt, &self.defs, &self.plugin_file, now)?;
         self.desk.stage = stage;
         self.has_vst = has_vst;
+        self.loading.clear();
+        self.media_rev = 0;
+        self.take_media(now);
+        self.load_now(); // erst laden, dann weiterspielen – sonst hinkt der Ton der Liste hinterher
         self.start_engine(true)?;
-        self.desk.preload();
         self.show_log("info", "Ton-Engine läuft wieder");
         self.desk.stage.graph.dirty = true;
         self.desk.stage.fx_dirty = true;
@@ -751,6 +844,15 @@ impl Host {
                         let (c, args) = (text(&a, 0), mirror::json_val(&text(&a, 1)));
                         self.desk.command(&c, &args, now);
                     }
+                    "/mirror/media" => {
+                        let list: Vec<(String, u64)> = serde_json::from_str::<Value>(&text(&a, 0)).ok().and_then(|v| v.as_array().cloned())
+                            .unwrap_or_default().iter().filter_map(|f| Some((f[0].as_str()?.to_string(), f[1].as_u64()?))).collect();
+                        mirror::sync_media(self.primary_url.clone(), self.opt.pin.clone(), list, self.media.files(), self.fetching.clone());
+                    }
+                    "/mirror/play" => {
+                        let v = serde_json::from_str(&text(&a, 0)).unwrap_or(Value::Null);
+                        self.join = Some((record::playing(&v), now));
+                    }
                     "/mirror/hb" => {
                         let ph = text(&a, 0);
                         let r = &mut self.desk.runner;
@@ -773,6 +875,24 @@ impl Host {
         v["locked"] = json!(self.desk.runner.locked);
         v["t"] = json!((now * 10.0).round() / 10.0);
         v.to_string()
+    }
+
+    /// Originale für den Backup-Rechner: [[Name, Größe], …]
+    fn media_sizes(&self) -> String {
+        let v: Vec<Value> = self.media.items().iter().filter(|(_, i)| i.rate.is_none())
+            .filter_map(|(k, i)| Some(json!([k, u64::from_str_radix(i.stamp.split_once('-')?.0, 16).ok()?]))).collect();
+        Value::Array(v).to_string()
+    }
+
+    /// Audio-Dateien für die Bedienplätze: Name, Länge, Kanäle, Lautheit, Stand
+    fn publish_media(&mut self) {
+        let busy = |s: &Self, k: &str| s.desk.stage.file_bufs(k).is_some_and(|(l, r)| s.loading.iter().any(|b| b.1 == l || b.1 == r));
+        let list: Vec<Value> = self.media.items().iter().filter(|(_, i)| i.rate.is_none()).map(|(k, i)| {
+            let state = if !i.err.is_empty() { "err" } else if i.file.is_empty() { "work" } else if busy(self, k) { "load" } else { "ok" };
+            json!({"name": k, "sec": (i.seconds * 1000.0).round() / 1000.0, "ch": i.source, "lufs": i.lufs, "state": state, "err": i.err,
+                   "stamp": i.stamp})
+        }).collect();
+        self.publish("/show/media", msg("/show/media", vec![json!(Value::Array(list).to_string())]));
     }
 
     fn peers(&self) -> Vec<String> {
@@ -798,6 +918,8 @@ impl Host {
                 let state = self.desk.stage.autosave_data(now).to_string();
                 self.net.send_to(id, msg("/mirror/doc", vec![json!(self.desk.runner.doc_json())]));
                 self.net.send_to(id, msg("/mirror/state", vec![json!(state)]));
+                self.net.send_to(id, msg("/mirror/media", vec![json!(self.media_sizes())]));
+                self.net.send_to(id, msg("/mirror/play", vec![json!(json!(self.desk.runner.playing(now)).to_string())]));
                 let lock = mirror::val_json(&[Val::I(self.desk.runner.locked as i64)]);
                 self.net.send_to(id, msg("/mirror/cmd", vec![json!("/show/lock"), json!(lock)]));
                 return;
@@ -936,6 +1058,10 @@ impl Host {
             self.publish_setup();
             self.engine.send(&osc::msg("/status", &[]));
         }
+        if now >= self.t_loading {
+            self.t_loading = now + 0.5;
+            self.publish_media();
+        }
         if now >= self.t_check {
             self.t_check = now + 5.0;
             self.publish_check();
@@ -988,8 +1114,13 @@ impl Host {
 
     fn save_session(&mut self, clean: bool) {
         let r = &self.desk.runner;
-        let s = Session { show: self.show_name(), playhead: r.playhead.clone(), locked: r.locked };
-        if clean || s != self.session {
+        let s = Session { show: self.show_name(), playhead: r.playhead.clone(), locked: r.locked, playing: r.playing(self.now()) };
+        // laufende Dateien ändern sich ständig: alle 2 s genügt, der Rest rechnet sich aus der Uhrzeit
+        let same = Session { playing: self.session.playing.clone(), ..s.clone() } == self.session
+            && s.playing.len() == self.session.playing.len();
+        let due = !s.playing.is_empty() && self.now() - self.t_play >= 2.0;
+        if clean || !same || due {
+            self.t_play = self.now();
             self.write("state/session.json", &s.json(clean));
             self.session = s;
         }
@@ -1048,6 +1179,21 @@ impl Host {
             }
         }
         Ok(())
+    }
+
+    /// Backup, der in eine laufende Vorstellung dazukommt: laufende Dateien mitspielen, sobald sie hier bereitliegen
+    fn join_files(&mut self, now: f64) {
+        let Some((list, at)) = &self.join else { return };
+        let at = *at;
+        let (ready, wait): (Vec<_>, Vec<_>) = list.clone().into_iter().partition(|p| {
+            let src = self.desk.runner.cue(&p.0).and_then(|c| c["src"].as_str()).and_then(|s| s.strip_prefix("file:"));
+            src.is_some_and(|n| self.desk.stage.file_bufs(n).is_some_and(|b| !self.loading.iter().any(|l| l.1 == b.0 || l.1 == b.1)))
+        });
+        for p in &ready {
+            self.desk.with_runner(now, |r| r.resume_file(p, now - at, now));
+        }
+        // nach fünf Minuten hat sich das erledigt
+        self.join = (!wait.is_empty() && now - at < 300.0).then_some((wait, at));
     }
 
     fn send_events(&mut self, ev: Vec<Event>) {
@@ -1198,8 +1344,16 @@ impl Host {
                 }
             }
         }
+        self.take_media(now);
+        let clock = Local::now();
+        let sec = clock.num_seconds_from_midnight() as i64;
+        if sec != self.t_clock {
+            self.t_clock = sec;
+            self.desk.with_runner(now, |r| r.on_clock(sec, clock.weekday().number_from_monday(), now));
+        }
         self.io_events(now);
         self.mirror_events(now);
+        self.join_files(now);
         // Antworten der Engine
         for (addr, args) in self.engine.replies() {
             if self.debug && !addr.starts_with("/n_") && addr != "/meters" {
@@ -1226,20 +1380,28 @@ impl Host {
                         self.cpu = *c;
                     }
                 }
+                "/synced" => {
+                    if let Some(Val::I(id)) = args.first() {
+                        self.loading.retain(|l| l.0 as i64 != *id);
+                    }
+                }
+                "/cueseg" => self.desk.engine_reply(&addr, &args, now - LEAD),
                 _ => self.desk.engine_reply(&addr, &args, now),
             }
         }
         let ev = self.desk.advance(now);
-        // Klänge zuerst laden und abwarten, sonst spielt der erste Einsatz einen leeren Puffer
-        let loads = self.desk.take_loads();
-        if !loads.is_empty() {
-            for l in &loads {
-                let p = abs(&self.opt.root.join("samples/lib").join(&l.file));
-                self.engine.send(&osc::msg("/b_allocReadChannel",
-                                           &[Arg::I(l.buf), Arg::S(&p), Arg::I(0), Arg::I(0), Arg::I(l.channel)]));
-            }
-            if !self.engine.sync(Duration::from_secs(30)) {
+        self.send_loads();
+        // Warten nur, wenn ein Einsatz einen Klang braucht, der noch nicht geladen ist – sonst spielte er einen leeren Puffer
+        let needs = self.desk.stage.take_needs();
+        if let Some(id) = self.loading.iter().filter(|l| needs.contains(&l.1)).map(|l| l.0).max() {
+            let ok = self.engine.wait(id, Duration::from_secs(30));
+            self.loading.retain(|l| l.0 > id);
+            let late = self.now() - now;
+            if !ok {
                 self.show_log("warn", "Klänge laden dauert zu lange");
+            } else if late > 0.05 {
+                self.show_log("warn", &format!("Klang war noch nicht geladen, Einsatz {late:.1} s später"));
+                self.desk.runner.late(late, now);
             }
         }
         self.send_events(ev);
@@ -1289,6 +1451,7 @@ impl Host {
             }
             self.save_show();
             self.desk.preload();
+            self.want_media();
             self.t_check = 0.0;
             self.net.broadcast(&msg("/show/doc", vec![json!(self.desk.runner.doc_json())]));
             let l = self.show_list();

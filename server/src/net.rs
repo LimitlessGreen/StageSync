@@ -4,6 +4,7 @@
 //!
 //! Alles hier läuft in eigenen Threads und fasst den Kern nicht an: Befehle gehen als `In` an den Takt des Wirts.
 
+use crate::media::MediaFiles;
 use crate::wire;
 use serde_json::{json, Value};
 use stagecore::show::Val;
@@ -54,6 +55,7 @@ pub struct NetCfg {
     pub http_port: u16,
     pub ws_port: u16,
     pub pin: String,
+    pub media: MediaFiles,
 }
 
 pub fn msg(addr: &str, args: Vec<Value>) -> String {
@@ -373,6 +375,17 @@ fn http_post(req: &mut Request, path: &str, q: &HashMap<String, String>, cfg: &N
             tx.send(In::LibRescan).ok();
             Ok(e)
         }
+        // Audio-Datei für Cues: der Rumpf ist die Datei selbst und geht ohne Umweg über den Speicher auf die Platte
+        "/media" => {
+            let name = q.get("name").cloned().unwrap_or_default();
+            let size = req.body_length().map(|n| n as u64);
+            let name = cfg.media.put(&name, req.as_reader(), size).map_err(bad)?;
+            Ok(json!({"name": name, "src": format!("file:{name}")}))
+        }
+        "/mediadel" => {
+            cfg.media.remove(q.get("name").map(String::as_str).unwrap_or("")).map_err(|e| (404, e))?;
+            Ok(json!({"ok": true}))
+        }
         "/libdel" => {
             let id = q.get("id").cloned().unwrap_or_default();
             if id.is_empty() || id.contains(['/', '\\', '.']) {
@@ -400,7 +413,7 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
         if !cfg.pin.is_empty() && q.get("pin") != Some(&cfg.pin) {
             return reply_json(req, 403, json!({"error": "PIN fehlt oder falsch"}));
         }
-        if matches!(path.as_str(), "/layout" | "/libdel") && status.lock().unwrap()["locked"] == true {
+        if matches!(path.as_str(), "/layout" | "/libdel" | "/media" | "/mediadel") && status.lock().unwrap()["locked"] == true {
             return reply_json(req, 409, json!({"error": "Show-Modus: Ändern ist gesperrt"}));
         }
         return match http_post(&mut req, &path, &q, cfg, tx) {
@@ -425,6 +438,26 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
         "/audio" => {
             let n = read_layout(root)["speakers"].as_array().map(|a| a.len()).unwrap_or(0);
             return reply_json(req, 200, wire::view(root, n));
+        }
+        // Wellenform: je 1/200 s Tiefst- und Höchstwert als vorzeichenbehaftetes Byte
+        "/media/peaks" => {
+            return match cfg.media.peaks(q.get("name").map(String::as_str).unwrap_or("")) {
+                Some(d) => reply(req, 200, d, "application/octet-stream"),
+                None => reply_json(req, 404, json!({"error": "keine Wellenform"})),
+            };
+        }
+        // das Original, für den Backup-Rechner
+        "/media/file" => {
+            if !cfg.pin.is_empty() && q.get("pin") != Some(&cfg.pin) {
+                return reply_json(req, 403, json!({"error": "PIN fehlt oder falsch"}));
+            }
+            let f = cfg.media.original(q.get("name").map(String::as_str).unwrap_or("")).and_then(|p| std::fs::File::open(p).ok());
+            return match f {
+                Some(f) => {
+                    req.respond(Response::from_file(f)).ok();
+                }
+                None => reply_json(req, 404, json!({"error": "Datei gibt es nicht"})),
+            };
         }
         _ => {}
     }

@@ -410,14 +410,14 @@ fn listen_und_carts() {
     assert_eq!(x.r.playhead, "b");
     x.cmd("/show/golist", &["l2".into()]);
     assert_eq!((x.r.playhead.as_str(), x.r.cur.as_str()), ("b", ""));
-    x.cmd("/show/list", &["l2".into()]);
+    x.cmd("/show/cuelist", &["l2".into()]);
     assert_eq!(x.r.playhead, "y", "jede Liste behält ihren Zeiger");
     assert_eq!(x.state()["heads"], json!({"": "b"}));
     x.fire("k1");
     assert_eq!(x.starts(), at(&[(0.0, "a"), (0.0, "x"), (0.0, "k1")]), "im Cart gibt es keine Ketten");
     x.cmd("/show/playhead", &["a".into()]);
     assert_eq!((x.r.cur.as_str(), x.r.playhead.as_str()), ("", "a"));
-    x.cmd("/show/list", &["l2".into()]);
+    x.cmd("/show/cuelist", &["l2".into()]);
     x.cmd("/show/op", &[json!({"op": "listdel", "id": "l2"}).to_string().as_str().into()]);
     assert_eq!((x.r.cur.as_str(), x.r.playhead.as_str(), x.r.doc["cues"].as_array().unwrap().len()), ("", "a", 4));
     x.cmd("/show/undo", &[]);
@@ -510,4 +510,23 @@ fn schleife_ohne_dauer_haengt_nicht() {
     x.go();
     x.to(1.0);
     assert!(x.on().is_empty() && x.warn.iter().any(|w| w.contains("im Kreis")));
+}
+
+#[test]
+fn aenderungen_am_laufenden_cue_wirken_sofort() {
+    let mut x = T::new(json!([file("a", "a.wav", json!({}))]));
+    let set = |x: &mut T, p: Value| x.cmd("/show/op", &[json!({"op": "set", "id": "a", "patch": p}).to_string().as_str().into()]);
+    x.fire("a");
+    x.to(3.0);
+    set(&mut x, json!({"gain": -9.0}));
+    assert_eq!(x.at("/obj/cue_a/gain")[0].1[0].num(), -9.0);
+    assert_eq!(x.at("/cue/play").len(), 1, "ein Pegel setzt den Ton nicht neu an");
+    set(&mut x, json!({"slices": [[2.0, -1], [4.0, 1]]}));
+    let p: Value = serde_json::from_str(&x.at("/cue/play")[1].1[1].text()).unwrap();
+    assert!(near(p["at"].as_f64().unwrap(), 3.0) && near(p["len"].as_f64().unwrap(), 1.0));
+    x.to(30.0);
+    assert_eq!(x.on(), ["a"], "läuft jetzt in der Schleife");
+    set(&mut x, json!({"slices": [], "name": "neu"}));
+    x.to(40.0);
+    assert!(x.on().is_empty());
 }

@@ -4,15 +4,19 @@
 //!   /mirror/state [Sicherung-JSON]       ganzer Klangzustand beim Anmelden (neu gegenüber dem alten Pult)
 //!   /mirror/cmd   [Adresse, Args-JSON]   Transport der Cue-Liste (`Out::Mirror`)
 //!   /mirror/eng   [Adresse, Args-JSON]   Pult-Befehle an die Klang-Ebene
+//!   /mirror/media [Dateien-JSON]         Audio-Dateien der Shows; fehlende holt sich der Backup über HTTP
+//!   /mirror/play  [Stand-JSON]           laufende Audio-Dateien beim Anmelden
 //!   /mirror/hb    [Playhead]             Herzschlag alle 0,5 s
 //! Verstummt der Hauptrechner länger als `SHOW_TAKEOVER` (2,5 s) und lässt sich nicht neu erreichen, übernimmt der Backup.
 
+use crate::media::MediaFiles;
 use serde_json::{json, Value};
 use stagecore::show::Val;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use tungstenite::Message;
@@ -52,6 +56,50 @@ pub fn primary_addr(p: &str) -> String {
 fn connect(addr: &str, wait: Duration) -> Option<TcpStream> {
     let sa = addr.to_socket_addrs().ok()?.next()?;
     TcpStream::connect_timeout(&sa, wait).ok()
+}
+
+fn pct(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Datei vom Hauptrechner holen (HTTP/1.0: Antwort endet mit der Verbindung)
+fn fetch(base: &str, pin: &str, name: &str, media: &MediaFiles) -> Result<(), String> {
+    let addr = base.trim_start_matches("http://");
+    let mut s = connect(addr, Duration::from_secs(5)).ok_or("nicht erreichbar")?;
+    s.set_read_timeout(Some(Duration::from_secs(20))).ok();
+    write!(s, "GET /media/file?name={}&pin={} HTTP/1.0\r\nHost: {addr}\r\n\r\n", pct(name), pct(pin)).map_err(|e| e.to_string())?;
+    let mut r = BufReader::with_capacity(1 << 18, s);
+    let (mut line, mut size, mut first) = (String::new(), None, true);
+    loop {
+        line.clear();
+        r.read_line(&mut line).map_err(|e| e.to_string())?;
+        if first && !line.contains(" 200") {
+            return Err(line.trim().to_string());
+        }
+        first = false;
+        if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+            size = n.trim().parse::<u64>().ok();
+        }
+        if line.trim().is_empty() {
+            break;
+        }
+    }
+    let mut body = r.take(size.unwrap_or(u64::MAX));
+    media.put(name, &mut body, size).map(|_| ())
+}
+
+/// Fehlende Audio-Dateien im Hintergrund nachladen: `list` = [[Name, Größe], …]
+pub fn sync_media(base: String, pin: String, list: Vec<(String, u64)>, media: MediaFiles, busy: Arc<Mutex<()>>) {
+    thread::spawn(move || {
+        let _one = busy.lock();
+        for (name, size) in list {
+            if !media.has(&name, size) {
+                if let Err(e) = fetch(&base, &pin, &name, &media) {
+                    eprintln!("[warn] Backup: {name} nicht geholt: {e}");
+                }
+            }
+        }
+    });
 }
 
 /// Mitlauf-Schleife in einem eigenen Thread; endet, wenn `standby` falsch wird oder der Hauptrechner verloren ist

@@ -3,6 +3,7 @@
 
 use chrono::{DateTime, Local, NaiveDateTime};
 use serde_json::{json, Value};
+use stagecore::show::Saved;
 use std::collections::VecDeque;
 use std::fs;
 use std::io::Write;
@@ -56,11 +57,14 @@ pub struct Session {
     pub show: String,
     pub playhead: String,
     pub locked: bool,
+    /// laufende Audio-Dateien, siehe `Runner::playing`
+    pub playing: Vec<Saved>,
 }
 
 impl Session {
     pub fn json(&self, clean: bool) -> String {
-        json!({"show": self.show, "playhead": self.playhead, "locked": self.locked, "clean": clean}).to_string()
+        json!({"show": self.show, "playhead": self.playhead, "locked": self.locked, "clean": clean,
+               "playing": self.playing, "at": Local::now().timestamp_millis()}).to_string()
     }
 
     /// (Sitzung, abgebrochen): abgebrochen heißt, der Server wurde nicht ordentlich beendet und das ist keine 3 Stunden
@@ -69,9 +73,23 @@ impl Session {
         let v: Value = serde_json::from_str(&fs::read_to_string(file).ok()?).ok()?;
         let age = fs::metadata(file).ok()?.modified().ok()?.elapsed().unwrap_or(Duration::ZERO);
         let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
-        Some((Session { show: text("show"), playhead: text("playhead"), locked: v["locked"].as_bool().unwrap_or(false) },
+        Some((Session { show: text("show"), playhead: text("playhead"), locked: v["locked"].as_bool().unwrap_or(false),
+                        playing: playing(&v["playing"]) },
               !v["clean"].as_bool().unwrap_or(false) && age < Duration::from_secs(3 * 3600)))
     }
+}
+
+/// Stand laufender Audio-Dateien aus JSON
+pub fn playing(v: &Value) -> Vec<Saved> {
+    v.as_array().into_iter().flatten()
+        .filter_map(|p| Some((p[0].as_str()?.into(), p[1].as_u64()? as usize, p[2].as_i64()?, p[3].as_i64()?, p[4].as_f64()?)))
+        .collect()
+}
+
+/// Sekunden, seit die Sitzung geschrieben wurde
+pub fn session_age(file: &Path) -> Option<f64> {
+    let v: Value = serde_json::from_str(&fs::read_to_string(file).ok()?).ok()?;
+    Some((Local::now().timestamp_millis() - v["at"].as_i64()?) as f64 / 1000.0)
 }
 
 // ---------------------------------------------------------------- Frühere Stände
@@ -162,7 +180,7 @@ mod tests {
         let d = dir("sitzung");
         let f = d.join("session.json");
         assert!(Session::read(&f).is_none());
-        let s = Session { show: "x".into(), playhead: "c4".into(), locked: true };
+        let s = Session { show: "x".into(), playhead: "c4".into(), locked: true, playing: vec![("c1".into(), 0, 0, -1, 2.5)] };
         fs::write(&f, s.json(false)).unwrap();
         assert_eq!(Session::read(&f), Some((s.clone(), true)));
         fs::write(&f, s.json(true)).unwrap();
