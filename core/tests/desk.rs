@@ -941,3 +941,168 @@ fn gruppen_fader_trim_und_stumm() {
         assert_eq!(g.last().copied(), Some(want), "{p} lfo={lfo}: {g:?}");
     }
 }
+
+// ------------------------------------------------------------ Show-Betrieb
+fn add(d: &mut Desk, cue: serde_json::Value, now: f64) {
+    d.command("/show/op", &[Val::S(json!({"op": "add", "cue": cue}).to_string())], now);
+}
+
+fn logs(d: &mut Desk) -> Vec<String> {
+    d.take_ext().into_iter().filter_map(|o| match o {
+        stagecore::show::Out::Log { text, .. } => Some(text),
+        _ => None,
+    }).collect()
+}
+
+/// Ein Szenenwechsel darf laufende Audio-Cues nicht abschalten, und eine Szene speichert sie nicht mit.
+#[test]
+fn audio_cue_ueberlebt_szenenwechsel() {
+    let mut d = desk();
+    d.stage.set_scene("s", r#"{"objects":[{"id":"a","src":"lib:atmo","x":0,"y":0}]}"#);
+    add(&mut d, json!({"type": "audio", "src": "lib:atmo"}), 0.0);
+    d.command("/show/fire", &[Val::S("c1".into())], 0.0);
+    d.advance(0.5);
+    d.command("/scene/load", &[Val::S("s".into()), Val::F(0.5)], 1.0);
+    d.advance(3.0);
+    assert!(d.stage.has_obj("cue_c1") && d.stage.has_obj("a"));
+    let ids: Vec<_> = d.stage.scene_data(false)["objects"].as_array().unwrap().iter().map(|o| o["id"].clone()).collect();
+    assert_eq!(ids, vec![json!("a")]);
+}
+
+#[test]
+fn doppeltes_go_zaehlt_einmal() {
+    let mut d = desk();
+    d.runner.go_lock = 0.3;
+    for _ in 0..4 {
+        add(&mut d, json!({"type": "memo"}), 0.0);
+    }
+    d.command("/show/go", &[], 1.0);
+    d.command("/show/go", &[], 1.1);
+    assert_eq!(d.runner.playhead, "c2");
+    assert!(logs(&mut d).iter().any(|t| t.contains("Doppel-GO")));
+    d.command("/show/go", &[], 1.4);
+    assert_eq!(d.runner.playhead, "c3");
+    // einstellbar je Show, 0 = aus
+    d.command("/show/op", &[Val::S(json!({"op": "settings", "patch": {"goLock": 0}}).to_string())], 2.0);
+    d.command("/show/go", &[], 2.0);
+    d.command("/show/go", &[], 2.01);
+    assert_eq!(d.runner.playhead, "");
+}
+
+#[test]
+fn show_modus_sperrt_nur_das_bearbeiten() {
+    let mut d = desk();
+    add(&mut d, json!({"type": "memo"}), 0.0);
+    add(&mut d, json!({"type": "memo"}), 0.0);
+    d.command("/show/lock", &[Val::I(1)], 1.0);
+    add(&mut d, json!({"type": "memo"}), 1.0);
+    d.command("/show/undo", &[], 1.0);
+    assert_eq!(d.runner.doc["cues"].as_array().unwrap().len(), 2);
+    d.command("/show/go", &[], 1.0);
+    assert_eq!(d.runner.playhead, "c2");
+    d.command("/show/lock", &[Val::I(0)], 1.0);
+    add(&mut d, json!({"type": "memo"}), 1.0);
+    assert_eq!(d.runner.doc["cues"].as_array().unwrap().len(), 3);
+}
+
+/// Pause hält Klang, Restzeit und Wartezeiten an; weiter geht es an derselben Stelle.
+#[test]
+fn pause_und_weiter() {
+    let mut d = desk();
+    add(&mut d, json!({"type": "audio", "src": "lib:pfiff"}), 0.0);
+    add(&mut d, json!({"type": "wait", "time": 3.0, "cont": "follow"}), 0.0);
+    add(&mut d, json!({"type": "memo"}), 0.0);
+    d.command("/show/fire", &[Val::S("c1".into())], 0.0);
+    d.command("/show/fire", &[Val::S("c2".into())], 0.0);
+    d.advance(0.5);
+    d.command("/show/pause", &[], 1.0);
+    let ev = decode(&d.advance(1.5));
+    assert_eq!(count(&ev, "/n_run", ""), 1, "Quelle steht: {ev:?}");
+    d.advance(60.0);
+    let st: serde_json::Value = serde_json::from_str(&d.runner.state_json(60.0)).unwrap();
+    assert_eq!((&st["active"][0]["hold"], &st["active"][0]["el"]), (&json!(true), &json!(1.0)));
+    d.command("/show/pause", &[], 61.0);
+    let ev = decode(&d.advance(61.9));
+    assert_eq!(count(&ev, "/n_run", ""), 1, "Quelle läuft wieder: {ev:?}");
+    assert!(d.runner.is_active("c1") && d.runner.is_active("c2"));
+    d.advance(62.1); // Einzelton 2 s: 1 s vor, 1 s nach der Pause
+    assert!(!d.runner.is_active("c1") && d.runner.is_active("c2"));
+    d.advance(63.1);
+    assert!(!d.runner.is_active("c2"));
+    // schnell hin und her: die Quelle bleibt an
+    d.command("/show/fire", &[Val::S("c1".into())], 70.0);
+    d.advance(70.1);
+    d.command("/show/pause", &[Val::S("c1".into())], 70.2);
+    d.command("/show/pause", &[Val::S("c1".into())], 70.25);
+    let runs = d.advance(71.0).into_iter().filter(|e| e.msg.starts_with(b"/n_run")).map(|e| e.msg[e.msg.len() - 1]).collect::<Vec<_>>();
+    assert_eq!(runs, vec![1]);
+}
+
+/// Cues, die sich gegenseitig starten, dürfen den Server nicht festfahren.
+#[test]
+fn kreis_wird_abgebrochen() {
+    let mut d = desk();
+    add(&mut d, json!({"type": "start", "target": "c2"}), 0.0);
+    add(&mut d, json!({"type": "start", "target": "c1"}), 0.0);
+    add(&mut d, json!({"type": "audio", "src": "lib:atmo"}), 0.0);
+    d.command("/show/fire", &[Val::S("c3".into())], 0.5);
+    d.command("/show/fire", &[Val::S("c1".into())], 1.0);
+    d.advance(1.1);
+    assert!(logs(&mut d).iter().any(|t| t.contains("im Kreis")));
+    assert!(d.runner.is_active("c3") && !d.runner.is_active("c1"));
+}
+
+/// Neustart des ganzen Rechners: die wiederhergestellte Atmo lässt sich weiter aus der Cue-Liste anhalten.
+#[test]
+fn neustart_fuehrt_laufende_cues_weiter() {
+    let show = json!({"next": 3, "cues": [{"id": "c1", "type": "audio", "src": "lib:atmo"},
+                                          {"id": "c2", "type": "audio", "src": "lib:pfiff"}]}).to_string();
+    let mut d = desk();
+    d.open_show(&show, "x", 0.0).unwrap();
+    assert_eq!(d.take_loads().len(), 3, "beim Öffnen geladen, nicht erst beim GO");
+    d.command("/show/fire", &[Val::S("c1".into())], 0.0);
+    d.command("/show/fire", &[Val::S("c2".into())], 0.0);
+    d.advance(0.5);
+    let saved = d.stage.autosave_data(0.5).to_string();
+    let mut n = desk();
+    n.open_show(&show, "x", 0.0).unwrap();
+    n.restore(&saved, true, 0.0).unwrap();
+    n.advance(1.0);
+    assert_eq!(n.runner.active_ids(), vec!["c1".to_string()]);
+    assert!(n.stage.has_obj("cue_c1") && !n.stage.has_obj("cue_c2"));
+    n.command("/show/stop", &[Val::S("c1".into())], 2.0);
+    n.advance(3.0);
+    assert!(!n.stage.has_obj("cue_c1"));
+}
+
+#[test]
+fn pruefung_nennt_was_nicht_gehen_wird() {
+    let mut d = desk();
+    d.stage.set_scene("da", r#"{"objects":[{"id":"a","src":"lib:weg","x":0,"y":0}]}"#);
+    for c in [json!({"type": "audio"}), json!({"type": "audio", "src": "lib:fehlt"}), json!({"type": "scene", "scene": "da"}),
+              json!({"type": "scene", "scene": "nix"}), json!({"type": "fade"}), json!({"type": "ma3", "cmd": "Go+"}),
+              json!({"type": "msc"}), json!({"type": "audio", "src": "lib:atmo", "number": "1"}),
+              json!({"type": "goto", "target": "c99"}), json!({"type": "audio", "src": "lib:atmo", "armed": false}),
+              json!({"type": "stop"})] {
+        add(&mut d, c, 0.0);
+    }
+    let got = d.check();
+    let of = |id: &str| got.iter().filter(|x| x["id"] == id).map(|x| x["level"].as_str().unwrap()).collect::<Vec<_>>();
+    for id in ["c2", "c3", "c4", "c5", "c6", "c7", "c9"] {
+        assert_eq!(of(id), vec!["err"], "{id}");
+    }
+    assert_eq!((of("c1"), of("c8"), of("c10"), of("c11")), (vec!["err", "warn"], vec!["warn"], vec!["info"], vec![]));
+}
+
+#[test]
+fn frueherer_stand_laesst_sich_zurueckholen() {
+    let mut d = desk();
+    add(&mut d, json!({"type": "memo", "name": "alt"}), 0.0);
+    let old = d.runner.doc_json();
+    add(&mut d, json!({"type": "memo", "name": "neu"}), 0.0);
+    d.runner.replace_doc(&old).unwrap();
+    assert_eq!(d.runner.doc["cues"].as_array().unwrap().len(), 1);
+    assert_eq!(d.runner.doc["next"], 3, "Kennungen nicht doppelt vergeben");
+    d.command("/show/undo", &[], 1.0);
+    assert_eq!(d.runner.doc["cues"].as_array().unwrap().len(), 2);
+}

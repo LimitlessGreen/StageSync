@@ -296,6 +296,8 @@ struct Obj {
     src_def: String,
     gain_db: f64,
     mute: bool,
+    /// angehaltener Audio-Cue: Pegel zu, Quelle steht
+    paused: bool,
     density: f64,
     width: f64,
     rev: f64,
@@ -324,10 +326,16 @@ struct Obj {
     graph_gain_seen: bool,
 }
 
+/// Klang eines Audio-Cues (`/cue/add`): gehört zur Cue-Liste, nicht zur Szene – er überlebt Szenenwechsel und
+/// landet nicht in Szenen-Dateien.
+pub fn is_cue(id: &str) -> bool {
+    id.starts_with("cue_")
+}
+
 impl Obj {
     /// Verstärkung am Spatializer: Fader plus Pegel aus dem Graphen, stumm = 0
     fn amp(&self) -> f64 {
-        if self.mute { 0.0 } else { dbamp(self.gain_db + self.graph_gain.unwrap_or(0.0)) }
+        if self.mute || self.paused { 0.0 } else { dbamp(self.gain_db + self.graph_gain.unwrap_or(0.0)) }
     }
 }
 
@@ -409,6 +417,8 @@ fn ag_def(ty: &str) -> Option<&'static str> {
 enum Job {
     Send(Vec<u8>),
     FreeBus(i32),
+    /// Quelle eines angehaltenen Audio-Cues stehen lassen (Objekt, Quellknoten)
+    Hold(String, i32),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -672,6 +682,38 @@ impl Stage {
         }
     }
 
+    /// Alle Klänge einer Szene vorab anfordern
+    pub fn preload_scene(&mut self, name: &str) {
+        for sid in self.scene_sounds(name) {
+            self.ensure_bufs(&sid);
+        }
+    }
+
+    /// Bibliotheks-Klänge einer Szene
+    fn scene_sounds(&self, name: &str) -> Vec<String> {
+        let j: Value = self.scenes.get(name).and_then(|j| serde_json::from_str(j).ok()).unwrap_or(Value::Null);
+        j["objects"].as_array().map(|a| {
+            a.iter().filter_map(|o| o["src"].as_str()?.strip_prefix("lib:").map(String::from)).collect()
+        }).unwrap_or_default()
+    }
+
+    /// Klänge, die eine Szene braucht, die Bibliothek aber nicht hat
+    pub fn scene_missing(&self, name: &str) -> Vec<String> {
+        let mut v = self.scene_sounds(name);
+        v.retain(|x| !self.lib.contains_key(x));
+        v.dedup();
+        v
+    }
+
+    pub fn scene_names(&self) -> Vec<String> {
+        self.scenes.keys().cloned().collect()
+    }
+
+    /// Klänge von Audio-Cues: (Kennung des Cues, spielt fortlaufend)
+    pub fn cue_objects(&self) -> Vec<(String, bool)> {
+        self.objects.iter().filter_map(|o| Some((o.id.strip_prefix("cue_")?.to_string(), o.smode != "oneshot"))).collect()
+    }
+
     /// Ladeaufträge seit dem letzten Aufruf
     pub fn take_loads(&mut self) -> Vec<Load> {
         std::mem::take(&mut self.loads)
@@ -754,6 +796,12 @@ impl Stage {
                 0 => match self.jobs.remove(i).2 {
                     Job::Send(m) => self.emit(t, m),
                     Job::FreeBus(b) => self.free_bus.push(b),
+                    Job::Hold(id, node) => {
+                        // inzwischen weiter oder ersetzt: nichts tun
+                        if self.objects.iter().any(|o| o.id == id && o.src == node && o.paused) {
+                            self.emit(t, osc::msg("/n_run", &[Arg::I(node), Arg::I(0)]));
+                        }
+                    }
                 },
                 1 => {
                     let o = &mut self.objects[i];
@@ -1073,7 +1121,7 @@ impl Stage {
         self.remove_obj(id, 0.1, t);
         let bus = self.alloc_bus();
         let mut o = Obj {
-            id: id.to_string(), kind, pos, bus, doppler: 1.0, src_def: src.to_string(), gain_db, mute: false, density,
+            id: id.to_string(), kind, pos, bus, doppler: 1.0, src_def: src.to_string(), gain_db, mute: false, paused: false, density,
             width, rev: 1.0, lpf: 20000.0, hpf: 20.0, pitch: 1.0, lfe: 1.0, smode: "synth".into(), stereo: false,
             mic_ch: ch, src: -1, spat: -1, spat_def: String::new(), lib: None, last_buf: None, mover: None, task: None,
             loco: None, bigben: None, ag_in: None, fx: Chain::default(), graph_gain: None, graph_gain_seen: false,
@@ -1210,6 +1258,23 @@ impl Stage {
                 o.mute = a0 > 0.0;
                 let (node, g) = (o.spat, o.amp());
                 self.set(t, node, &[("gfade", 0.1), ("gain", g)]);
+            }
+            "pause" => {
+                let on = a0 > 0.0;
+                if on == self.objects[i].paused {
+                    return;
+                }
+                self.objects[i].paused = on;
+                let o = &self.objects[i];
+                let (src, spat, g) = (o.src, o.spat, o.amp());
+                if on {
+                    // erst ausblenden, dann die Quelle anhalten: kein Knacken
+                    self.set(t, spat, &[("gfade", 0.12), ("gain", g)]);
+                    self.later(t + 0.15, Job::Hold(id.to_string(), src));
+                } else {
+                    self.emit(t, osc::msg("/n_run", &[Arg::I(src), Arg::I(1)]));
+                    self.set(t, spat, &[("gfade", 0.12), ("gain", g)]);
+                }
             }
             "density" => {
                 self.objects[i].density = a0;
@@ -2395,7 +2460,7 @@ impl Stage {
         let mut objs: Vec<Value> = self
             .objects
             .iter()
-            .filter(|o| with_mics || o.kind != Kind::Mic)
+            .filter(|o| with_mics || (o.kind != Kind::Mic && !is_cue(&o.id)))
             .map(|o| {
                 let mut d = json!({
                     "id": o.id, "src": o.src_def, "kind": if o.kind == Kind::Mic { "mic" } else { "atmos" },
@@ -2691,7 +2756,8 @@ impl Stage {
 
     pub fn load_scene(&mut self, name: &str, fade: f64, t: f64) {
         let Some(json) = self.scenes.get(name).cloned() else { return self.warn(format!("unbekannte Szene {name}")) };
-        let ids: Vec<String> = self.objects.iter().filter(|o| o.kind != Kind::Mic).map(|o| o.id.clone()).collect();
+        let ids: Vec<String> = 
+            self.objects.iter().filter(|o| o.kind != Kind::Mic && !is_cue(&o.id)).map(|o| o.id.clone()).collect();
         for id in ids {
             self.remove_obj(&id, fade, t);
         }

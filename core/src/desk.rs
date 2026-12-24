@@ -51,15 +51,38 @@ impl Desk {
     /// Show öffnen und die Klänge aller Audio-Cues zum Laden anmelden.
     pub fn open_show(&mut self, json: &str, name: &str, now: f64) -> Result<(), String> {
         self.runner.open(json, name, now)?;
-        let srcs: Vec<String> = self.runner.doc["cues"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|c| c.get("src").and_then(Value::as_str)).map(String::from).collect())
-            .unwrap_or_default();
-        for s in srcs {
-            self.stage.preload(&s);
-        }
+        self.preload();
         self.pump(now);
         Ok(())
+    }
+
+    /// Alles zum Laden anmelden, was die Cue-Liste braucht: Klänge der Audio-Cues und der Szenen. Sonst lädt die Engine
+    /// erst beim GO, und der Einsatz kommt zu spät.
+    pub fn preload(&mut self) {
+        let cues = self.runner.doc["cues"].as_array().cloned().unwrap_or_default();
+        for c in &cues {
+            if let Some(s) = c["src"].as_str() {
+                self.stage.preload(s);
+            }
+            if let Some(s) = c["scene"].as_str() {
+                self.stage.preload_scene(s);
+            }
+        }
+    }
+
+    /// Prüfung vor der Vorstellung, siehe `Runner::check`; dazu Klänge, die den verwendeten Szenen fehlen
+    pub fn check(&self) -> Vec<Value> {
+        let mut out = self.runner.check(&self.stage.scene_names(), &self.seqs.names());
+        for c in self.runner.doc["cues"].as_array().into_iter().flatten() {
+            if let (Some("scene"), Some(name)) = (c["type"].as_str(), c["scene"].as_str()) {
+                let miss = self.stage.scene_missing(name);
+                if !miss.is_empty() {
+                    out.push(serde_json::json!({"id": c["id"], "level": "err",
+                                                "text": format!("Szene „{name}“: Klang fehlt ({})", miss.join(", "))}));
+                }
+            }
+        }
+        out
     }
 
     pub fn command(&mut self, addr: &str, args: &[Val], now: f64) {
@@ -172,6 +195,17 @@ impl Desk {
     /// `full` (Neustart im laufenden Betrieb).
     pub fn restore(&mut self, json: &str, full: bool, now: f64) -> Result<(), String> {
         let r = self.stage.restore(json, full, now);
+        if full {
+            // Klänge der Audio-Cues kamen mit zurück: wieder in die Liste der laufenden, damit man sie anhalten kann.
+            // Einzeltöne beginnen nicht von vorn – ihr stummes Objekt kommt weg.
+            for (id, endless) in self.stage.cue_objects() {
+                if self.runner.is_held(&id) {
+                    self.stage.command(&format!("/obj/cue_{id}/pause"), &[Val::I(1)], now);
+                } else if !self.runner.is_active(&id) && !(endless && self.runner.adopt(&id, now)) {
+                    self.stage.command(&format!("/obj/cue_{id}/remove"), &[Val::F(0.05)], now);
+                }
+            }
+        }
         self.pump(now);
         r
     }

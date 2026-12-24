@@ -283,6 +283,8 @@ struct Active {
     started: bool,
     /// nächster Schritt fällig; None = läuft, bis jemand anhält
     due: Option<f64>,
+    /// in Pause seit (Zeitpunkt, Rest bis zum nächsten Schritt)
+    hold: Option<(f64, Option<f64>)>,
     after: After,
 }
 
@@ -314,7 +316,17 @@ pub struct Runner {
     clock: f64,
     doc_dirty: bool,
     state_dirty: bool,
+    /// Show-Modus: die Cue-Liste ist gegen Änderungen gesperrt, Fahren geht weiter
+    pub locked: bool,
+    /// Doppel-GO-Schutz in s, wenn die Show nichts anderes einstellt (`settings.goLock`)
+    pub go_lock: f64,
+    last_go: f64,
+    /// Ablauf für das Protokoll: was wann gestartet und angehalten wurde
+    journal: Vec<String>,
 }
+
+/// So viele Schritte zum selben Zeitpunkt sind kein Ablauf mehr, sondern Cues, die sich im Kreis starten
+const LOOP_LIMIT: u32 = 2000;
 
 impl Runner {
     pub fn new() -> Runner {
@@ -335,6 +347,10 @@ impl Runner {
             clock: 0.0,
             doc_dirty: true,
             state_dirty: true,
+            locked: false,
+            go_lock: 0.0,
+            last_go: f64::NEG_INFINITY,
+            journal: Vec::new(),
         };
         r.doc = normalize(&json!({}), "show");
         r
@@ -383,6 +399,52 @@ impl Runner {
         self.doc.to_string()
     }
 
+    /// Früheren Stand derselben Show einspielen; lässt sich rückgängig machen. Laufende Cues laufen weiter.
+    pub fn replace_doc(&mut self, json: &str) -> Result<(), String> {
+        let before = self.doc.to_string();
+        let mut d: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        d["name"] = self.doc["name"].clone();
+        // neue Cues dürfen keine Kennung bekommen, die es im heutigen Stand schon gibt
+        let next = d["next"].as_i64().unwrap_or(1).max(self.doc["next"].as_i64().unwrap_or(1));
+        d["next"] = json!(next);
+        self.load_doc(&d.to_string())?;
+        self.push_undo(before);
+        Ok(())
+    }
+
+    fn push_undo(&mut self, before: String) {
+        self.undo.push(before);
+        let n = self.undo.len();
+        if n > 60 {
+            self.undo.drain(..n - 60);
+        }
+    }
+
+    /// Einträge fürs Protokoll seit dem letzten Aufruf
+    pub fn take_journal(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.journal)
+    }
+
+    /// „5 „Donner““ – Nummer und Name, wie es im Protokoll steht
+    fn title(c: &Cue) -> String {
+        let (n, name) = (s(c, "number"), s(c, "name"));
+        let name = if name.is_empty() { s(c, "type") } else { name };
+        if n.is_empty() { format!("„{name}“") } else { format!("{n} „{name}“") }
+    }
+
+    /// Nach einem Neustart: Audio-Cue, dessen Klang aus der Sicherung wiederkam, wieder als laufend führen
+    pub fn adopt(&mut self, id: &str, now: f64) -> bool {
+        let Some(c) = self.cue(id).cloned() else { return false };
+        if self.is_active(id) || s(&c, "type") != "audio" {
+            return false;
+        }
+        self.serial += 1;
+        self.active.push(Active { id: id.into(), serial: self.serial, cue: c, chain: false, state: "run", t0: now, pre: 0.0,
+                                  dur: -1.0, started: true, due: None, hold: None, after: After::Nothing });
+        self.state_dirty = true;
+        true
+    }
+
     pub fn take_out(&mut self) -> Vec<Out> {
         self.out_t.clear();
         std::mem::take(&mut self.out)
@@ -412,8 +474,13 @@ impl Runner {
             .active
             .iter()
             .map(|a| {
-                json!({"id": a.id, "state": a.state, "el": ((now - a.t0) * 100.0).round() / 100.0, "pre": a.pre,
-                       "dur": a.dur})
+                let t = a.hold.map(|h| h.0).unwrap_or(now);
+                let mut j = json!({"id": a.id, "state": a.state, "el": ((t - a.t0) * 100.0).round() / 100.0,
+                                   "pre": a.pre, "dur": a.dur});
+                if a.hold.is_some() {
+                    j["hold"] = json!(true);
+                }
+                j
             })
             .collect();
         json!({"playhead": self.playhead, "active": act, "standby": self.standby, "tc": self.tc,
@@ -423,6 +490,11 @@ impl Runner {
 
     pub fn is_active(&self, id: &str) -> bool {
         self.active.iter().any(|a| a.id == id)
+    }
+
+    /// in Pause?
+    pub fn is_held(&self, id: &str) -> bool {
+        self.active.iter().any(|a| a.id == id && a.hold.is_some())
     }
 
     pub fn active_ids(&self) -> Vec<String> {
@@ -496,11 +568,7 @@ impl Runner {
         let r = self.op_inner(o, now);
         match r {
             Ok(true) => {
-                self.undo.push(before);
-                let n = self.undo.len();
-                if n > 60 {
-                    self.undo.drain(..n - 60);
-                }
+                self.push_undo(before);
                 self.changed();
                 Ok(())
             }
@@ -705,8 +773,8 @@ impl Runner {
     pub fn command(&mut self, addr: &str, args: &[Val], mirrored: bool, now: f64) {
         self.tick(now);
         self.clock = now;
-        const TRANSPORT: [&str; 7] =
-            ["/show/go", "/show/fire", "/show/stop", "/show/panic", "/show/playhead", "/show/next", "/show/prev"];
+        const TRANSPORT: [&str; 9] = ["/show/go", "/show/fire", "/show/stop", "/show/panic", "/show/playhead", "/show/next",
+                                      "/show/prev", "/show/pause", "/show/lock"];
         let text = |v: Option<&Val>| match v {
             Some(Val::S(s)) => s.clone(),
             Some(Val::I(i)) => i.to_string(),
@@ -723,6 +791,14 @@ impl Runner {
             if self.standby && !mirrored {
                 return self.log("Backup läuft im Mitlauf – Bedienung am Hauptrechner (oder „Übernehmen“)", "warn");
             }
+            if addr == "/show/go" && !mirrored {
+                // zweimal gedrückt oder prellender Taster: der zweite GO zählt nicht
+                let lock = self.doc["settings"]["goLock"].as_f64().unwrap_or(self.go_lock).clamp(0.0, 5.0);
+                if now - self.last_go < lock {
+                    return self.log(format!("Zweites GO nach {:.2} s ignoriert (Doppel-GO-Schutz)", now - self.last_go), "warn");
+                }
+                self.last_go = now;
+            }
             if !mirrored {
                 self.push(Out::Mirror { addr: addr.into(), args: args.to_vec() });
             }
@@ -732,12 +808,27 @@ impl Runner {
                 "/show/fire" => self.fire(&a0, true, now),
                 "/show/stop" => {
                     if a0.is_empty() {
+                        self.journal.push("Stopp – alle Cues".into());
                         self.stop_all(None, now)
                     } else {
+                        if let Some(c) = self.active.iter().find(|a| a.id == a0).map(|a| Self::title(&a.cue)) {
+                            self.journal.push(format!("Stopp {c}"));
+                        }
                         self.stop(&a0, num(args.get(1)).unwrap_or(0.3), now)
                     }
                 }
-                "/show/panic" => self.panic(num(args.first()), now),
+                "/show/panic" => {
+                    self.journal.push("ALLES AUS".into());
+                    self.panic(num(args.first()), now)
+                }
+                "/show/pause" => self.pause(&a0, now),
+                "/show/lock" => {
+                    let on = num(args.first()).map(|v| v > 0.0).unwrap_or(!self.locked);
+                    if on != self.locked {
+                        self.locked = on;
+                        self.log(if on { "Show-Modus an: Cue-Liste ist gesperrt" } else { "Show-Modus aus: Bearbeiten ist frei" }, "info");
+                    }
+                }
                 "/show/playhead" => {
                     if self.cue(&a0).is_some() {
                         self.playhead = a0;
@@ -771,6 +862,9 @@ impl Runner {
         }
         if self.standby && !mirrored {
             return self.log("Backup im Mitlauf: Änderungen bitte am Hauptrechner", "warn");
+        }
+        if self.locked && !mirrored && matches!(addr, "/show/op" | "/show/undo") {
+            return self.log("Show-Modus: Cue-Liste ist gesperrt. Zum Bearbeiten erst entsperren.", "warn");
         }
         let res = match addr {
             "/show/op" => serde_json::from_str::<Value>(&text(args.first()))
@@ -846,6 +940,7 @@ impl Runner {
             dur: 0.0,
             started: false,
             due: Some(now + pre),
+            hold: None,
             after: After::Nothing,
         });
         self.state_dirty = true;
@@ -853,6 +948,7 @@ impl Runner {
 
     /// Alles ausführen, was bis `now` fällig ist – in zeitlicher Reihenfolge.
     pub fn tick(&mut self, now: f64) {
+        let (mut last, mut same) = (f64::NEG_INFINITY, 0u32);
         loop {
             // früheste fällige Aufgabe; bei Gleichstand die ältere
             let mut best: Option<(f64, u64, bool)> = None;
@@ -870,6 +966,16 @@ impl Runner {
                 }
             }
             let Some((t, serial, is_fade)) = best else { break };
+            same = if t == last { same + 1 } else { 0 };
+            last = t;
+            if same > LOOP_LIMIT {
+                let c = self.active.iter().find(|a| a.serial == serial).map(|a| Self::title(&a.cue)).unwrap_or_default();
+                self.active.retain(|a| a.due.is_none_or(|d| d > t));
+                self.state_dirty = true;
+                self.clock = t;
+                self.log(format!("Cue {c} startet sich im Kreis – abgebrochen"), "err");
+                break;
+            }
             if is_fade {
                 self.fade_step(t);
             } else {
@@ -910,6 +1016,9 @@ impl Runner {
                 a.state = "run";
                 a.t0 = t;
                 a.due = None;
+            }
+            if b(&c, "armed") && s(&c, "type") != "goto" {
+                self.journal.push(format!("Cue {}", Self::title(&c)));
             }
             let res = if b(&c, "armed") { self.action(&c, t) } else { Ok((Some(0.0), After::Nothing)) };
             self.state_dirty = true;
@@ -1203,6 +1312,116 @@ impl Runner {
         self.state_dirty = true;
     }
 
+    /// Pause ein/aus. Ohne `id`: alles, was läuft, anhalten – ist schon alles in Pause, alles weiterlaufen lassen.
+    /// Angehalten werden Klänge, Wartezeiten und Vorläufe; begonnene Blenden und Szenenwechsel laufen zu Ende.
+    pub fn pause(&mut self, id: &str, now: f64) {
+        let can = |a: &Active| a.state == "pre" || !matches!(s(&a.cue, "type"), "fade" | "scene");
+        let mut ids: Vec<String> = if id.is_empty() { self.active_ids() } else { vec![id.to_string()] };
+        for g in ids.clone() {
+            if self.cue(&g).is_some_and(|c| s(c, "type") == "group") {
+                ids.extend(self.children(&g).iter().map(|k| s(k, "id").to_string()));
+            }
+        }
+        let hit: Vec<u64> = self.active.iter().filter(|a| ids.contains(&a.id) && can(a)).map(|a| a.serial).collect();
+        if hit.is_empty() {
+            return;
+        }
+        let hold = self.active.iter().any(|a| hit.contains(&a.serial) && a.hold.is_none());
+        let mut objs = Vec::new();
+        for a in self.active.iter_mut().filter(|a| hit.contains(&a.serial) && a.hold.is_some() != hold) {
+            if hold {
+                a.hold = Some((now, a.due.map(|d| d - now)));
+                a.due = None;
+            } else if let Some((since, rest)) = a.hold.take() {
+                a.t0 += now - since;
+                a.due = rest.map(|r| now + r);
+            }
+            if a.started && s(&a.cue, "type") == "audio" {
+                objs.push(Self::obj_of(&a.id));
+            }
+        }
+        for o in objs {
+            self.eng(format!("/obj/{o}/pause"), vec![Val::I(hold as i64)]);
+        }
+        let what = if id.is_empty() { "alles".into() } else { self.cue(id).map(Self::title).unwrap_or_default() };
+        self.journal.push(format!("{} {what}", if hold { "Pause" } else { "Weiter" }));
+        self.state_dirty = true;
+    }
+
+    // ------------------------------------------------------------ Prüfung
+    /// Was an der Cue-Liste nicht funktionieren wird: [{"id", "level": "err"|"warn"|"info", "text"}].
+    /// `scenes`/`seqs`: vorhandene Szenen und Abläufe.
+    pub fn check(&self, scenes: &[String], seqs: &[String]) -> Vec<Value> {
+        let mut out: Vec<Value> = Vec::new();
+        let set = &self.doc["settings"];
+        let has = |k: &str| set[k].as_str().is_some_and(|x| !x.trim().is_empty());
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for c in self.cues().iter().filter_map(Value::as_object) {
+            *seen.entry(s(c, "number").to_string()).or_default() += 1;
+        }
+        for c in self.cues().iter().filter_map(Value::as_object) {
+            let id = s(c, "id");
+            let mut add = |level: &str, text: String| out.push(json!({"id": id, "level": level, "text": text}));
+            let target = |what: &str| -> Option<String> {
+                let t = s(c, "target");
+                if t.is_empty() {
+                    Some(format!("{what} ohne Ziel-Cue"))
+                } else if self.cue(t).is_none() {
+                    Some("Ziel-Cue gibt es nicht mehr".into())
+                } else {
+                    None
+                }
+            };
+            let e: Option<String> = match s(c, "type") {
+                "audio" if s(c, "src").is_empty() => Some("kein Klang gewählt".into()),
+                "audio" => self.sound(s(c, "src")).err(),
+                "scene" if s(c, "scene").is_empty() => Some("keine Szene gewählt".into()),
+                "scene" if !scenes.iter().any(|x| x == s(c, "scene")) => Some(format!("Szene „{}“ fehlt", s(c, "scene"))),
+                "fade" if !s(c, "obj").is_empty() => None,
+                "fade" => target("Blende").or_else(|| {
+                    self.target_obj(c).is_empty().then(|| "Blende geht nur auf Audio-Cues, Objekte oder Master".into())
+                }),
+                "stop" if s(c, "target").is_empty() => None,
+                "stop" => target("Stopp"),
+                "start" if s(c, "target") == id => Some("startet sich selbst".into()),
+                "start" => target("Start"),
+                "goto" => target("Sprung"),
+                "engine" if !s(c, "addr").starts_with('/') => Some("Adresse muss mit / beginnen".into()),
+                "seq" if s(c, "seq").is_empty() => Some("kein Ablauf gewählt".into()),
+                "seq" if !seqs.iter().any(|x| x == s(c, "seq")) => Some(format!("Ablauf „{}“ fehlt", s(c, "seq"))),
+                "osc" if !s(c, "addr").starts_with('/') => Some("OSC-Adresse muss mit / beginnen".into()),
+                "osc" => self.patch(s(c, "patch")).err(),
+                "ma3" if s(c, "cmd").trim().is_empty() => Some("MA3-Befehl ist leer".into()),
+                "ma3" => self.patch(s(c, "patch")).err(),
+                "midi" | "msc" if !has("midiOut") => Some("kein MIDI-Ausgang gewählt (Einstellungen)".into()),
+                _ => None,
+            };
+            if let Some(e) = e {
+                add(if b(c, "armed") { "err" } else { "info" }, e);
+            }
+            if !b(c, "armed") {
+                add("info", "deaktiviert – wird übersprungen".into());
+            }
+            if s(c, "type") == "group" && self.children(id).is_empty() {
+                add("warn", "Gruppe ist leer".into());
+            }
+            if !s(c, "number").is_empty() && seen[s(c, "number")] > 1 {
+                add("warn", format!("Nummer {} gibt es mehrfach", s(c, "number")));
+            }
+            if !s(c, "tc").is_empty() {
+                if tc_frames(s(c, "tc")).is_none() {
+                    add("warn", "Timecode-Marke nicht lesbar (hh:mm:ss:ff)".into());
+                } else if !set["mtcIn"].as_bool().unwrap_or(false) {
+                    add("warn", "hat eine Timecode-Marke, aber Timecode-Empfang ist aus".into());
+                }
+            }
+            if !s(c, "trig").is_empty() && !has("midiIn") {
+                add("warn", "hat einen MIDI-Auslöser, aber kein MIDI-Eingang ist gewählt".into());
+            }
+        }
+        out
+    }
+
     /// Alle Cues anhalten; die Soundscape-Szene bleibt stehen.
     pub fn stop_all(&mut self, fade: Option<f64>, now: f64) {
         let fade = fade.unwrap_or_else(|| self.panic_time());
@@ -1222,7 +1441,7 @@ impl Runner {
     // ------------------------------------------------------------ Eingänge
     /// Fernsteuerung (OSC, MIDI, MSC): go stop panic next prev · start/stopcue/playhead <Cue-Nummer>
     pub fn on_remote(&mut self, what: &str, arg: &str, now: f64) {
-        if ["go", "stop", "panic", "next", "prev"].contains(&what) {
+        if ["go", "stop", "panic", "next", "prev", "pause"].contains(&what) {
             return self.command(&format!("/show/{what}"), &[], false, now);
         }
         let Some(id) = self.by_number(arg).map(|c| s(c, "id").to_string()) else {
@@ -1241,7 +1460,7 @@ impl Runner {
     pub fn on_osc(&mut self, addr: &str, now: f64) {
         let p: Vec<&str> = addr.split('/').filter(|x| !x.is_empty()).collect();
         match p.as_slice() {
-            [w] if ["go", "stop", "panic", "next", "prev"].contains(w) => self.on_remote(w, "", now),
+            [w] if ["go", "stop", "panic", "next", "prev", "pause"].contains(w) => self.on_remote(w, "", now),
             ["cue", n, a] if ["start", "go", "stop"].contains(a) => {
                 self.on_remote(if *a == "stop" { "stopcue" } else { "start" }, n, now)
             }

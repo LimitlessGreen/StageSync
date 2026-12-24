@@ -19,17 +19,22 @@
 //!   /dump                Zustand als JSON auf die Standardausgabe
 //!   /quit                beenden
 //! Daten des Wirts unter `<data>` (Vorgabe `<root>/kerndata`): state/autosave.json, state/fx/, state/plugins.ini,
-//! seq/<name>.json, shows/show.json, rec/. Endet scsynth, startet der Wirt es neu und spielt die Sicherung ein.
+//! state/session.json (offene Show, Zeiger, Sperre), seq/<name>.json, shows/<name>.json (frühere Stände in
+//! shows/.verlauf/), logs/<Tag>.log, rec/. Endet scsynth, startet der Wirt es neu und spielt die Sicherung ein.
+//! Beim Start öffnet er die Show, die zuletzt offen war.
 
 mod find;
 mod mirror;
 mod net;
 mod psn;
+mod record;
 mod showio;
 mod ui;
 mod wire;
 
+use chrono::{Local, Timelike};
 use mirror::MEv;
+use record::{Journal, Session};
 use showio::{Act, Ev, ShowIo};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,6 +60,33 @@ const LEAD: f64 = 0.06;
 const TICK: Duration = Duration::from_millis(5);
 const OUTS: i32 = 24;
 const INS: i32 = 12;
+/// Doppel-GO-Schutz, wenn die Show nichts einstellt (s)
+const GO_LOCK: f64 = 0.3;
+/// Mindestabstand zwischen zwei aufgehobenen Ständen einer Show beim Bearbeiten (s)
+const VERSION_GAP: f64 = 180.0;
+
+/// Strg+C bzw. SIGTERM: geordnet beenden (Engine stoppen, Sitzung als sauber beendet vermerken)
+static QUIT: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+fn catch_signals() {
+    extern "C" fn on(_: libc::c_int) {
+        QUIT.store(true, Ordering::Relaxed);
+    }
+    let f = on as extern "C" fn(libc::c_int);
+    unsafe {
+        libc::signal(libc::SIGINT, f as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, f as libc::sighandler_t);
+    }
+}
+#[cfg(not(unix))]
+fn catch_signals() {}
+
+/// Im Show-Modus gesperrt: alles, was Show, Szenen oder Abläufe dauerhaft ändert. Regler und Fahren bleiben frei.
+fn needs_unlock(addr: &str) -> bool {
+    matches!(addr, "/show/open" | "/show/new" | "/show/saveas" | "/show/delete" | "/show/restore" | "/scene/save" | "/room/save"
+                   | "/seq/rec" | "/seq/delete" | "/graph/set")
+}
 
 struct Opt {
     root: PathBuf,
@@ -392,6 +424,15 @@ struct Host {
     mirror_rx: Receiver<MEv>,
     /// Backup: Adresse des Hauptrechner-Pults
     primary_url: String,
+    journal: Journal,
+    /// zuletzt geschriebene Sitzung
+    session: Session,
+    /// wann zuletzt ein früherer Stand der Show aufgehoben wurde
+    t_version: f64,
+    /// Prüfung der Cue-Liste: nächster Lauf
+    t_check: f64,
+    /// letzter gemeldeter Schreibfehler
+    write_err: String,
 }
 
 enum Next {
@@ -409,19 +450,9 @@ impl Host {
         self.start.elapsed().as_secs_f64()
     }
 
+    /// Ortszeit für Big Ben „jetzt“
     fn day_secs() -> f64 {
-        // Ortszeit für Big Ben „jetzt“
-        #[cfg(unix)]
-        unsafe {
-            let t = libc::time(std::ptr::null_mut());
-            let mut tm: libc::tm = std::mem::zeroed();
-            libc::localtime_r(&t, &mut tm);
-            return (tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec) as f64;
-        }
-        #[allow(unreachable_code)]
-        {
-            (SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 86400) as f64
-        }
+        Local::now().num_seconds_from_midnight() as f64
     }
 
     /// Klang-Ebene mit allem, was aus Dateien kommt
@@ -528,6 +559,7 @@ impl Host {
             }
         }
         let (mirror_tx, mirror_rx) = channel();
+        let journal = Journal::new(&opt.data);
         let standby = Arc::new(AtomicBool::new(opt.backup && !opt.primary.is_empty()));
         let primary_url = if opt.primary.is_empty() { String::new() } else {
             let host = mirror::primary_addr(&opt.primary);
@@ -537,14 +569,13 @@ impl Host {
         let mut h = Host { opt, desk, engine, start, ntp0, cmd, defs, plugin_file, has_vst,
                               debug: env::var("SC80_DEBUG").is_ok(), net, sent: Vec::new(), cpu: 0.0,
                               t_state: 0.0, t_slow: 0.0, t_show: 0.0, io, io_cfg: String::new(), t_scan: 0.0,
-                              mirrors: HashMap::new(), t_hb: 0.0, standby, mirror_tx, mirror_rx, primary_url };
-        if let Ok(x) = read(&h.opt.data.join("shows/show.json")) {
-            let now = h.now();
-            if let Err(e) = h.desk.open_show(&x, "show", now) {
-                log("warn", &format!("Show nicht lesbar: {e}"));
-            }
-        }
+                              mirrors: HashMap::new(), t_hb: 0.0, standby, mirror_tx, mirror_rx, primary_url,
+                              journal, session: Session::default(), t_version: f64::NEG_INFINITY, t_check: 0.0,
+                              write_err: String::new() };
+        h.desk.runner.go_lock = GO_LOCK;
+        h.show_log("info", &format!("Server gestartet (Version {})", env!("CARGO_PKG_VERSION")));
         let full = h.opt.restore;
+        h.open_last(full);
         h.start_engine(full)?;
         h.configure_io();
         if h.standby.load(Ordering::Relaxed) {
@@ -552,6 +583,34 @@ impl Host {
             h.follow();
         }
         Ok(h)
+    }
+
+    /// Die zuletzt offene Show öffnen. Nach einem Abbruch mitten im Betrieb steht der Zeiger wieder da, wo er war.
+    fn open_last(&mut self, restore: bool) {
+        let ses = Session::read(&self.opt.data.join("state/session.json"));
+        let have = Self::names(&self.opt.data.join("shows"));
+        let mut try_open: Vec<String> = ses.iter().map(|(s, _)| s.show.clone()).filter(|n| have.contains(n)).collect();
+        try_open.extend(have.iter().filter(|n| *n == "show").cloned());
+        let now = self.now();
+        for name in try_open {
+            match read(&self.opt.data.join(format!("shows/{name}.json"))).and_then(|x| self.desk.open_show(&x, &name, now)) {
+                Ok(()) => {
+                    self.keep_version(now);
+                    break;
+                }
+                Err(e) => self.show_log("err", &format!("Show „{name}“ nicht lesbar: {e}")),
+            }
+        }
+        let Some((s, broken)) = ses.filter(|(s, _)| s.show == self.show_name()) else { return };
+        self.desk.runner.locked = s.locked;
+        if !(broken || restore) || (self.desk.runner.cue(&s.playhead).is_none() && !s.playhead.is_empty()) {
+            return;
+        }
+        let nr = self.desk.runner.cue(&s.playhead).and_then(|c| c["number"].as_str()).unwrap_or("").to_string();
+        self.desk.runner.playhead = s.playhead;
+        let at = if nr.is_empty() { "am Ende der Liste".into() } else { format!("wieder auf Cue {nr}") };
+        self.show_log("warn", &format!("Server wurde unterbrochen – Zeiger steht {at}{}",
+                                       if restore { "" } else { "; laufende Klänge wurden nicht fortgesetzt" }));
     }
 
     /// Klangdefinitionen laden, Engine-Struktur aufbauen, Sicherung einspielen
@@ -564,9 +623,9 @@ impl Host {
         self.desk.stage.start(now);
         if let Ok(x) = read(&self.opt.data.join("state/autosave.json")) {
             match self.desk.restore(&x, restore_full, now) {
-                Ok(()) if restore_full => log("info", "Zustand wiederhergestellt"),
+                Ok(()) if restore_full => self.show_log("info", "Zustand wiederhergestellt"),
                 Ok(()) => {}
-                Err(e) => log("warn", &format!("Sicherung nicht lesbar: {e}")),
+                Err(e) => self.show_log("warn", &format!("Sicherung nicht lesbar: {e}")),
             }
         }
         if self.has_vst {
@@ -588,6 +647,8 @@ impl Host {
         self.desk.stage = stage;
         self.has_vst = has_vst;
         self.start_engine(true)?;
+        self.desk.preload();
+        self.show_log("info", "Ton-Engine läuft wieder");
         self.desk.stage.graph.dirty = true;
         self.desk.stage.fx_dirty = true;
         Ok(())
@@ -672,12 +733,12 @@ impl Host {
                 MEv::Msg(addr, a) => match addr.as_str() {
                     "/mirror/doc" => {
                         if let Err(e) = self.desk.runner.load_doc(&text(&a, 0)) {
-                            log("warn", &format!("Backup: Show nicht lesbar: {e}"));
+                            self.show_log("warn", &format!("Backup: Show nicht lesbar: {e}"));
                         }
                     }
                     "/mirror/state" => {
                         if let Err(e) = self.desk.restore(&text(&a, 0), true, now) {
-                            log("warn", &format!("Backup: Zustand nicht lesbar: {e}"));
+                            self.show_log("warn", &format!("Backup: Zustand nicht lesbar: {e}"));
                         }
                     }
                     "/mirror/cmd" => {
@@ -707,6 +768,7 @@ impl Host {
         v["role"] = json!(if self.opt.backup { "backup" } else { "main" });
         v["peers"] = json!(self.peers());
         v["out"] = self.io.status();
+        v["locked"] = json!(self.desk.runner.locked);
         v.to_string()
     }
 
@@ -733,6 +795,13 @@ impl Host {
                 let state = self.desk.stage.autosave_data(now).to_string();
                 self.net.send_to(id, msg("/mirror/doc", vec![json!(self.desk.runner.doc_json())]));
                 self.net.send_to(id, msg("/mirror/state", vec![json!(state)]));
+                let lock = mirror::val_json(&[Val::I(self.desk.runner.locked as i64)]);
+                self.net.send_to(id, msg("/mirror/cmd", vec![json!("/show/lock"), json!(lock)]));
+                return;
+            }
+            "/show/versions" => {
+                let v = record::versions(&self.opt.data, &self.show_name());
+                self.net.send_to(id, msg("/show/versions", vec![json!(v.to_string())]));
                 return;
             }
             "/show/takeover" => {
@@ -797,6 +866,29 @@ impl Host {
         self.net.broadcast(&text);
     }
 
+    /// Prüfung der Cue-Liste, dazu was nur der Wirt weiß: fehlende Klangdateien, MIDI-Geräte
+    fn publish_check(&mut self) {
+        let mut all = self.desk.check();
+        let lib: Value = read(&self.opt.root.join("samples/lib/index.json")).ok()
+            .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        for c in self.desk.runner.doc["cues"].as_array().into_iter().flatten() {
+            let Some(sid) = c["src"].as_str().and_then(|s| s.strip_prefix("lib:")) else { continue };
+            let files = lib["sounds"][sid]["files"].as_array().cloned().unwrap_or_default();
+            if files.iter().filter_map(Value::as_str).any(|f| !self.opt.root.join("samples/lib").join(f).is_file()) {
+                all.push(json!({"id": c["id"], "level": "err", "text": format!("Klangdatei von „{sid}“ fehlt auf dem Server")}));
+            }
+        }
+        let (io, s) = (self.io.status(), &self.desk.runner.doc["settings"]);
+        let want = |k: &str| s[k].as_str().unwrap_or("").trim().to_string();
+        if !want("midiOut").is_empty() && io["midiOut"] == "" {
+            all.push(json!({"id": "", "level": "err", "text": format!("MIDI-Ausgang „{}“ nicht gefunden", want("midiOut"))}));
+        }
+        if !want("midiIn").is_empty() && io["midiIn"].as_array().is_none_or(|a| a.is_empty()) {
+            all.push(json!({"id": "", "level": "err", "text": format!("MIDI-Eingang „{}“ nicht gefunden", want("midiIn"))}));
+        }
+        self.publish("/show/check", msg("/show/check", vec![json!(Value::Array(all).to_string())]));
+    }
+
     fn publish_setup(&mut self) {
         let layout = net::read_layout(&self.opt.root);
         let library: Value = read(&self.opt.root.join("samples/lib/index.json")).ok()
@@ -822,6 +914,7 @@ impl Host {
         self.net.send_to(id, msg("/state/fx", vec![json!(self.desk.stage.fx_state()["chains"].to_string())]));
         self.net.send_to(id, msg("/show/doc", vec![json!(self.desk.runner.doc_json())]));
         self.net.send_to(id, self.show_list());
+        self.net.send_to(id, msg("/show/entries", vec![json!(self.journal.recent().to_string())]));
         self.net.send_to(id, msg("/show/state", vec![json!(self.show_state(now))]));
     }
 
@@ -831,6 +924,10 @@ impl Host {
             self.t_slow = now;
             self.publish_setup();
             self.engine.send(&osc::msg("/status", &[]));
+        }
+        if now >= self.t_check {
+            self.t_check = now + 5.0;
+            self.publish_check();
         }
         if now - self.t_state >= 0.1 && self.net.count() > 0 {
             self.t_state = now;
@@ -858,7 +955,9 @@ impl Host {
             let st = self.show_state(now);
             self.publish("/show/state", msg("/show/state", vec![json!(st)]));
             self.net.set_status(json!({"role": if self.opt.backup { "backup" } else { "main" },
-                                       "standby": self.standby.load(Ordering::Relaxed), "peers": self.peers()}));
+                                       "standby": self.standby.load(Ordering::Relaxed), "peers": self.peers(),
+                                       "show": self.show_name(), "locked": self.desk.runner.locked}));
+            self.save_session(false);
         }
         if now - self.t_hb >= 0.5 {
             self.t_hb = now;
@@ -866,13 +965,36 @@ impl Host {
         }
     }
 
+    /// Meldung: Konsole, Protokoll, Bedienplätze. Stufe „cue“ (Ablauf) steht nur im Protokoll und poppt nirgends auf.
     fn show_log(&mut self, level: &str, text: &str) {
         log(level, text);
-        self.net.broadcast(&msg("/show/log", vec![json!(level), json!(text)]));
+        let e = self.journal.add(Local::now(), level, text);
+        if level != "cue" {
+            self.net.broadcast(&msg("/show/log", vec![json!(level), json!(text)]));
+        }
+        self.net.broadcast(&msg("/show/entry", e.as_array().cloned().unwrap_or_default()));
     }
 
-    fn save_show(&self) {
-        self.write(&format!("shows/{}.json", self.show_name()), &self.desk.runner.doc_json());
+    fn save_session(&mut self, clean: bool) {
+        let r = &self.desk.runner;
+        let s = Session { show: self.show_name(), playhead: r.playhead.clone(), locked: r.locked };
+        if clean || s != self.session {
+            self.write("state/session.json", &s.json(clean));
+            self.session = s;
+        }
+    }
+
+    /// Den gespeicherten Stand der offenen Show als früheren Stand aufheben
+    fn keep_version(&mut self, now: f64) {
+        self.t_version = now;
+        if let Err(e) = record::keep_version(&self.opt.data, &self.show_name(), Local::now()) {
+            self.show_log("warn", &format!("Früherer Stand nicht gesichert: {e}"));
+        }
+    }
+
+    fn save_show(&mut self) {
+        let (name, json) = (self.show_name(), self.desk.runner.doc_json());
+        self.write(&format!("shows/{name}.json"), &json);
     }
 
     /// Show-Dateien: öffnen, neu, speichern unter, löschen (Namen: Buchstaben, Ziffern, _ und -, höchstens 40)
@@ -885,6 +1007,7 @@ impl Host {
             "open" => {
                 let json = read(&file).map_err(|_| format!("Show „{name}“ gibt es nicht"))?;
                 self.desk.open_show(&json, name, now)?;
+                self.keep_version(now);
             }
             "new" => {
                 if file.exists() {
@@ -907,6 +1030,7 @@ impl Host {
                 if name == self.show_name() {
                     return Err("Die geöffnete Show kann nicht gelöscht werden".into());
                 }
+                record::keep_version(&self.opt.data, name, Local::now())?; // gelöscht heißt nicht verloren
                 fs::remove_file(&file).map_err(|_| format!("Show „{name}“ gibt es nicht"))?;
                 let l = self.show_list();
                 self.net.broadcast(&l);
@@ -928,6 +1052,10 @@ impl Host {
             Some(Val::F(x)) => x.to_string(),
             None => String::new(),
         };
+        if self.desk.runner.locked && needs_unlock(addr) && !(addr == "/seq/rec" && matches!(text(0).as_str(), "" | "stop")) {
+            self.show_log("warn", "Show-Modus: Ändern ist gesperrt. Zum Bearbeiten erst entsperren.");
+            return Some(Next::Run);
+        }
         match addr {
             "/quit" if local => return Some(Next::Quit),
             "/ui/hello" => {}
@@ -939,6 +1067,16 @@ impl Host {
             "/show/open" | "/show/new" | "/show/saveas" | "/show/delete" => {
                 if let Err(e) = self.show_file(&addr[6..], &text(0), now) {
                     self.show_log("err", &e);
+                }
+            }
+            "/show/restore" => {
+                self.keep_version(now);
+                let name = self.show_name();
+                let r = record::read_version(&self.opt.data, &name, &text(0)).and_then(|j| self.desk.runner.replace_doc(&j));
+                match r {
+                    Ok(()) => self.show_log("info", &format!("Früherer Stand vom {} geöffnet (Rückgängig bringt den letzten zurück)",
+                                                             text(0).replace('_', " "))),
+                    Err(e) => self.show_log("err", &e),
                 }
             }
             "/room/save" => {
@@ -956,7 +1094,7 @@ impl Host {
             "/scene/save" => {
                 let name = text(0);
                 if !name_ok(&name) {
-                    log("warn", &format!("Szenen-Name {name} geht nicht"));
+                    self.show_log("warn", &format!("Szenen-Name {name} geht nicht"));
                     return Some(Next::Run);
                 }
                 let dir = self.opt.root.join("scenes/kern");
@@ -969,10 +1107,10 @@ impl Host {
                     Ok(()) => {
                         self.desk.stage.set_scene(&name, &json);
                         self.desk.stage.set_current_scene(Some(&name));
-                        log("info", &format!("Szene gespeichert: {name}"));
+                        self.show_log("info", &format!("Szene gespeichert: {name}"));
                         self.t_slow = 0.0;
                     }
-                    Err(e) => log("warn", &format!("Szene {name} nicht gespeichert: {e}")),
+                    Err(e) => self.show_log("warn", &format!("Szene {name} nicht gespeichert: {e}")),
                 }
             }
             _ => return None,
@@ -980,12 +1118,19 @@ impl Host {
         Some(Next::Run)
     }
 
-    fn write(&self, rel: &str, text: &str) {
+    fn write(&mut self, rel: &str, text: &str) {
         // erst daneben schreiben, dann umbenennen: nie eine halbe Datei
         let p = self.opt.data.join(rel);
         let tmp = p.with_extension("tmp");
         if let Err(e) = fs::write(&tmp, text).and_then(|_| fs::rename(&tmp, &p)) {
-            log("warn", &format!("{} nicht geschrieben: {e}", p.display()));
+            // einmal melden reicht: bei vollem Laufwerk käme das sonst alle 3 s
+            let m = format!("{} lässt sich nicht speichern: {e}", p.display());
+            if self.write_err != m {
+                self.show_log("err", &m);
+                self.write_err = m;
+            }
+        } else if !self.write_err.is_empty() {
+            self.write_err.clear();
         }
     }
 
@@ -1017,13 +1162,13 @@ impl Host {
                     let r = read(&self.opt.root.join("config/layout.json")).and_then(|t| Layout::parse(&t))
                         .and_then(|l| self.desk.stage.set_layout(l, now));
                     if let Err(e) = r {
-                        log("warn", &format!("Layout: {e}"));
+                        self.show_log("warn", &format!("Layout: {e}"));
                     }
                     self.t_slow = 0.0;
                 }
                 In::LayoutRebuild => {
                     // andere Lautsprecher: Klangdefinitionen neu bauen (sclang), dann Engine neu starten
-                    log("info", "Layout mit anderen Lautsprechern: baue Klangdefinitionen neu");
+                    self.show_log("info", "Layout mit anderen Lautsprechern: baue Klangdefinitionen neu");
                     let out = Command::new("sclang").arg(self.opt.root.join("engine/defs/build.scd"))
                         .env("QT_QPA_PLATFORM", "offscreen").current_dir(&self.opt.root).stdin(Stdio::null()).output();
                     match (out, read(&self.opt.root.join("engine/defs/out/defs.json"))) {
@@ -1031,12 +1176,12 @@ impl Host {
                             self.defs = d;
                             next = Next::Restart;
                         }
-                        _ => log("fehler", "Klangdefinitionen ließen sich nicht bauen – Engine läuft mit dem alten Layout weiter"),
+                        _ => self.show_log("err", "Klangdefinitionen ließen sich nicht bauen – Engine läuft mit dem alten Layout weiter"),
                     }
                 }
                 In::LibRescan => {
                     if let Err(e) = read(&self.opt.root.join("samples/lib/index.json")).and_then(|t| self.desk.set_library(&t)) {
-                        log("warn", &format!("Klangbibliothek: {e}"));
+                        self.show_log("warn", &format!("Klangbibliothek: {e}"));
                     }
                     self.t_slow = 0.0;
                 }
@@ -1083,7 +1228,7 @@ impl Host {
                                            &[Arg::I(l.buf), Arg::S(&p), Arg::I(0), Arg::I(0), Arg::I(l.channel)]));
             }
             if !self.engine.sync(Duration::from_secs(30)) {
-                log("warn", "Klänge laden dauert zu lange");
+                self.show_log("warn", "Klänge laden dauert zu lange");
             }
         }
         self.send_events(ev);
@@ -1098,12 +1243,12 @@ impl Host {
                         Val::S(s) => Arg::S(s),
                     }).collect();
                     if let Err(e) = self.cmd.send_to(&osc::msg(&addr, &a), (host.as_str(), port)) {
-                        log("warn", &format!("OSC an {host}:{port}: {e}"));
+                        self.show_log("warn", &format!("OSC an {host}:{port}: {e}"));
                     }
                 }
                 Out::Midi { bytes } => {
                     if !self.io.send_midi(&bytes) {
-                        log("warn", "MIDI: kein Ausgang gewählt oder gefunden");
+                        self.show_log("warn", "MIDI: kein Ausgang gewählt oder gefunden");
                     }
                 }
                 Out::Mirror { addr, args } => self.to_mirrors("/mirror/cmd", vec![json!(addr), json!(mirror::val_json(&args))]),
@@ -1124,8 +1269,16 @@ impl Host {
                 HostJob::Restart => next = Next::Restart,
             }
         }
+        for e in self.desk.runner.take_journal() {
+            self.show_log("cue", &e);
+        }
         if self.desk.runner.take_dirty().0 {
+            if now - self.t_version >= VERSION_GAP {
+                self.keep_version(now);
+            }
             self.save_show();
+            self.desk.preload();
+            self.t_check = 0.0;
             self.net.broadcast(&msg("/show/doc", vec![json!(self.desk.runner.doc_json())]));
             let l = self.show_list();
             self.net.broadcast(&l);
@@ -1134,7 +1287,7 @@ impl Host {
         }
         self.publish_state(now);
         if !self.engine.alive() {
-            log("warn", "scsynth ist weg – Neustart mit letztem Zustand");
+            self.show_log("err", "Ton-Engine ist ausgefallen – startet mit dem letzten Zustand neu");
             next = Next::Restart;
         }
         next
@@ -1147,6 +1300,7 @@ fn seed() -> u64 {
 
 fn main() {
     let opt = options();
+    catch_signals();
     let mut h = match Host::boot(opt) {
         Ok(h) => h,
         Err(e) => {
@@ -1159,14 +1313,18 @@ fn main() {
     let mut fails = 0;
     loop {
         let t0 = Instant::now();
+        if QUIT.load(Ordering::Relaxed) {
+            break;
+        }
         match h.tick() {
             Next::Run => {}
             Next::Quit => break,
+            Next::Restart if QUIT.load(Ordering::Relaxed) => break, // Strg+C trifft auch scsynth
             Next::Restart => {
                 // nicht endlos neu starten, wenn scsynth gar nicht mehr hochkommt
                 while let Err(e) = h.restart_engine() {
                     fails += 1;
-                    log("fehler", &format!("Neustart misslungen ({fails}): {e}"));
+                    h.show_log("err", &format!("Neustart der Ton-Engine misslungen ({fails}. Versuch): {e}"));
                     if fails >= 5 {
                         std::process::exit(1);
                     }
@@ -1179,6 +1337,8 @@ fn main() {
             thread::sleep(rest);
         }
     }
+    h.show_log("info", "Server beendet");
+    h.save_session(true);
     h.engine.stop();
 }
 

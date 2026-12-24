@@ -11,6 +11,7 @@ tiny_http = "0.12"
 midir = "0.10"
 mdns-sd = "0.21"
 if-addrs = "0.15"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

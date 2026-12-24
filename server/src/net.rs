@@ -143,6 +143,8 @@ fn ws_client(stream: TcpStream, id: u64, tx: Sender<In>, clients: Clients, pin: 
         }
     }
     ws.get_ref().set_read_timeout(Some(Duration::from_millis(15))).ok();
+    // Gerät ohne WLAN: nach 3 s abhängen, statt Meldungen endlos aufzustauen – es verbindet sich von selbst neu
+    ws.get_ref().set_write_timeout(Some(Duration::from_secs(3))).ok();
     let (out_tx, out_rx) = channel::<String>();
     clients.lock().unwrap().insert(id, Client { out: out_tx, ip, mirror: false });
     tx.send(In::Hello(id)).ok();
@@ -397,6 +399,9 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
     if *req.method() == Method::Post {
         if !cfg.pin.is_empty() && q.get("pin") != Some(&cfg.pin) {
             return reply_json(req, 403, json!({"error": "PIN fehlt oder falsch"}));
+        }
+        if matches!(path.as_str(), "/layout" | "/libdel") && status.lock().unwrap()["locked"] == true {
+            return reply_json(req, 409, json!({"error": "Show-Modus: Ändern ist gesperrt"}));
         }
         return match http_post(&mut req, &path, &q, cfg, tx) {
             Ok(v) => reply_json(req, 200, v),
