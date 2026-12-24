@@ -530,3 +530,18 @@ fn aenderungen_am_laufenden_cue_wirken_sofort() {
     x.to(40.0);
     assert!(x.on().is_empty());
 }
+
+#[test]
+fn sammelaenderung_ist_ein_schritt() {
+    let mut x = T::new(json!([{"id": "a", "type": "memo", "number": "1"}, {"id": "b", "type": "memo", "number": "2"}]));
+    let set = |id: &str, pre: f64| json!({"op": "set", "id": id, "patch": {"pre": pre}});
+    x.r.op(&json!({"op": "batch", "ops": [set("a", 1.0), set("b", 2.0)]}), x.now).unwrap();
+    let pre = |x: &T| x.r.doc["cues"].as_array().unwrap().iter().map(|c| c["pre"].as_f64().unwrap()).collect::<Vec<_>>();
+    assert_eq!(pre(&x), [1.0, 2.0]);
+    x.cmd("/show/undo", &[]);
+    assert_eq!(pre(&x), [0.0, 0.0]);
+    // geht eine Teiländerung schief, bleibt alles beim Alten
+    let bad = json!({"op": "batch", "ops": [set("a", 1.0), set("weg", 2.0)]});
+    assert!(x.r.op(&bad, x.now).is_err());
+    assert_eq!(pre(&x), [0.0, 0.0]);
+}

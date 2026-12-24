@@ -4,7 +4,7 @@ use super::cue::*;
 use super::*;
 
 impl Runner {
-    /// Änderung an der Show: add | set | del | move | settings | renumber
+    /// Änderung an der Show: add | set | del | move | settings | renumber | paste | group | list | listdel | batch
     pub fn op(&mut self, o: &Value, now: f64) -> Result<(), String> {
         self.clock = now;
         let before = self.doc.to_string();
@@ -339,6 +339,14 @@ impl Runner {
                 } else {
                     self.doc["lists"] = Value::Array(left);
                 }
+            }
+            "batch" => {
+                // mehrere Änderungen, die zusammen rückgängig gemacht werden
+                let mut any = false;
+                for sub in o.get("ops").and_then(Value::as_array).into_iter().flatten() {
+                    any |= self.op_inner(sub, now)?;
+                }
+                return Ok(any);
             }
             other => return Err(format!("unbekannte Änderung {other}")),
         }

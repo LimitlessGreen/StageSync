@@ -379,7 +379,7 @@ fn http_post(req: &mut Request, path: &str, q: &HashMap<String, String>, cfg: &N
         "/media" => {
             let name = q.get("name").cloned().unwrap_or_default();
             let size = req.body_length().map(|n| n as u64);
-            let name = cfg.media.put(&name, req.as_reader(), size).map_err(bad)?;
+            let name = cfg.media.put(&name, req.as_reader(), size, q.get("replace").is_some_and(|r| r == "1")).map_err(bad)?;
             Ok(json!({"name": name, "src": format!("file:{name}")}))
         }
         "/mediadel" => {

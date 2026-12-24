@@ -61,6 +61,22 @@ pub fn clean_name(n: &str) -> Option<String> {
     (!short.is_empty() && TYPES.contains(&ext.to_lowercase().as_str())).then(|| format!("{short}.{ext}"))
 }
 
+fn same_file(a: &Path, b: &Path) -> bool {
+    let len = |p: &Path| fs::metadata(p).map(|m| m.len()).ok();
+    if len(a) != len(b) {
+        return false;
+    }
+    let (Ok(a), Ok(b)) = (fs::File::open(a), fs::File::open(b)) else { return false };
+    let (mut a, mut b) = (std::io::BufReader::new(a).bytes(), std::io::BufReader::new(b).bytes());
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return true,
+            (Some(Ok(x)), Some(Ok(y))) if x == y => {}
+            _ => return false,
+        }
+    }
+}
+
 fn stamp(p: &Path) -> Option<String> {
     let m = fs::metadata(p).ok().filter(|m| m.is_file())?;
     let t = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
@@ -130,7 +146,9 @@ pub struct MediaFiles {
 
 impl MediaFiles {
     /// Datei annehmen: erst daneben schreiben, dann umbenennen. Gibt den Namen zurück, unter dem sie liegt.
-    pub fn put(&self, name: &str, from: &mut dyn Read, size: Option<u64>) -> Result<String, String> {
+    /// `replace`: eine vorhandene Datei gleichen Namens ersetzen. Sonst bleibt sie, und die neue heißt „Name 2“ –
+    /// der Ordner gilt für alle Shows.
+    pub fn put(&self, name: &str, from: &mut dyn Read, size: Option<u64>, replace: bool) -> Result<String, String> {
         let name = clean_name(name).ok_or("Dateiart geht nicht (wav, aiff, flac, mp3, m4a, ogg, opus …)")?;
         let tmp = self.dir.join(format!(".fertig/{}.{:?}.neu", name, thread::current().id()));
         let r = fs::File::create(&tmp).and_then(|mut f| {
@@ -141,15 +159,45 @@ impl MediaFiles {
         let r = match r {
             Ok(0) => Err("Datei ist leer".to_string()),
             Ok(n) if size.is_some_and(|s| s != n) => Err("Übertragung abgebrochen".to_string()),
-            Ok(_) => fs::rename(&tmp, self.dir.join(&name)).map_err(|e| e.to_string()),
+            Ok(_) => Ok(()),
             Err(e) => Err(e.to_string()),
         };
-        if let Err(e) = r {
+        let r = r.and_then(|_| {
+            let mut to = name.clone();
+            let (stem, ext) = name.rsplit_once('.').unwrap();
+            let mut n = 2;
+            while self.dir.join(&to).exists() {
+                if same_file(&tmp, &self.dir.join(&to)) {
+                    fs::remove_file(&tmp).ok();
+                    return Ok(to);
+                }
+                if replace {
+                    self.bin(&to)?;
+                    break;
+                }
+                to = format!("{stem} {n}.{ext}");
+                n += 1;
+            }
+            fs::rename(&tmp, self.dir.join(&to)).map_err(|e| e.to_string())?;
+            Ok(to)
+        });
+        if r.is_err() {
             fs::remove_file(&tmp).ok();
-            return Err(e);
         }
         self.rescan();
-        Ok(name)
+        r
+    }
+
+    /// gelöscht oder ersetzt heißt nicht verloren
+    fn bin(&self, name: &str) -> Result<(), String> {
+        let bin = self.dir.join(".geloescht");
+        fs::create_dir_all(&bin).ok();
+        let mut to = bin.join(name);
+        if to.exists() {
+            let t = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+            to = bin.join(format!("{t} {name}"));
+        }
+        fs::rename(self.dir.join(name), to).map_err(|e| e.to_string())
     }
 
     pub fn rescan(&self) {
@@ -160,10 +208,7 @@ impl MediaFiles {
         if !self.items.lock().unwrap().contains_key(name) || name.contains(['/', '\\']) {
             return Err("Datei gibt es nicht".into());
         }
-        // gelöscht heißt nicht verloren
-        let bin = self.dir.join(".geloescht");
-        fs::create_dir_all(&bin).ok();
-        fs::rename(self.dir.join(name), bin.join(name)).map_err(|e| e.to_string())?;
+        self.bin(name)?;
         self.rescan();
         Ok(())
     }
@@ -435,7 +480,17 @@ mod tests {
         }
         let m = Media::open(&data);
         let f = m.files();
-        let name = f.put("Ton 1.flac", &mut fs::File::open(&mp3).unwrap(), None).unwrap();
+        let name = f.put("Ton 1.flac", &mut fs::File::open(&mp3).unwrap(), None, false).unwrap();
+        // gleiche Datei noch einmal: keine Kopie; andere gleichen Namens: neuer Name, oder ersetzt und aufgehoben
+        assert_eq!(f.put("Ton 1.flac", &mut fs::File::open(&mp3).unwrap(), None, false).unwrap(), "Ton 1.flac");
+        assert_eq!(f.put("Doppelt.wav", &mut &b"eins"[..], None, false).unwrap(), "Doppelt.wav");
+        assert_eq!(f.put("Doppelt.wav", &mut &b"zwei"[..], None, false).unwrap(), "Doppelt 2.wav");
+        assert_eq!(f.put("Doppelt.wav", &mut &b"drei"[..], None, true).unwrap(), "Doppelt.wav");
+        assert_eq!(fs::read(data.join("media/Doppelt.wav")).unwrap(), b"drei");
+        assert_eq!(fs::read(data.join("media/.geloescht/Doppelt.wav")).unwrap(), b"eins");
+        for n in ["Doppelt.wav", "Doppelt 2.wav"] {
+            fs::remove_file(data.join("media").join(n)).unwrap();
+        }
         fs::write(data.join("media/kaputt.wav"), b"nix").unwrap();
         let wait = |ok: &dyn Fn(&Items) -> bool| {
             for _ in 0..200 {

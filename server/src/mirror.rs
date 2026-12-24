@@ -85,7 +85,7 @@ fn fetch(base: &str, pin: &str, name: &str, media: &MediaFiles) -> Result<(), St
         }
     }
     let mut body = r.take(size.unwrap_or(u64::MAX));
-    media.put(name, &mut body, size).map(|_| ())
+    media.put(name, &mut body, size, true).map(|_| ())
 }
 
 /// Fehlende Audio-Dateien im Hintergrund nachladen: `list` = [[Name, Größe], …]
