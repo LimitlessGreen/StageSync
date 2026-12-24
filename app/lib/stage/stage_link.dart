@@ -112,7 +112,7 @@ class StageLink extends ChangeNotifier {
   String? error;
   WebSocketChannel? _ch;
   StreamSubscription? _sub;
-  Timer? _retry, _watch, _soon;
+  Timer? _retry, _watch, _soon, _flash;
   bool _wanted = false;
 
   /// Der Server meldet sich 10-mal je Sekunde. Bleibt er so lange stumm, ist die Verbindung tot, auch wenn das
@@ -161,6 +161,8 @@ class StageLink extends ChangeNotifier {
     goAt = DateTime.now();
     send('/show/go', [playhead, if (_serverT > 0) _serverT]);
     notifyListeners();
+    _flash?.cancel();
+    _flash = Timer(const Duration(milliseconds: 270), notifyListeners);
   }
 
   /// Alles, was läuft, anhalten bzw. weiterlaufen lassen ([id]: nur diesen Cue)
@@ -689,9 +691,9 @@ class StageLink extends ChangeNotifier {
       if (_same[key] == data) return;
       _same[key] = data;
     }
-    // viele Meldungen je Sekunde: höchstens 30-mal je Sekunde neu zeichnen
+    // viele Meldungen je Sekunde: höchstens 10-mal je Sekunde neu zeichnen (die eigenen Regler zeichnen sich selbst)
     if (handle(addr, a)) {
-      _soon ??= Timer(const Duration(milliseconds: 33), () {
+      _soon ??= Timer(const Duration(milliseconds: 90), () {
         _soon = null;
         notifyListeners();
       });
@@ -707,9 +709,13 @@ class StageLink extends ChangeNotifier {
         return true;
       case '/show/state':
         final s = jsonDecode(a[0] as String) as Map<String, dynamic>;
+        // die Uhr des Servers läuft immer; steht sonst alles still, gibt es nichts neu zu zeichnen
+        _serverT = _d(s.remove('t') ?? 0);
+        final text = jsonEncode(s);
+        if (_same[addr] == text) return false;
+        _same[addr] = text;
         playhead = s['playhead'] as String? ?? '';
         locked = s['locked'] == true;
-        _serverT = _d(s['t'] ?? 0);
         final out = (s['out'] as Map?) ?? const {};
         midiOut = '${out['midiOut'] ?? ''}';
         midiIn = ((out['midiIn'] as List?) ?? const []).cast<String>();
@@ -840,11 +846,13 @@ class StageLink extends ChangeNotifier {
         }
         return true;
       case '/state/meta':
+        final was = (scene, master, monitor);
         scene = a.isNotEmpty ? a[0].toString() : '';
         master = a.length > 2 ? _d(a[2]) : master;
         if (a.length > 5) monitor = (_d(a[4]), _d(a[5]));
         cpu = a.length > 6 ? _d(a[6]) : cpu;
-        return true;
+        // die Rechenlast schwankt ständig: sie wird mit der Uhr zusammen neu gezeichnet
+        return was != (scene, master, monitor);
       case '/setup/speakers':
         speakers = [
           for (var i = 0; i + 3 < a.length; i += 4)
@@ -902,6 +910,7 @@ class StageLink extends ChangeNotifier {
     _wanted = false;
     _retry?.cancel();
     _soon?.cancel();
+    _flash?.cancel();
     _close();
     reveal.dispose();
     meterTick.dispose();

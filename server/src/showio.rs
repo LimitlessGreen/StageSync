@@ -44,7 +44,7 @@ pub struct ShowIo {
     pub rx: Receiver<Ev>,
     bind: String,
     osc_port: u16,
-    osc_stop: Option<Arc<AtomicBool>>,
+    osc_stop: Option<(Arc<AtomicBool>, thread::JoinHandle<()>)>,
     ins: Vec<(String, MidiInputConnection<()>, Arc<AtomicBool>)>,
     want_in: String,
     want_out: String,
@@ -98,8 +98,13 @@ impl ShowIo {
         let mut log = Vec::new();
         let port = s["oscIn"].as_u64().or_else(|| s["oscIn"].as_str().and_then(|x| x.parse().ok())).unwrap_or(0) as u16;
         if port != self.osc_port {
-            if let Some(stop) = self.osc_stop.take() {
+            if let Some((stop, thread)) = self.osc_stop.take() {
                 stop.store(true, Ordering::Relaxed);
+                // Empfänger wecken und abwarten: sonst hält er den Port noch, wenn die nächste Show denselben will
+                if let Ok(s) = UdpSocket::bind("127.0.0.1:0") {
+                    s.send_to(&[], ("127.0.0.1", self.osc_port)).ok();
+                }
+                thread.join().ok();
             }
             self.osc_port = port;
             if let Err(e) = self.open_osc() {
@@ -124,10 +129,10 @@ impl ShowIo {
         }
         let sock = UdpSocket::bind((self.bind.as_str(), port)).map_err(|e| format!("OSC-Fernsteuerung Port {port}: {e}"))?;
         let stop = Arc::new(AtomicBool::new(false));
-        self.osc_stop = Some(stop.clone());
         let tx = self.tx.clone();
         sock.set_read_timeout(Some(Duration::from_millis(200))).ok();
-        thread::spawn(move || {
+        let flag = stop.clone();
+        let thread = thread::spawn(move || {
             let mut buf = [0u8; 4096];
             while !stop.load(Ordering::Relaxed) {
                 if let Ok(n) = sock.recv(&mut buf) {
@@ -139,6 +144,7 @@ impl ShowIo {
                 }
             }
         });
+        self.osc_stop = Some((flag, thread));
         Ok(())
     }
 
@@ -293,6 +299,16 @@ impl ShowIo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn osc_port_sofort_wieder_frei() {
+        let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut io = ShowIo::new("127.0.0.1");
+        for p in [port, 0, port, 0, port] {
+            let log = io.configure(&json!({"oscIn": p}));
+            assert!(!log.iter().any(|l| l.0 == "err"), "{log:?}");
+        }
+    }
 
     #[test]
     fn deuten() {

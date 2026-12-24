@@ -23,6 +23,7 @@ void main() {
     final l = StageLink();
     await l.connect(host!, Platform.environment['STAGE_TEST_PIN'] ?? '');
     await until(() => l.connected, 'verbunden');
+    l.setLocked(false); // im Show-Modus weist der Server Änderungen ab
     await until(() => l.doc != null && l.objs.isNotEmpty, 'Show und Objekte');
     print(
         'Show ${l.doc!['name']}: ${l.cues.length} Cues, ${l.objs.length} Objekte, Zeiger ${l.playhead}');
@@ -249,6 +250,7 @@ void main() {
     final l = StageLink();
     await l.connect(host!, Platform.environment['STAGE_TEST_PIN'] ?? '');
     await until(() => l.connected, 'verbunden');
+    l.setLocked(false); // im Show-Modus weist der Server Änderungen ab
     await until(() => l.rooms.isNotEmpty && l.roomP.isNotEmpty, 'Räume und Hallwerte');
     print('Räume ${l.rooms}, aktuell ${l.roomName} ${l.roomP}, Szenen ${l.scenes}');
 

@@ -54,6 +54,8 @@ class _StageShellState extends ConsumerState<StageShell> {
   StreamSubscription? _logSub;
   DateTime _escAt = DateTime(0);
 
+  int _sec = -1;
+
   /// letzte Warnung oder Fehlermeldung, steht einige Sekunden oben über der Kopfzeile
   (String, String)? _toast;
   Timer? _toastEnd;
@@ -72,9 +74,16 @@ class _StageShellState extends ConsumerState<StageShell> {
   void initState() {
     super.initState();
     _awake(true);
-    // Zeiten laufender Cues und Uhr 5-mal je Sekunde neu zeichnen
-    _tick = Timer.periodic(
-        const Duration(milliseconds: 200), (_) => setState(() {}));
+    // Zeiten laufender Cues 5-mal je Sekunde neu zeichnen, sonst (Uhr, Rechenlast) nur im Sekundentakt.
+    // Mit NVIDIA-Treiber zeichnet die App auf dem Prozessor, den der Ton braucht.
+    _tick = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      final l = ref.read(stageLinkProvider);
+      final sec = DateTime.now().second;
+      final run =
+          l.active.any((a) => !a.hold) || (pane == Pane.stage && l.connected);
+      if (!run && sec == _sec) return;
+      setState(() => _sec = sec);
+    });
     SharedPreferences.getInstance().then((p) {
       final i = p.getInt('stage_pane');
       if (i != null && i < Pane.values.length && mounted) {

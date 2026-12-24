@@ -102,7 +102,7 @@ StageSync $VER – Show-Paket für Linux ($ARCH)
 
 1. Systemteile: ./check-deps.sh  (scsynth ist Pflicht, VSTPlugin und pw-jack je nach Einsatz)
 2. Server:      ./start-show.sh   → Browser-Pult http://localhost:8080
-3. Bedienplatz: ./start-app.sh  (nimmt bei NVIDIA-Treiber Mesa, sonst zeichnet das Fenster verschoben;
+3. Bedienplatz: ./start-app.sh  (zeichnet bei NVIDIA-Treiber ohne Grafikkarte, sonst wäre das Fenster verschoben;
                 oder die Handy-App, Server per Adresse/QR)
 Daten liegen in ~/.local/share/stagesync (STAGESYNC_DATA), nicht im Paket.
 EOF

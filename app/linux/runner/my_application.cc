@@ -55,6 +55,11 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_default_size(window, 1280, 720);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  // Ohne Grafikkarte (tools/start_app.sh bei NVIDIA-Treiber) zeichnet Skia auf dem Prozessor; Impeller kann das nicht
+  // und braucht über Mesa ein Vielfaches an Rechenzeit, die der Ton auf demselben Rechner nötiger hat.
+  if (g_strcmp0(g_getenv("FLUTTER_LINUX_RENDERER"), "software") == 0) {
+    fl_dart_project_set_enable_impeller(project, FALSE);
+  }
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 

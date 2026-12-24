@@ -36,12 +36,15 @@ class WallClock extends StatefulWidget {
 
 class _WallClockState extends State<WallClock> {
   late final Timer _t;
+  int _sec = -1;
 
   @override
   void initState() {
     super.initState();
-    _t = Timer.periodic(
-        const Duration(milliseconds: 250), (_) => setState(() {}));
+    _t = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      final n = DateTime.now().second;
+      if (n != _sec) setState(() => _sec = n);
+    });
   }
 
   @override
