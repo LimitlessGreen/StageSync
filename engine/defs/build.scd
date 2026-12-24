@@ -158,6 +158,32 @@ def.(\smp_shot, { |out, bufL, bufR, rate = 1, amp = 1, pan = 0|
 	Out.ar(out, sig * env * amp);
 });
 
+// ---------------------------------------------------------------- Audio-Dateien der Cue-Liste (Ablauf im Kern: player.rs)
+// Zählt die Samples des laufenden Abschnitts; am Ende springt der Leser samplegenau zu `nstart` und spielt dort `nlen`
+// Samples weiter. nlen < 0 = Schluss. Der Kern merkt nach jedem Sprung den nächsten Abschnitt vor.
+def.(\cue_file, { |out, bufL, bufR, len0 = 48000, nstart = 0, nlen = -1, rate = 1, env = 0, env0 = 0, eTime = 0|
+	var r = BufRateScale.ir(bufL) * Ramp.kr(rate, 0.05);
+	var fb = LocalIn.ar(1);
+	var pos = Phasor.ar(0, r, 0, fb + (len0 * (fb <= 0)));
+	var jump = HPZ1.ar(pos) < 0;
+	var len = Latch.ar(K2A.ar(nlen), jump);
+	var over = SetResetFF.ar(jump * (K2A.ar(nlen) < 0));
+	var go = jump * (K2A.ar(nlen) > 0) * (1 - over);
+	var db = VarLag.kr(env, eTime, warp: \lin, start: env0);
+	var amp = db.dbamp * (db > -59.9) * Slew.ar(1 - over, 1e6, 250);
+	LocalOut.ar(len);
+	SendReply.ar(go, '/cueseg', PulseCount.ar(go));
+	FreeSelf.kr(TDelay.kr(A2K.kr(over), 0.05));
+	Out.ar(out, [PlayBuf.ar(1, bufL, r, go, nstart), PlayBuf.ar(1, bufR, r, go, nstart)] * amp);
+});
+// fest auf Lautsprecher: Kanal 1 und 2 mit eigenem Pegel je Lautsprecher, ohne Laufzeiten, Hall und Sub-Weiche
+def.(\spatDir, { |in, spk = 0, gain = 1, gfade = 0.3, gate = 1, fade = 2|
+	var env = EnvGen.kr(Env.asr(fade, 1, fade, \sin), gate, doneAction: 2);
+	var g = NamedControl.kr(\gains, 0 ! (2 * nSpk), 0.02);
+	var sig = In.ar(in, 2) * Lag.kr(gain, gfade) * env;
+	Out.ar(spk, nSpk.collect { |i| (sig[0] * g[i]) + (sig[1] * g[nSpk + i]) });
+});
+
 // ---------------------------------------------------------------- Klangquellen (prozedural, epochentreu)
 def.(\src_waves, { |out, density = 0.5|
 	var swell = LFNoise2.kr(0.12).range(0.2, 1) * SinOsc.kr(0.09 + LFNoise1.kr(0.05).range(0, 0.04)).range(0.35, 1);

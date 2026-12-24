@@ -135,6 +135,11 @@ impl Player {
         self.t0 + (self.segs[self.i].1 - self.pos0) / self.rate
     }
 
+    /// Zeitpunkt, von dem aus die Stelle gerechnet wird (nach einem Sprung: der Sprung)
+    pub fn seg_start(&self) -> f64 {
+        self.t0
+    }
+
     /// Restlänge des laufenden Abschnitts in Sekunden der Datei
     pub fn seg_rest(&self, t: f64) -> f64 {
         self.segs[self.i].1 - self.pos(t)

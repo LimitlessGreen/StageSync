@@ -5,7 +5,7 @@
 //! bei Änderung, Wiederherstellen, MIDI-Fader, `/engine/restart`. Dateien und Neustart erledigt der Wirt: `take_host`.
 
 use crate::seq::{self, Seqs};
-use crate::show::{Out, Runner, Val};
+use crate::show::{variant, Out, Runner, Val};
 use crate::stage::{Config, Layout, Load, Stage};
 use crate::Event;
 use serde_json::Value;
@@ -20,6 +20,15 @@ pub enum HostJob {
     Autosave { json: String },
     /// Engine neu starten und danach `restore(…, true)` aufrufen
     Restart,
+}
+
+/// Audio-Datei im Arbeitsordner, umgewandelt auf 48 kHz
+#[derive(Clone, Debug, PartialEq)]
+pub struct Media {
+    pub name: String,
+    pub path: String,
+    pub stereo: bool,
+    pub seconds: f64,
 }
 
 pub struct Desk {
@@ -48,11 +57,24 @@ impl Desk {
         self.stage.set_library(index_json)
     }
 
+    /// Audio-Dateien der Shows, siehe `Media`
+    pub fn set_media(&mut self, media: &[Media], now: f64) {
+        self.runner.set_media(media.iter().map(|m| (m.name.clone(), m.seconds)).collect());
+        let files: Vec<(String, String, bool)> = media.iter().map(|m| (m.name.clone(), m.path.clone(), m.stereo)).collect();
+        self.stage.set_media(&files, now);
+    }
+
     /// Show öffnen und die Klänge aller Audio-Cues zum Laden anmelden.
     pub fn open_show(&mut self, json: &str, name: &str, now: f64) -> Result<(), String> {
         self.runner.open(json, name, now)?;
         self.preload();
+        // Dateien der vorigen Show aus dem Speicher nehmen
+        let used: Vec<String> = self.runner.doc["cues"].as_array().into_iter().flatten()
+            .filter_map(|c| c["src"].as_str()?.strip_prefix("file:"))
+            .flat_map(|n| [n.to_string()].into_iter().chain(self.runner.variants(n)))
+            .collect();
         self.pump(now);
+        self.stage.keep_files(&used, now);
         Ok(())
     }
 
@@ -63,6 +85,9 @@ impl Desk {
         for c in &cues {
             if let Some(s) = c["src"].as_str() {
                 self.stage.preload(s);
+                if let (Some(n), true) = (s.strip_prefix("file:"), c["keep"] == true) {
+                    self.stage.preload(&format!("file:{}", variant(n, c["rate"].as_f64().unwrap_or(1.0).clamp(0.25, 4.0))));
+                }
             }
             if let Some(s) = c["scene"].as_str() {
                 self.stage.preload_scene(s);
@@ -206,6 +231,9 @@ impl Desk {
                 }
             }
         }
+        if full {
+            self.runner.replay(now);
+        }
         self.pump(now);
         r
     }
@@ -245,8 +273,19 @@ impl Desk {
         std::mem::take(&mut self.host)
     }
 
-    /// Antwort von scsynth (VST3: `/vst_open`, `/vst_param`, …); der Wirt reicht alles herein, was von der Engine kommt
+    /// Antwort von scsynth (VST3: `/vst_open`, `/vst_param`, …); der Wirt reicht alles herein, was von der Engine kommt.
+    /// Bei `/cueseg` (Sprung in einer Audio-Datei) ist `now` die Zeit abzüglich des Vorlaufs, mit dem er Ereignisse schickt.
     pub fn engine_reply(&mut self, addr: &str, args: &[Val], now: f64) {
+        if addr == "/cueseg" {
+            // [Knoten, Kennung, Nummer des Sprungs]
+            if let (Some(Val::I(node)), Some(n)) = (args.first(), args.get(2)) {
+                let n = match n { Val::F(x) => *x as i64, Val::I(i) => *i, _ => 0 };
+                if let Some(obj) = self.stage.file_obj(*node as i32) {
+                    self.runner.on_seg(&obj, n, now);
+                }
+            }
+            return;
+        }
         self.stage.engine_reply(addr, args, now);
         self.pump(now);
     }

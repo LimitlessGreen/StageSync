@@ -30,6 +30,11 @@ impl Runner {
         v
     }
 
+    /// vorhandene vorgerechnete Fassungen einer Datei
+    pub fn variants(&self, name: &str) -> Vec<String> {
+        self.media.keys().filter(|k| k.strip_prefix(name).is_some_and(|r| r.starts_with('@'))).cloned().collect()
+    }
+
     /// Abschnitte, Kurve, Tempo, Quelle und Maßstab eines Datei-Cues
     fn file_parts(&self, c: &Cue) -> Result<(Vec<crate::player::Seg>, Vec<(f64, f64)>, f64, String, f64), String> {
         let name = s(c, "src").strip_prefix("file:").unwrap_or("");
@@ -85,13 +90,21 @@ impl Runner {
         let steps = p.step(t);
         a.due = Some(p.due());
         let obj = Self::obj_of(&id);
+        let mut bends = 0;
         for st in steps {
             match st {
                 Step::Next(n) => {
                     let (at, len) = n.unwrap_or((0.0, -1.0));
                     self.eng("/cue/seg", vec![Val::S(obj.clone()), Val::F(at), Val::F(len)]);
                 }
-                Step::Env(db, sec) => self.eng("/cue/env", vec![Val::S(obj.clone()), Val::F(db.max(SILENT)), Val::F(sec)]),
+                Step::Env(db, sec) => {
+                    // nach einem Sprung erst auf den neuen Wert, dann weiter: im selben Block zählte nur das Letzte
+                    let late = 0.01 * bends as f64;
+                    self.clock = t + late;
+                    self.eng("/cue/env", vec![Val::S(obj.clone()), Val::F(db.max(SILENT)), Val::F((sec - late).max(0.0))]);
+                    self.clock = t;
+                    bends += 1;
+                }
                 Step::Passed => self.hand_over(&id, t),
                 Step::End => {
                     self.hand_over(&id, t);
@@ -114,8 +127,11 @@ impl Runner {
     pub fn on_seg(&mut self, obj: &str, n: i64, at: f64) {
         let Some(a) = self.active.iter_mut().find(|a| a.hold.is_none() && Self::obj_of(&a.id) == obj) else { return };
         if let Some(p) = &mut a.player {
-            p.synced(n, at);
-            a.due = Some(p.due());
+            // kleine Unterschiede sind nur Laufzeit der Meldung
+            if n != p.n || (p.seg_start() - at).abs() > 0.004 {
+                p.synced(n, at);
+                a.due = Some(p.due());
+            }
         }
     }
 

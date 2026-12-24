@@ -14,6 +14,8 @@
 //! Mitschnitt (aus `show.scd`, nur nativ): `/rec/start|stop [bin]` schreibt mit DiskOut in den Ordner aus `set_rec_dir`.
 //! Sicherung: `autosave_data` / `restore`; Abläufe und der Takt der Sicherung liegen in `desk.rs`.
 
+mod file;
+
 use crate::fx::{self, Chain, Fx, PluginInfo};
 use crate::graph::{ag_keys, Graph, V};
 use crate::props::{Act, BigBen, Loco, Mode, ANLAESSE};
@@ -324,6 +326,14 @@ struct Obj {
     /// Pegel aus dem Steuergraphen (dB), solange „Pegel“ verbunden ist. Der Fader (`gain_db`) kommt als Trim dazu.
     graph_gain: Option<f64>,
     graph_gain_seen: bool,
+    /// Absenkung durch andere Cues (dB)
+    duck: f64,
+    gain_ramp: Option<file::Ramp>,
+    duck_ramp: Option<file::Ramp>,
+    /// Audio-Datei: spielender Knoten (-1 = keiner)
+    file_node: i32,
+    /// fest auf Lautsprecher statt im Raum: {Lautsprecher: [dB Kanal 1, dB Kanal 2]}
+    levels: Option<Value>,
 }
 
 /// Klang eines Audio-Cues (`/cue/add`): gehört zur Cue-Liste, nicht zur Szene – er überlebt Szenenwechsel und
@@ -335,7 +345,7 @@ pub fn is_cue(id: &str) -> bool {
 impl Obj {
     /// Verstärkung am Spatializer: Fader plus Pegel aus dem Graphen, stumm = 0
     fn amp(&self) -> f64 {
-        if self.mute || self.paused { 0.0 } else { dbamp(self.gain_db + self.graph_gain.unwrap_or(0.0)) }
+        if self.mute || self.paused { 0.0 } else { dbamp(self.gain_db + self.duck + self.graph_gain.unwrap_or(0.0)) }
     }
 }
 
@@ -417,6 +427,7 @@ fn ag_def(ty: &str) -> Option<&'static str> {
 enum Job {
     Send(Vec<u8>),
     FreeBus(i32),
+    FreeBuf(i32),
     /// Quelle eines angehaltenen Audio-Cues stehen lassen (Objekt, Quellknoten)
     Hold(String, i32),
 }
@@ -501,6 +512,10 @@ pub struct Stage {
     rec_count: u32,
     /// Ordner für die Presets der automatischen Sicherung (vom Wirt)
     state_fx_dir: Option<String>,
+    /// Audio-Dateien der Shows (Name → Pfad, Puffer)
+    files: HashMap<String, file::FileEntry>,
+    free_bufs: Vec<i32>,
+    needs: Vec<i32>,
 }
 
 fn room(t60: f64, size: f64, damp: f64, pre: f64, amp: f64) -> Room {
@@ -575,6 +590,9 @@ impl Stage {
             rec_buf: [None; 2],
             rec_count: 0,
             state_fx_dir: None,
+            files: HashMap::new(),
+            free_bufs: Vec::new(),
+            needs: Vec::new(),
             layout,
             cfg,
         }
@@ -679,6 +697,8 @@ impl Stage {
     pub fn preload(&mut self, src: &str) {
         if let Some(sid) = src.strip_prefix("lib:") {
             self.ensure_bufs(sid);
+        } else if let Some(name) = src.strip_prefix("file:") {
+            self.ensure_file(name);
         }
     }
 
@@ -790,12 +810,19 @@ impl Stage {
                 if let Some(t) = o.bigben.as_ref().and_then(|b| b.next) {
                     pick(t, 4, i, &mut best);
                 }
+                for r in [&o.gain_ramp, &o.duck_ramp].into_iter().flatten() {
+                    pick(r.next, 5, i, &mut best);
+                }
             }
             let Some((t, kind, i)) = best else { break };
             match kind {
                 0 => match self.jobs.remove(i).2 {
                     Job::Send(m) => self.emit(t, m),
                     Job::FreeBus(b) => self.free_bus.push(b),
+                    Job::FreeBuf(b) => {
+                        self.emit(t, osc::msg("/b_free", &[Arg::I(b)]));
+                        self.free_bufs.push(b);
+                    }
                     Job::Hold(id, node) => {
                         // inzwischen weiter oder ersetzt: nichts tun
                         if self.objects.iter().any(|o| o.id == id && o.src == node && o.paused) {
@@ -816,6 +843,7 @@ impl Stage {
                     }
                     self.update_obj(i, t);
                 }
+                5 => self.ramp_step(i, t),
                 3 => {
                     self.graph_next = Some(t + GRAPH_DT);
                     self.control_tick(t);
@@ -862,6 +890,9 @@ impl Stage {
         for (k, v) in ctl {
             a.push(Arg::S(k));
             a.push(Arg::F(*v as f32));
+            if k.starts_with("buf") {
+                self.needs.push(*v as i32);
+            }
         }
         let m = osc::msg("/s_new", &a);
         self.emit(t, m);
@@ -882,6 +913,9 @@ impl Stage {
     }
 
     fn setn(&mut self, t: f64, node: i32, name: &str, vals: &[f64]) {
+        if name == "bufs" {
+            self.needs.extend(vals.iter().map(|v| *v as i32));
+        }
         let mut a = vec![Arg::I(node), Arg::S(name), Arg::I(vals.len() as i32)];
         a.extend(vals.iter().map(|v| Arg::F(*v as f32)));
         let m = osc::msg("/n_setn", &a);
@@ -1031,6 +1065,9 @@ impl Stage {
         if o.kind == Kind::Mic {
             return "spatMic".into();
         }
+        if o.levels.is_some() {
+            return "spatDir".into();
+        }
         // mit Ton-Eingang aus dem Graphen immer zweikanalig
         let st = o.stereo || o.ag_in.is_some() || !o.fx.fx.is_empty();
         format!("spat{}{}", if st { "S" } else { "M" }, if o.width > 0.0 { "W" } else { "P" })
@@ -1063,6 +1100,10 @@ impl Stage {
         }
         if self.objects[i].spat_def != Self::spat_def_for(&self.objects[i]) {
             self.make_spat(i, 0.25, t); // Punkt <-> breit: Variante überblenden
+        }
+        if let Some(l) = &self.objects[i].levels {
+            let (g, node) = (self.direct_gains(l, self.objects[i].stereo), self.objects[i].spat);
+            return self.setn(t, node, "gains", &g);
         }
         let o = &self.objects[i];
         let n = self.layout.n();
@@ -1104,14 +1145,23 @@ impl Stage {
     #[allow(clippy::too_many_arguments)]
     fn add_obj(&mut self, id: &str, src: &str, pos: P, gain_db: f64, density: f64, width: f64, ch: Option<f64>,
                fade: f64, kind: Kind, t: f64) -> Option<usize> {
+        self.add_obj_with(id, src, pos, gain_db, density, width, ch, fade, kind, 0.0, None, t)
+    }
+
+    /// dazu Absenkung und feste Wege auf die Lautsprecher (`levels`)
+    #[allow(clippy::too_many_arguments)]
+    fn add_obj_with(&mut self, id: &str, src: &str, pos: P, gain_db: f64, density: f64, width: f64, ch: Option<f64>,
+                    fade: f64, kind: Kind, duck: f64, levels: Option<Value>, t: f64) -> Option<usize> {
         let lib = src.strip_prefix("lib:").map(String::from);
         let inp = src.strip_prefix("in:").map(|s| {
             let mut p = s.split('+');
             let first = p.next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(1).max(1) - 1;
             (first as f64, if p.next().is_some() { 1.0 } else { 0.0 })
         });
+        let file = src.strip_prefix("file:");
         let known = match &lib {
             Some(sid) => self.ensure_bufs(sid),
+            None if file.is_some() => self.ensure_file(file.unwrap()),
             None => inp.is_some() || SYNTH_SOURCES.contains(&src) || src == "src_mic",
         };
         if !known {
@@ -1125,6 +1175,7 @@ impl Stage {
             width, rev: 1.0, lpf: 20000.0, hpf: 20.0, pitch: 1.0, lfe: 1.0, smode: "synth".into(), stereo: false,
             mic_ch: ch, src: -1, spat: -1, spat_def: String::new(), lib: None, last_buf: None, mover: None, task: None,
             loco: None, bigben: None, ag_in: None, fx: Chain::default(), graph_gain: None, graph_gain_seen: false,
+            duck, gain_ramp: None, duck_ramp: None, file_node: -1, levels,
         };
         let node = self.node();
         o.src = node;
@@ -1154,6 +1205,11 @@ impl Stage {
             }
             o.smode = mode;
             o.lib = Some(sid);
+        } else if let Some(name) = file {
+            // den Knoten darin legt `cue_play` an
+            self.emit(t, osc::msg("/g_new", &[Arg::I(node), Arg::I(0), Arg::I(G_SRC)]));
+            o.smode = "file".into();
+            o.stereo = self.file_bufs(name).is_some_and(|b| b.0 != b.1);
         } else if let Some((c, st)) = inp {
             o.smode = "input".into();
             o.stereo = st > 0.0;
@@ -1247,6 +1303,7 @@ impl Stage {
                                        steps: ((sec * 30.0) as i64).max(1) as u32, i: 0, next: t });
             }
             "gain" => {
+                self.objects[i].gain_ramp = None;
                 self.objects[i].gain_db = a0;
                 if !self.objects[i].mute {
                     let (node, g) = (self.objects[i].spat, self.objects[i].amp());
@@ -1289,6 +1346,7 @@ impl Stage {
                     self.set(t, node, &[("t_trig", 1.0)]);
                 }
             }
+            "pitch" if self.objects[i].smode == "file" => {} // das Tempo einer Datei führt die Cue-Liste
             "pitch" => {
                 let p = a0.clamp(0.25, 4.0);
                 self.objects[i].pitch = p;
@@ -2460,7 +2518,8 @@ impl Stage {
         let mut objs: Vec<Value> = self
             .objects
             .iter()
-            .filter(|o| with_mics || (o.kind != Kind::Mic && !is_cue(&o.id)))
+            // Dateien setzt die Cue-Liste selbst wieder an, sie weiß die Stelle
+            .filter(|o| o.smode != "file" && (with_mics || (o.kind != Kind::Mic && !is_cue(&o.id))))
             .map(|o| {
                 let mut d = json!({
                     "id": o.id, "src": o.src_def, "kind": if o.kind == Kind::Mic { "mic" } else { "atmos" },
@@ -2802,7 +2861,22 @@ impl Stage {
             ["vst", "scan"] => self.vst_scan(now),
             ["obj", id, "loco"] => self.loco_cmd(id, &text(0), num(1).unwrap_or(0.0)),
             ["obj", id, "bigben"] => self.bigben_cmd(id, args, now),
+            ["obj", id, what @ ("gain" | "gainby" | "duck")] if *what != "gain" || args.len() > 2 => {
+                if let Some(i) = self.idx(id) {
+                    self.ramp(i, what, num(0).unwrap_or(0.0), num(1).unwrap_or(0.3), &text(2), now);
+                }
+            }
+            ["obj", id, "levels"] => {
+                if let (Some(i), Ok(v)) = (self.idx(id), serde_json::from_str::<Value>(&text(0))) {
+                    self.objects[i].levels = v.is_object().then_some(v);
+                    self.update_obj(i, now);
+                }
+            }
             ["obj", id, cmd] => self.obj_cmd(id, cmd, &nums, now),
+            ["cue", "play"] => self.cue_play(&text(0), &text(1), now),
+            ["cue", "seg"] => self.cue_seg(&text(0), num(1).unwrap_or(0.0), num(2).unwrap_or(-1.0), now),
+            ["cue", "env"] => self.cue_set(&text(0), &[("eTime", num(2).unwrap_or(0.0)), ("env", num(1).unwrap_or(0.0))], now),
+            ["cue", "rate"] => self.cue_set(&text(0), &[("rate", num(1).unwrap_or(1.0))], now),
             ["graph", "set"] => {
                 // /graph/set <JSON> [Kennung des Absenders]
                 match serde_json::from_str::<Value>(&text(0)) {
@@ -2906,7 +2980,7 @@ impl Stage {
                     json!({"id": o.id, "src": o.src_def, "kind": if o.kind == Kind::Mic { "mic" } else { "atmos" },
                            "x": round(o.pos.x), "y": round(o.pos.y), "gain": o.gain_db, "density": o.density,
                            "mute": o.mute, "trigger": trig, "width": o.width, "rev": o.rev, "lpf": o.lpf, "hpf": o.hpf,
-                           "pitch": o.pitch, "lfe": o.lfe, "mode": o.smode, "doppler": o.doppler,
+                           "pitch": o.pitch, "lfe": o.lfe, "mode": o.smode, "doppler": o.doppler, "duck": round(o.duck),
                            "loco": o.loco.as_ref().map(|lc| { let mut j = lc.to_json(); j["samples"] = json!(self.loco_files.len()); j }),
                            "bigben": o.bigben.as_ref().map(|b| json!({"anlass": b.anlass, "h": b.h, "m": b.m,
                                "muffle": b.muffle, "tempo": b.tempo, "running": b.running, "clock": b.clock_text(self.now),
