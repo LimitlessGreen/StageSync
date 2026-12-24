@@ -64,6 +64,8 @@ const INS: i32 = 12;
 const GO_LOCK: f64 = 0.3;
 /// Mindestabstand zwischen zwei aufgehobenen Ständen einer Show beim Bearbeiten (s)
 const VERSION_GAP: f64 = 180.0;
+/// So alt darf der Stand höchstens sein, auf den hin ein Bedienplatz GO drückt (s)
+const GO_AGE: f64 = 2.5;
 
 /// Strg+C bzw. SIGTERM: geordnet beenden (Engine stoppen, Sitzung als sauber beendet vermerken)
 static QUIT: AtomicBool = AtomicBool::new(false);
@@ -85,7 +87,7 @@ fn catch_signals() {}
 /// Im Show-Modus gesperrt: alles, was Show, Szenen oder Abläufe dauerhaft ändert. Regler und Fahren bleiben frei.
 fn needs_unlock(addr: &str) -> bool {
     matches!(addr, "/show/open" | "/show/new" | "/show/saveas" | "/show/delete" | "/show/restore" | "/scene/save" | "/room/save"
-                   | "/seq/rec" | "/seq/delete" | "/graph/set")
+                   | "/seq/rec" | "/seq/delete")
 }
 
 struct Opt {
@@ -769,6 +771,7 @@ impl Host {
         v["peers"] = json!(self.peers());
         v["out"] = self.io.status();
         v["locked"] = json!(self.desk.runner.locked);
+        v["t"] = json!((now * 10.0).round() / 10.0);
         v.to_string()
     }
 
@@ -823,6 +826,14 @@ impl Host {
         }
         if self.host_command(&addr, &args, false, now).is_some() {
             return;
+        }
+        if let ("/show/go", Some(Val::F(_) | Val::I(_))) = (addr.as_str(), args.get(1)) {
+            // [Cue, Uhr des Servers im letzten Stand, den der Bedienplatz gesehen hat]: ein GO, das im WLAN hängen blieb,
+            // darf nicht Sekunden später losgehen
+            let seen = match args[1] { Val::F(x) => x, Val::I(i) => i as f64, _ => now };
+            if now - seen > GO_AGE {
+                return self.show_log("err", &format!("GO kam {:.1} s zu spät an und wurde verworfen – WLAN des Bedienplatzes prüfen", now - seen));
+            }
         }
         if addr.starts_with("/show/") {
             self.desk.command(&addr, &args, now); // der Kern weist im Mitlauf selbst ab
@@ -1072,7 +1083,7 @@ impl Host {
             "/show/restore" => {
                 self.keep_version(now);
                 let name = self.show_name();
-                let r = record::read_version(&self.opt.data, &name, &text(0)).and_then(|j| self.desk.runner.replace_doc(&j));
+                let r = record::read_version(&self.opt.data, &name, &text(0)).and_then(|j| self.desk.runner.replace_doc(&j, now));
                 match r {
                     Ok(()) => self.show_log("info", &format!("Früherer Stand vom {} geöffnet (Rückgängig bringt den letzten zurück)",
                                                              text(0).replace('_', " "))),

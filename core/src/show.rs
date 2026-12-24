@@ -400,13 +400,19 @@ impl Runner {
     }
 
     /// Früheren Stand derselben Show einspielen; lässt sich rückgängig machen. Laufende Cues laufen weiter.
-    pub fn replace_doc(&mut self, json: &str) -> Result<(), String> {
+    pub fn replace_doc(&mut self, json: &str, now: f64) -> Result<(), String> {
         let before = self.doc.to_string();
         let mut d: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
         d["name"] = self.doc["name"].clone();
         // neue Cues dürfen keine Kennung bekommen, die es im heutigen Stand schon gibt
         let next = d["next"].as_i64().unwrap_or(1).max(self.doc["next"].as_i64().unwrap_or(1));
         d["next"] = json!(next);
+        // was läuft und im alten Stand nicht vorkommt, ließe sich danach nicht mehr anhalten
+        let keep = |id: &str| d["cues"].as_array().is_some_and(|l| l.iter().any(|c| c["id"].as_str() == Some(id)));
+        let gone: Vec<String> = self.active.iter().map(|a| a.id.clone()).filter(|id| !keep(id)).collect();
+        for id in gone {
+            self.stop(&id, 0.5, now);
+        }
         self.load_doc(&d.to_string())?;
         self.push_undo(before);
         Ok(())
@@ -792,6 +798,11 @@ impl Runner {
                 return self.log("Backup läuft im Mitlauf – Bedienung am Hauptrechner (oder „Übernehmen“)", "warn");
             }
             if addr == "/show/go" && !mirrored {
+                // Der Bedienplatz sagt, welchen Cue er auslösen will: drücken zwei zugleich, zählt nur einer
+                let want = text(args.first());
+                if !want.is_empty() && want != self.playhead {
+                    return self.log("GO ignoriert: der Zeiger stand schon woanders", "warn");
+                }
                 // zweimal gedrückt oder prellender Taster: der zweite GO zählt nicht
                 let lock = self.doc["settings"]["goLock"].as_f64().unwrap_or(self.go_lock).clamp(0.0, 5.0);
                 if now - self.last_go < lock {
@@ -800,7 +811,8 @@ impl Runner {
                 self.last_go = now;
             }
             if !mirrored {
-                self.push(Out::Mirror { addr: addr.into(), args: args.to_vec() });
+                let args = if addr == "/show/go" { vec![] } else { args.to_vec() };
+                self.push(Out::Mirror { addr: addr.into(), args });
             }
             let a0 = text(args.first());
             match addr {

@@ -982,6 +982,9 @@ fn doppeltes_go_zaehlt_einmal() {
     assert!(logs(&mut d).iter().any(|t| t.contains("Doppel-GO")));
     d.command("/show/go", &[], 1.4);
     assert_eq!(d.runner.playhead, "c3");
+    // zwei Bedienplätze drücken für denselben Cue: nur einer zählt
+    d.command("/show/go", &[Val::S("c2".into())], 1.8);
+    assert_eq!(d.runner.playhead, "c3");
     // einstellbar je Show, 0 = aus
     d.command("/show/op", &[Val::S(json!({"op": "settings", "patch": {"goLock": 0}}).to_string())], 2.0);
     d.command("/show/go", &[], 2.0);
@@ -1100,9 +1103,12 @@ fn frueherer_stand_laesst_sich_zurueckholen() {
     add(&mut d, json!({"type": "memo", "name": "alt"}), 0.0);
     let old = d.runner.doc_json();
     add(&mut d, json!({"type": "memo", "name": "neu"}), 0.0);
-    d.runner.replace_doc(&old).unwrap();
+    add(&mut d, json!({"type": "audio", "src": "lib:atmo"}), 0.0);
+    d.command("/show/fire", &[Val::S("c3".into())], 0.5);
+    d.runner.replace_doc(&old, 1.0).unwrap();
     assert_eq!(d.runner.doc["cues"].as_array().unwrap().len(), 1);
-    assert_eq!(d.runner.doc["next"], 3, "Kennungen nicht doppelt vergeben");
+    assert_eq!(d.runner.doc["next"], 4, "Kennungen nicht doppelt vergeben");
+    assert!(d.runner.active_ids().is_empty(), "ein Klang, den es damals nicht gab, läuft nicht unsichtbar weiter");
     d.command("/show/undo", &[], 1.0);
-    assert_eq!(d.runner.doc["cues"].as_array().unwrap().len(), 2);
+    assert_eq!(d.runner.doc["cues"].as_array().unwrap().len(), 3);
 }
