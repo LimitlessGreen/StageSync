@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'catalog.dart';
+import 'media.dart';
 import 'motion.dart';
 
 /// Ein Klangobjekt aus `/state/objs` (17 Felder je Objekt).
@@ -76,8 +77,30 @@ class ActiveCue {
 
   /// in Pause: Klang und Uhr stehen
   final bool hold;
+
+  /// Audio-Datei: Stelle in der Datei (s) und Tempo; −1 = keine Datei
+  final double pos, rate;
+
+  /// Playlist: Titel k von n
+  final (int, int)? track;
   const ActiveCue(this.id, this.state, this.el, this.pre, this.dur,
-      {this.hold = false});
+      {this.hold = false, this.pos = -1, this.rate = 1, this.track});
+}
+
+/// Nachlauf: der Cue nach [id] startet in [of] − [el] Sekunden
+class PostWait {
+  final String id;
+  final double el, of;
+  const PostWait(this.id, this.el, this.of);
+}
+
+/// Cue-Liste oder Cart (Tafel mit Knöpfen); [id] leer = Hauptliste
+class CueList {
+  final String id, name;
+  final bool cart;
+  final int rows, cols;
+  const CueList(this.id, this.name,
+      {this.cart = false, this.rows = 4, this.cols = 4});
 }
 
 /// Befund der Prüfung (`/show/check`) zu einem Cue; [id] leer = betrifft die ganze Show.
@@ -104,9 +127,11 @@ class ShowVersion {
 
 enum LinkStatus { idle, connecting, connected, lost }
 
-class StageLink extends ChangeNotifier {
+class StageLink extends ChangeNotifier with MediaLink {
   // ---------------------------------------------------------------- Verbindung
+  @override
   String host = ''; // z. B. 192.168.1.20:8080
+  @override
   String pin = '';
   LinkStatus status = LinkStatus.idle;
   String? error;
@@ -138,6 +163,40 @@ class StageLink extends ChangeNotifier {
   DateTime stateAt = DateTime.now();
   List<String> shows = const [];
   int undo = 0; // Zahl der rücknehmbaren Änderungen
+  int redo = 0;
+
+  /// Liste, in der GO weitergeht ('' = Hauptliste), und Zeiger der anderen Listen
+  String list = '';
+  Map<String, String> heads = const {};
+  List<PostWait> post = const [];
+
+  /// nur für den Lauf: durch Cues scharf/unscharf geschaltet, neues Ziel, auf Zeit geladen (s), schon gelaufen
+  Map<String, bool> arm = const {};
+  Map<String, String> retarget = const {};
+  Map<String, double> loaded = const {};
+  Set<String> ran = const {};
+
+  /// Cart, der hier gerade offen ist. Nur an diesem Bedienplatz: GO bleibt bei der Cue-Liste.
+  String? cart;
+  String get shownList => cart ?? list;
+
+  /// Liste oder Cart zeigen; eine Liste wird damit auch die, in der GO weitergeht
+  void showList(String id) {
+    if (lists.any((x) => x.id == id && x.cart)) {
+      cart = id;
+    } else {
+      cart = null;
+      if (id != list) send('/show/cuelist', [id]);
+    }
+    notifyListeners();
+  }
+
+  /// Gruppen, deren Inhalt an diesem Bedienplatz zugeklappt ist
+  final Set<String> folded = {};
+  void fold(String id) {
+    folded.contains(id) ? folded.remove(id) : folded.add(id);
+    notifyListeners();
+  }
 
   /// Show-Modus: Cue-Liste, Szenen und Aufbau sind gegen Änderungen gesperrt, Fahren und Regler gehen weiter
   bool locked = false;
@@ -374,14 +433,92 @@ class StageLink extends ChangeNotifier {
   Stream<(String, String)> get log => _log.stream;
 
   bool get connected => status == LinkStatus.connected;
-  List<Map<String, dynamic>> get cues =>
-      ((doc?['cues'] as List?) ?? const []).cast<Map<String, dynamic>>();
-  Map<String, dynamic>? cue(String id) {
-    for (final c in cues) {
-      if (c['id'] == id) return c;
+
+  // Nachschlagewerk zur Show, neu gebaut, sobald eine neue Fassung kommt
+  Map? _ixDoc;
+  List<Map<String, dynamic>> _cues = const [];
+  final _byId = <String, Map<String, dynamic>>{};
+  final _byList = <String, List<Map<String, dynamic>>>{};
+  List<CueList> _lists = const [];
+  void _index() {
+    if (identical(_ixDoc, doc)) return;
+    _ixDoc = doc;
+    _cues = ((doc?['cues'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    _byId.clear();
+    _byList.clear();
+    for (final c in _cues) {
+      _byId['${c['id']}'] = c;
     }
-    return null;
+    for (final c in _cues) {
+      _byList.putIfAbsent(listOf(c), () => []).add(c);
+    }
+    _lists = [
+      const CueList('', 'Hauptliste'),
+      for (final x in (doc?['lists'] as List?) ?? const [])
+        CueList('${x['id']}', '${x['name'] ?? ''}',
+            cart: x['kind'] == 'cart',
+            rows: (x['rows'] as num?)?.toInt() ?? 4,
+            cols: (x['cols'] as num?)?.toInt() ?? 4)
+    ];
   }
+
+  /// alle Cues der Show, über alle Listen
+  List<Map<String, dynamic>> get cues {
+    _index();
+    return _cues;
+  }
+
+  Map<String, dynamic>? cue(String id) {
+    _index();
+    return _byId[id];
+  }
+
+  /// Hauptliste, weitere Listen, Carts
+  List<CueList> get lists {
+    _index();
+    return _lists;
+  }
+
+  CueList get shown {
+    final id = shownList;
+    return lists.firstWhere((x) => x.id == id, orElse: () => lists.first);
+  }
+
+  List<Map<String, dynamic>> cuesOf(String list) {
+    _index();
+    return _byList[list] ?? const [];
+  }
+
+  /// Cues der gezeigten Liste
+  List<Map<String, dynamic>> get listCues => cuesOf(shown.id);
+
+  /// Gruppen über einem Cue, von innen nach außen
+  Iterable<Map<String, dynamic>> parents(Map<String, dynamic> c) sync* {
+    var g = _byId['${c['group'] ?? ''}'];
+    for (var n = 0; g != null && n < 12; n++) {
+      yield g;
+      g = _byId['${g['group'] ?? ''}'];
+    }
+  }
+
+  String listOf(Map<String, dynamic> c) {
+    var top = c;
+    for (final g in parents(c)) {
+      top = g;
+    }
+    return '${top['inlist'] ?? ''}';
+  }
+
+  bool inside(Map<String, dynamic> c, String group) =>
+      parents(c).any((g) => g['id'] == group);
+
+  /// Wird der Cue von seiner Gruppe gestartet? Dann geht der Zeiger an ihm vorbei.
+  bool byGroup(Map<String, dynamic> c) =>
+      parents(c).any((g) => g['mode'] != 'first');
+
+  /// scharf? Ein Scharf-/Unscharf-Cue gilt nur für den Lauf und geht vor.
+  bool armed(Map<String, dynamic> c) =>
+      arm['${c['id']}'] ?? c['armed'] != false;
 
   ActiveCue? activeOf(String id) {
     for (final a in active) {
@@ -492,6 +629,41 @@ class StageLink extends ChangeNotifier {
   void setCue(String id, Map<String, Object?> patch) =>
       op({'op': 'set', 'id': id, 'patch': patch});
 
+  void setCues(List<String> ids, Map<String, Object?> patch) => ids.length == 1
+      ? setCue(ids.first, patch)
+      : op({'op': 'set', 'ids': ids, 'patch': patch});
+
+  /// höchste ganze Cue-Nummer der Show
+  int get lastNumber => cues.fold(0, (m, c) {
+        final n = double.tryParse('${c['number']}')?.floor() ?? 0;
+        return n > m ? n : m;
+      });
+
+  /// Je Audio-Datei einen Cue anlegen, hinter [after] bzw. im Cart ab Platz [cell]
+  void addFileCues(List<String> srcs,
+      {String after = '', String? cart, List<int> cells = const []}) {
+    if (srcs.isEmpty) return;
+    final n = lastNumber;
+    op({
+      'op': 'paste',
+      'after': after,
+      if (cart != null) 'list': cart,
+      'tag': tag,
+      'cues': [
+        for (final (i, s) in srcs.indexed)
+          {
+            'id': 'neu$i',
+            'type': 'audio',
+            'src': s,
+            'route': 'direct',
+            'name': mediaTitle(s),
+            'number': cart == null ? '${n + 1 + i}' : '',
+            if (i < cells.length) 'cell': cells[i],
+          }
+      ],
+    });
+  }
+
   /// Neuen Cue hinter [after] anlegen; die Kennung kommt über [added].
   void addCue(Map<String, Object?> cue, {String after = ''}) =>
       op({'op': 'add', 'cue': cue, 'after': after, 'tag': tag});
@@ -535,6 +707,7 @@ class StageLink extends ChangeNotifier {
 
   /// Name eines Klangs für die Anzeige
   String soundName(String src) {
+    if (src.startsWith('file:')) return src.substring(5);
     for (final s in sources) {
       if (s.$1 == src) return s.$2;
     }
@@ -706,6 +879,7 @@ class StageLink extends ChangeNotifier {
     switch (addr) {
       case '/show/doc':
         doc = jsonDecode(a[0] as String) as Map<String, dynamic>;
+        if (cart != null && !lists.any((x) => x.id == cart)) cart = null;
         return true;
       case '/show/state':
         final s = jsonDecode(a[0] as String) as Map<String, dynamic>;
@@ -728,8 +902,37 @@ class StageLink extends ChangeNotifier {
           final x = e as Map<String, dynamic>;
           return ActiveCue(x['id'] as String, x['state'] as String? ?? 'run',
               _d(x['el']), _d(x['pre']), _d(x['dur']),
-              hold: x['hold'] == true);
+              hold: x['hold'] == true,
+              pos: x['pos'] == null ? -1 : _d(x['pos']),
+              rate: x['rate'] == null ? 1 : _d(x['rate']),
+              track: switch (x['track']) {
+                [num k, num n] => (k.toInt(), n.toInt()),
+                _ => null
+              });
         }).toList();
+        redo = (s['redo'] as num?)?.toInt() ?? 0;
+        list = '${s['list'] ?? ''}';
+        heads = {
+          for (final e in ((s['heads'] as Map?) ?? const {}).entries)
+            '${e.key}': '${e.value}'
+        };
+        post = [
+          for (final p in (s['post'] as List?) ?? const [])
+            PostWait('${p['id']}', _d(p['el']), _d(p['of']))
+        ];
+        arm = {
+          for (final e in ((s['arm'] as Map?) ?? const {}).entries)
+            '${e.key}': e.value == true
+        };
+        retarget = {
+          for (final e in ((s['retarget'] as Map?) ?? const {}).entries)
+            '${e.key}': '${e.value}'
+        };
+        loaded = {
+          for (final e in ((s['loaded'] as Map?) ?? const {}).entries)
+            '${e.key}': _d(e.value)
+        };
+        ran = {for (final x in (s['ran'] as List?) ?? const []) '$x'};
         stateAt = DateTime.now();
         return true;
       case '/auth/fail':
@@ -751,6 +954,9 @@ class StageLink extends ChangeNotifier {
         entries.add(e);
         if (entries.length > 500) entries.removeRange(0, 100);
         if (e.level == 'err' || e.level == 'warn') unread++;
+        return true;
+      case '/show/media':
+        setMedia(jsonDecode(a[0] as String) as List);
         return true;
       case '/show/versions':
         versions = [

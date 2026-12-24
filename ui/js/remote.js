@@ -1,7 +1,7 @@
 // Rollen-Ansichten für Handy und Tablet: GO-Fernbedienung · Inspizienz (nur lesen) · Mischer.
 // Bearbeitet wird am Pult (index.html). Aufruf: /remote.html  oder fest auf eine Rolle: /remote.html?rolle=go|inspizienz|mischer
 import { S, $, $$, h, on, send, esc, connect, toast, objColor, objPath, srcName } from './core.js';
-import { Q, cues, cue, activeOf, TYPES, CONT, cueName, cueInfo, fmtT, progress, otherMachine } from './showcore.js';
+import { Q, listCues, cue, activeOf, TYPES, CONT, cueName, cueInfo, fmtT, progress, otherMachine } from './showcore.js';
 
 const PANES = {go: 'Go', inspizienz: 'Sm', mischer: 'Mix'};
 const fixed = PANES[(new URLSearchParams(location.search).get('rolle') || '').toLowerCase()];
@@ -39,7 +39,7 @@ function draw() {
   if (pane === 'Go') {
     $('#nName').textContent = n ? `${n.number}  ${cueName(n)}` : 'Ende der Liste';
     $('#nNote').textContent = n ? (n.notes || cueInfo(n)) : '';
-    const list = cues(), i = list.indexOf(n), after = i >= 0 ? list.slice(i + 1).find(c => !c.group) : null;
+    const list = listCues(), i = list.indexOf(n), after = i >= 0 ? list.slice(i + 1).find(c => !c.group) : null;
     $('#nAfter').textContent = after ? `danach: ${after.number}  ${cueName(after)}` : '';
     const box = $('#running'), act = st.active.filter(a => cue(a.id)), sig = act.map(a => a.id + a.state).join();
     if (box.dataset.sig !== sig) {
@@ -49,10 +49,10 @@ function draw() {
     }
   }
   if (pane === 'Sm') {
-    const box = $('#smList'), sig = JSON.stringify(Q.doc.cues);
+    const box = $('#smList'), sig = JSON.stringify(Q.doc.cues) + (Q.state.list || '');
     if (box.dataset.sig !== sig) {
       box.dataset.sig = sig;
-      box.innerHTML = cues().map(c => `<div class="srow ${c.group ? 'kid' : ''} ${c.armed ? '' : 'off'}" data-id="${c.id}" style="${c.color ? '--qc:' + esc(c.color) : ''}"><span class="nr">${esc(c.number)}</span>
+      box.innerHTML = listCues().map(c => `<div class="srow ${c.group ? 'kid' : ''} ${c.armed ? '' : 'off'}" data-id="${c.id}" style="${c.color ? '--qc:' + esc(c.color) : ''}"><span class="nr">${esc(c.number)}</span>
         <span class="nm"><b><i style="font-style:normal;color:${TYPES[c.type].col}">${TYPES[c.type].ico}</i> ${esc(cueName(c))} ${CONT[c.cont]}</b>${c.notes ? `<small>${esc(c.notes)}</small>` : ''}</span><time></time></div>`).join('') || '<div class="empty">Die Cue-Liste ist leer.</div>';
     }
     let cur = null;

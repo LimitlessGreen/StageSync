@@ -139,7 +139,7 @@ export const objColor = o => o.kind === 'mic' ? '#5cc46a' : SRC_COL[o.src] || MO
 export function srcName(def) {
   const s = S.sources.find(x => x.def === def); if (s) return s.name;
   if (def.startsWith('in:')) return 'Eingang ' + def.slice(3).replace('+', '+');
-  return def.replace('src_', '').replace('lib:', '');
+  return def.replace('src_', '').replace('lib:', '').replace('file:', '');
 }
 
 // Objekt-Parameter: Bereich, Anzeige, Regler-Skala (Filter logarithmisch). Auch Wertebereich für Timeline-Kurven.

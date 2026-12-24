@@ -56,6 +56,9 @@ class _StageShellState extends ConsumerState<StageShell> {
 
   int _sec = -1;
 
+  /// gedrückte Tasten, die einem Cue gehören
+  final _held = <LogicalKeyboardKey>{};
+
   /// letzte Warnung oder Fehlermeldung, steht einige Sekunden oben über der Kopfzeile
   (String, String)? _toast;
   Timer? _toastEnd;
@@ -79,8 +82,9 @@ class _StageShellState extends ConsumerState<StageShell> {
     _tick = Timer.periodic(const Duration(milliseconds: 200), (_) {
       final l = ref.read(stageLinkProvider);
       final sec = DateTime.now().second;
-      final run =
-          l.active.any((a) => !a.hold) || (pane == Pane.stage && l.connected);
+      final run = l.active.any((a) => !a.hold) ||
+          l.post.isNotEmpty ||
+          (pane == Pane.stage && l.connected);
       if (!run && sec == _sec) return;
       setState(() => _sec = sec);
     });
@@ -106,6 +110,12 @@ class _StageShellState extends ConsumerState<StageShell> {
   /// Die Tasten zum Bearbeiten (Entf, Enter, Strg+Z/D) behandelt die Cue-Ansicht selbst.
   /// Abgefangen vor dem Fokusbaum: sonst drückte die Leertaste zusätzlich den Knopf mit Fokus.
   KeyEventResult _onKey(KeyEvent e) {
+    // losgelassene Cue-Taste: auch dann melden, wenn inzwischen ein Dialog offen ist
+    if (e is KeyUpEvent && _held.contains(e.logicalKey)) {
+      _held.remove(e.logicalKey);
+      ref.read(stageLinkProvider).send('/show/key', [keyName(e), 0]);
+      return KeyEventResult.handled;
+    }
     if (e is KeyUpEvent || !mounted || !keysFree(context)) {
       return KeyEventResult.ignored;
     }
@@ -133,6 +143,18 @@ class _StageShellState extends ConsumerState<StageShell> {
       final twice = now.difference(_escAt) < const Duration(milliseconds: 600);
       l.send(twice ? '/show/panic' : '/show/stop');
       _escAt = twice ? DateTime(0) : now;
+      return KeyEventResult.handled;
+    }
+    // Tasten, die in der Show einem Cue gehören, gehen vor
+    final name = _keysHere ? keyName(e) : null;
+    if (name != null &&
+        l.connected &&
+        !l.standby &&
+        l.cues.any((c) => '${c['key'] ?? ''}'.toUpperCase() == name)) {
+      if (first) {
+        _held.add(k);
+        l.send('/show/key', [name, 1]);
+      }
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.arrowDown && list) {

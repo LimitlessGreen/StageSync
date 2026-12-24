@@ -1,4 +1,5 @@
 // Bausteine für Formulare (Einstellungen, Cue-Inspektor): Überschrift, Hinweis, Zeile, Textfeld, Auswahl.
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
@@ -191,9 +192,236 @@ class StageSelect extends StatelessWidget {
 /// Dürfen Tastenkürzel gerade wirken? Nicht, während jemand in ein Feld tippt, und nicht,
 /// wenn über der Ansicht ein Dialog oder eine andere Seite liegt.
 bool keysFree(BuildContext context) {
+  if (KeyField.waiting) return false;
   if (ModalRoute.of(context)?.isCurrent == false) return false;
   final f = FocusManager.instance.primaryFocus?.context;
   if (f == null) return true;
   return f.widget is! EditableText &&
       f.findAncestorWidgetOfExactType<EditableText>() == null;
+}
+
+/// Name einer Taste, wie er im Cue steht (A, 7, F5, Num 3); null = nicht als Auslöser geeignet
+String? keyName(KeyEvent e) {
+  final k = e.logicalKey;
+  if (const [
+    'Escape', 'Enter', 'Tab', 'Backspace', 'Delete', 'Insert', 'Home', //
+    'End', 'Page Up', 'Page Down', 'Caps Lock', 'Context Menu', ' '
+  ].contains(k.keyLabel)) {
+    return null;
+  }
+  final n = k.keyLabel.replaceFirst('Numpad ', 'Num ');
+  if (n.startsWith('Arrow') || n == 'Num Enter' || n == 'Num Lock') return null;
+  if (k.synonyms.isNotEmpty || n.contains('Left') || n.contains('Right')) {
+    return null; // Umschalt, Strg, Alt …
+  }
+  return n.trim().isEmpty || n.length > 12 ? null : n.toUpperCase();
+}
+
+/// Feld, das die nächste gedrückte Taste übernimmt
+class KeyField extends StatefulWidget {
+  final String value;
+  final ValueChanged<String> onCommit;
+  const KeyField({super.key, required this.value, required this.onCommit});
+
+  /// ein Feld wartet gerade auf eine Taste: Kürzel sind solange aus
+  static bool waiting = false;
+  @override
+  State<KeyField> createState() => _KeyFieldState();
+}
+
+class _KeyFieldState extends State<KeyField> {
+  bool _on = false;
+
+  void _wait(bool on) {
+    KeyField.waiting = on;
+    on
+        ? FocusManager.instance.addEarlyKeyEventHandler(_key)
+        : FocusManager.instance.removeEarlyKeyEventHandler(_key);
+    if (mounted) setState(() => _on = on);
+  }
+
+  KeyEventResult _key(KeyEvent e) {
+    if (e is! KeyDownEvent) return KeyEventResult.handled;
+    final n = keyName(e);
+    if (n == null && e.logicalKey != LogicalKeyboardKey.escape) {
+      return KeyEventResult.handled;
+    }
+    _wait(false);
+    if (n != null && n != widget.value) widget.onCommit(n);
+    return KeyEventResult.handled;
+  }
+
+  @override
+  void dispose() {
+    if (_on) {
+      KeyField.waiting = false;
+      FocusManager.instance.removeEarlyKeyEventHandler(_key);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        Expanded(
+          child: OutlinedButton(
+              onPressed: () => _wait(!_on),
+              child: Text(_on
+                  ? 'Taste drücken …'
+                  : widget.value.isEmpty
+                      ? 'keine'
+                      : widget.value)),
+        ),
+        if (widget.value.isNotEmpty)
+          IconButton(
+              tooltip: 'Taste entfernen',
+              icon: const Icon(Icons.close, size: 18),
+              onPressed: () => widget.onCommit('')),
+      ]);
+}
+
+/// Pegel in dB als Balken: seitlich ziehen, Doppelklick = 0 dB, Tipp = Zahl eingeben. Ganz links = aus.
+class DbBar extends StatefulWidget {
+  final double value;
+
+  /// Rückstellwert beim Doppelklick
+  final double reset;
+
+  /// während des Ziehens (höchstens 15-mal je Sekunde), zum Mithören
+  final ValueChanged<double>? onLive;
+  final ValueChanged<double> onCommit;
+  final String? mixed;
+  const DbBar(
+      {super.key,
+      required this.value,
+      required this.onCommit,
+      this.onLive,
+      this.reset = 0,
+      this.mixed});
+  static const low = -60.0, top = 12.0;
+  @override
+  State<DbBar> createState() => _DbBarState();
+}
+
+class _DbBarState extends State<DbBar> {
+  double? _v;
+  DateTime _sent = DateTime(0);
+
+  /// oben feiner als unten: die Hälfte des Wegs gehört −20 … +12 dB
+  static double _pos(double db) => db <= DbBar.low
+      ? 0
+      : db < -20
+          ? (db + 60) / 40 * 0.4
+          : 0.4 + (db + 20) / 32 * 0.6;
+  static double _db(double p) => p <= 0.004
+      ? DbBar.low
+      : p < 0.4
+          ? -60 + p / 0.4 * 40
+          : -20 + (p - 0.4) / 0.6 * 32;
+
+  @override
+  void didUpdateWidget(DbBar old) {
+    super.didUpdateWidget(old);
+    if (old.value != widget.value) _v = null;
+  }
+
+  double _pos0 = 0;
+
+  void _type() async {
+    final r = await showDialog<String>(
+        context: context,
+        builder: (d) {
+          final c = TextEditingController(
+              text: widget.value <= DbBar.low
+                  ? ''
+                  : '${widget.value}'
+                      .replaceFirst('.0', '')
+                      .replaceFirst('.', ','));
+          return AlertDialog(
+            title: const Text('Pegel (dB)'),
+            content: TextField(
+                key: const Key('dbValue'),
+                controller: c,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true, signed: true),
+                decoration: const InputDecoration(hintText: 'leer = aus'),
+                onSubmitted: (v) => Navigator.pop(d, v)),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(d),
+                  child: const Text('Abbrechen')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(d, c.text),
+                  child: const Text('Übernehmen')),
+            ],
+          );
+        });
+    if (r == null) return;
+    final x = r.trim().isEmpty
+        ? DbBar.low
+        : double.tryParse(r.trim().replaceAll(',', '.').replaceAll('−', '-'));
+    if (x != null) {
+      widget.onCommit(x.clamp(DbBar.low, DbBar.top).toDouble());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = _v ?? widget.value;
+    final off = v <= DbBar.low;
+    return LayoutBuilder(
+      builder: (_, box) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _type,
+        onDoubleTap: () => widget.onCommit(widget.reset),
+        onHorizontalDragStart: (_) => _pos0 = _pos(widget.value),
+        onHorizontalDragUpdate: (d) {
+          _pos0 += (d.primaryDelta ?? 0) / box.maxWidth;
+          final n =
+              (_db(_pos0.clamp(0.0, 1.0).toDouble()) * 10).roundToDouble() / 10;
+          setState(() => _v = n);
+          final now = DateTime.now();
+          if (widget.onLive != null &&
+              now.difference(_sent).inMilliseconds > 66) {
+            _sent = now;
+            widget.onLive!(n);
+          }
+        },
+        onHorizontalDragEnd: (_) {
+          final n = _v;
+          if (n != null && n != widget.value) widget.onCommit(n);
+        },
+        child: Container(
+          height: 32,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+              color: ScColors.bg,
+              border: Border.all(color: ScColors.divider),
+              borderRadius: BorderRadius.circular(6)),
+          child: Stack(children: [
+            FractionallySizedBox(
+                widthFactor: _pos(v).clamp(0.0, 1.0).toDouble(),
+                heightFactor: 1,
+                child: const ColoredBox(color: ScColors.selected)),
+            Align(
+                // Strich bei 0 dB
+                alignment: Alignment(_pos(0) * 2 - 1, 0),
+                child: Container(width: 1, color: ScColors.divider)),
+            Center(
+                child: Text(
+                    widget.mixed != null && _v == null
+                        ? widget.mixed!
+                        : off
+                            ? 'aus'
+                            : '${v > 0 ? '+' : ''}${v.toStringAsFixed(1)} dB'
+                                .replaceFirst('.', ',')
+                                .replaceFirst('-', '−'),
+                    style: TextStyle(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: off ? ScColors.textDim : ScColors.textPrimary))),
+          ]),
+        ),
+      ),
+    );
+  }
 }

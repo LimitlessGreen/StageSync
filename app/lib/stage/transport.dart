@@ -269,6 +269,22 @@ class RunRow extends StatelessWidget {
   final StageLink l;
   final ActiveCue a;
   const RunRow(this.l, this.a, {super.key});
+
+  /// schmaler als üblich, damit bei einer Playlist alle Knöpfe neben den Namen passen
+  static Widget _small(
+          {Key? key,
+          required String tooltip,
+          required Widget icon,
+          VoidCallback? onPressed}) =>
+      IconButton(
+          key: key,
+          tooltip: tooltip,
+          icon: icon,
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
+          onPressed: onPressed);
+
   @override
   Widget build(BuildContext context) {
     final c = l.cue(a.id)!;
@@ -284,6 +300,9 @@ class RunRow extends StatelessWidget {
               );
     final on = l.connected && !l.standby;
     final canHold = p.pre || !const ['fade', 'scene'].contains(c['type']);
+    final track = a.track;
+    final file = l.mediaOf('${c['src'] ?? ''}');
+    final pos = filePos(l, a);
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
@@ -300,29 +319,145 @@ class RunRow extends StatelessWidget {
             const SizedBox(width: 8),
             Text('${c['number']}  ',
                 style: const TextStyle(fontWeight: FontWeight.w700)),
-            Expanded(child: Text(cueName(c), overflow: TextOverflow.ellipsis)),
+            Expanded(
+                child: Text(
+                    track == null
+                        ? cueName(c)
+                        : '${cueName(c)} · ${track.$1} von ${track.$2}',
+                    overflow: TextOverflow.ellipsis)),
+            if (track != null) ...[
+              _small(
+                  key: Key('trackPrev:${a.id}'),
+                  tooltip: 'Voriger Titel',
+                  icon: const Icon(Icons.skip_previous, size: 20),
+                  onPressed:
+                      on ? () => l.send('/show/track', [a.id, -1]) : null),
+              _small(
+                  key: Key('trackNext:${a.id}'),
+                  tooltip: 'Nächster Titel',
+                  icon: const Icon(Icons.skip_next, size: 20),
+                  onPressed:
+                      on ? () => l.send('/show/track', [a.id, 1]) : null),
+            ],
+            if (loopsOn(c))
+              _small(
+                  key: Key('devamp:${a.id}'),
+                  tooltip: 'Schleife zu Ende spielen und verlassen',
+                  icon: const Icon(Icons.redo, size: 20),
+                  onPressed: on
+                      ? () => l.send('/show/devamp', [
+                            a.id,
+                            // ohne Abschnitte wiederholt sich die ganze Datei
+                            if (!slicesOf(c).any((x) => x.$2 < 0 || x.$2 > 1)) 1
+                          ])
+                      : null),
             const SizedBox(width: 8),
             Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Text(state, style: TextStyle(fontSize: 10, color: col)),
               Text(timeText(l, a),
                   style: ScText.number.copyWith(color: col, height: 1.1)),
             ]),
-            IconButton(
+            _small(
                 key: Key('hold:${a.id}'),
                 tooltip: a.hold ? 'Weiter' : 'Anhalten',
                 icon: Icon(a.hold ? Icons.play_arrow : Icons.pause, size: 20),
                 onPressed: on && canHold ? () => l.pause(a.id) : null),
-            IconButton(
+            _small(
                 tooltip: 'Ausblenden',
                 icon: const Icon(Icons.close, size: 20),
                 onPressed: on ? () => l.send('/show/stop', [a.id, 0.5]) : null),
           ]),
         ),
-        LinearProgressIndicator(
-            value: p.open ? 0 : p.frac,
-            minHeight: 3,
-            color: col,
-            backgroundColor: Colors.transparent),
+        if (pos != null && file != null && file.sec > 0 && !p.pre)
+          _SeekBar(
+              key: Key('seek:${a.id}'),
+              at: pos / file.sec,
+              color: col,
+              onSeek: on
+                  ? (x) => l.send('/show/seek',
+                      [a.id, (x * file.sec * 1000).roundToDouble() / 1000])
+                  : null)
+        else
+          LinearProgressIndicator(
+              value: p.open ? 0 : p.frac,
+              minHeight: 3,
+              color: col,
+              backgroundColor: Colors.transparent),
+      ]),
+    );
+  }
+}
+
+/// Stelle in der Datei; antippen oder ziehen springt (beim Loslassen)
+class _SeekBar extends StatefulWidget {
+  final double at;
+  final Color color;
+  final ValueChanged<double>? onSeek;
+  const _SeekBar(
+      {super.key, required this.at, required this.color, this.onSeek});
+  @override
+  State<_SeekBar> createState() => _SeekBarState();
+}
+
+class _SeekBarState extends State<_SeekBar> {
+  double? _to;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (_, box) {
+        double f(Offset p) => (p.dx / box.maxWidth).clamp(0.0, 1.0).toDouble();
+        final f0 = widget.onSeek;
+        return Tooltip(
+          message: 'Stelle in der Datei – antippen zum Springen',
+          waitDuration: const Duration(seconds: 1),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: f0 == null ? null : (d) => f0(f(d.localPosition)),
+            onHorizontalDragUpdate: f0 == null
+                ? null
+                : (d) => setState(() => _to = f(d.localPosition)),
+            onHorizontalDragEnd: f0 == null
+                ? null
+                : (_) {
+                    final to = _to;
+                    setState(() => _to = null);
+                    if (to != null) f0(to);
+                  },
+            child: Container(
+              height: 16,
+              alignment: Alignment.bottomLeft,
+              child: LinearProgressIndicator(
+                  value: (_to ?? widget.at).clamp(0.0, 1.0).toDouble(),
+                  minHeight: 6,
+                  color: widget.color,
+                  backgroundColor: Colors.black26),
+            ),
+          ),
+        );
+      });
+}
+
+/// Nachlauf: der nächste Cue wartet auf seinen Einsatz
+class PostRow extends StatelessWidget {
+  final StageLink l;
+  final PostWait p;
+  const PostRow(this.l, this.p, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final c = l.cue(p.id);
+    if (c == null) return const SizedBox.shrink();
+    final rest = p.of -
+        p.el -
+        DateTime.now().difference(l.stateAt).inMilliseconds / 1000;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
+      child: Row(children: [
+        const Icon(Icons.hourglass_empty, size: 16, color: ScColors.warn),
+        const SizedBox(width: 8),
+        Expanded(
+            child: Text('nach ${cueTitle(c)}',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: ScColors.textSecondary))),
+        Text('weiter in ${fmtT(rest)}',
+            style: ScText.numberSmall.copyWith(color: ScColors.warn)),
       ]),
     );
   }

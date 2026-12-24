@@ -47,3 +47,23 @@ nächsten; der Kern merkt nach jedem Sprung den übernächsten vor (`/cue/seg`) 
 
 ## Stand
 
+**Q1–Q3 fertig (2026-12-24, Zweig `qlab-ersatz`).** Nur mit stummem Testserver geprüft, noch nicht an einer echten PA.
+
+- **Kern** (`core/src/show/`): alle Gruppenarten, Nachlauf, zweites Auslösen, andere ausblenden/absenken, neue Cue-Arten,
+  Listen und Carts, Tasten- und Uhrzeit-Auslöser, Einfügen, Wiederholen, mehrere Änderungen als ein Schritt.
+- **Dateien** (`server/src/media.rs`): hochladen oder nach `<data>/media/` kopieren; der Ordner gilt für alle Shows. Gleiche
+  Namen überschreiben sich nicht, Gelöschtes und Ersetztes liegt in `media/.geloescht/`.
+- **App**: Inspektor in Reitern (gilt auch für mehrere Cues zugleich), Wellenform mit Abschnitten und Kurve, Pegel je
+  Lautsprecher, Lautheit angleichen, Listen und Carts, Dateien hineinziehen, Kopieren zwischen Shows, Eigenschaften
+  einfügen, Springen und Titelwechsel bei laufenden Cues.
+- **Browser-Pult**: kennt die neuen Cue-Arten; Wellenform, Carts und Auslöser bearbeitet man in der App.
+
+Gemessen am stummen Testserver: Schleifen samplegenau (`core/tests/datei_klang.rs`) · Klang-Engine abgestürzt: Datei läuft
+nach 1,8 s an der richtigen Stelle weiter · Hauptrechner hart beendet: Backup übernimmt nach 0,2 s, Abspielstelle auf 80 ms
+gleich.
+
+Grenzen: Dateien liegen ganz im Arbeitsspeicher (Stereo etwa 23 MB je Minute) · mehr als zwei Kanäle werden zu Stereo
+gemischt · auf dem Server muss `ffmpeg` installiert sein.
+
+Offen aus Q1–Q3: Probehören auf anderem Ausgang (steht unter Q6) · Test an echter PA, am Handy und mit dem Dateimanager
+(Hineinziehen) durch den Nutzer.

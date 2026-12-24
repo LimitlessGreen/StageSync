@@ -1,7 +1,7 @@
 // Showrunner im Pult: Cue-Liste (Ansicht „Cues“), GO-Leiste, Cue-Inspektor, Show-Einstellungen, Backup-Anzeige.
 // Die Cue-Logik läuft in der Brücke (tools/cues.py) – hier wird nur angezeigt und bearbeitet.
 import { S, $, $$, h, on, emit, send, esc, select, popover, toast, clean, api } from './core.js';
-import { Q, op, cues, cue, activeOf, TYPES, CONT, CONT_NAME, cueName, cueInfo, fmtT, progress, otherMachine } from './showcore.js';
+import { Q, op, cues, listCues, cue, activeOf, TYPES, MODES, CONT, CONT_NAME, cueName, cueInfo, fmtT, progress, otherMachine } from './showcore.js';
 
 const view = $('#cueView'), insp = $('#insp');
 view.innerHTML = `
@@ -24,7 +24,7 @@ view.innerHTML = `
   </div>`;
 const list = $('.qlist', view);
 const selId = () => (S.sel && S.sel.kind === 'cue' ? S.sel.id : null);
-const NEW = {audio: {}, scene: {}, fade: {}, stop: {}, ma3: {}, osc: {}, midi: {}, msc: {}, wait: {}, group: {}, memo: {}, engine: {}, seq: {}, start: {}, goto: {}};
+const NEW = {audio: {}, scene: {}, fade: {}, stop: {}, ma3: {}, osc: {}, midi: {}, msc: {}, wait: {}, group: {}, memo: {}, engine: {}, seq: {}, start: {}, goto: {}, pause: {}, load: {}, devamp: {}, reset: {}, arm: {}, disarm: {}, target: {}};
 
 // ---------- Leiste unten: neue Cues, Show-Menü
 $('.qadd', view).innerHTML = Object.keys(NEW).slice(0, 9).map(t => `<button data-t="${t}" title="${TYPES[t].tip}"><i style="color:${TYPES[t].col}">${TYPES[t].ico}</i> ${TYPES[t].name}</button>`).join('') + '<button class="more" title="Weitere Cue-Arten">＋ …</button>';
@@ -33,7 +33,7 @@ function addCue(type) {
   if (s && ['fade', 'stop', 'start', 'goto'].includes(type)) c.target = s.id;        // zielt auf den gewählten Cue
   if (type === 'fade' && s) c.name = 'Fade ' + cueName(s);
   if ((type === 'ma3' || type === 'osc') && Q.doc.settings.patches[0]) c.patch = Q.doc.settings.patches[0].id;
-  op({op: 'add', cue: c, after: selId() || (cues().length ? cues()[cues().length - 1].id : ''), tag: me});
+  op({op: 'add', cue: c, after: selId() || (listCues().length ? listCues()[listCues().length - 1].id : ''), tag: me});
 }
 const me = Math.random().toString(36).slice(2);
 on('qadded', ({id, tag}) => { if (tag === me) setTimeout(() => { select({kind: 'cue', id}); const n = $('.qf [data-k=name]', insp); if (n) n.focus(); }, 60); });
@@ -75,11 +75,11 @@ function depth(c) { let d = 0, g = c; while (g && g.group && d < 4) { g = cue(g.
 function drawList() {
   if (!Q.doc) return;
   $('.qshow b', view).textContent = Q.doc.name;
-  const key = JSON.stringify(Q.doc.cues) + '|' + S.sources.length + '|' + JSON.stringify(Q.doc.settings.patches);
+  const key = JSON.stringify(Q.doc.cues) + '|' + (Q.state.list || '') + '|' + S.sources.length + '|' + JSON.stringify(Q.doc.settings.patches);
   if (key !== built) {
     built = key; list.innerHTML = '';
-    if (!cues().length) list.innerHTML = `<div class="empty">Noch keine Cues.<br><br>Unten eine Cue-Art wählen – z. B. <b>Szene</b> für eine Soundscape, <b>Audio</b> für einen Einzelklang, <b>MA3</b> für einen Befehl ans Lichtpult.<br>Mit <b>GO</b> (Leertaste) startet der Cue am Zeiger ▶, der Zeiger rückt weiter.</div>`;
-    for (const c of cues()) {
+    if (!listCues().length) list.innerHTML = `<div class="empty">Noch keine Cues.<br><br>Unten eine Cue-Art wählen – z. B. <b>Szene</b> für eine Soundscape, <b>Audio</b> für einen Einzelklang, <b>MA3</b> für einen Befehl ans Lichtpult.<br>Mit <b>GO</b> (Leertaste) startet der Cue am Zeiger ▶, der Zeiger rückt weiter.</div>`;
+    for (const c of listCues()) {
       const T = TYPES[c.type], d = depth(c);
       const row = h(`<div class="qrow ${c.armed ? '' : 'off'} ${c.type === 'group' ? 'grp' : ''}" data-id="${c.id}" draggable="true" style="${c.color ? '--qc:' + esc(c.color) : ''}">
         <span class="ph" title="Zeiger hierher setzen"></span><span class="nr">${esc(c.number)}</span>
@@ -130,7 +130,11 @@ function tick() {     // Laufzeiten und Balken
 }
 setInterval(() => { if (S.view === 'cues' && Q.state.active.length) tick(); }, 100);
 on('qdoc setup view', () => { if (S.view === 'cues') drawList(); });
-on('qstate sel', () => { if (S.view === 'cues') drawState(); drawRole(); });
+let drawn = '';
+on('qstate sel', () => {
+  if (S.view === 'cues') { if (drawn !== (Q.state.list || '')) { drawn = Q.state.list || ''; drawList(); } else drawState(); }
+  drawRole();
+});
 on('qlog', ({level, text}) => { if (level !== 'info') toast(text, level === 'err'); });
 on('qlist', () => {});
 
@@ -169,14 +173,14 @@ const patchOpts = () => [['', '– Ziel wählen –'], ...Q.doc.settings.patches
 
 function typeForm(c) {
   switch (c.type) {
-    case 'audio': return sel('src', 'Klang', [['', '– wählen –'], ...S.sources.map(s => [s.def, s.name])], 'Schleifen und Texturen laufen, bis sie angehalten werden; Einzeltöne spielen einmal durch')
+    case 'audio': return sel('src', 'Klang', [['', '– wählen –'], ...(c.src.startsWith('file:') ? [[c.src, c.src.slice(5) + ' (Datei)']] : []), ...S.sources.map(s => [s.def, s.name])], 'Schleifen und Texturen laufen, bis sie angehalten werden; Einzeltöne spielen einmal durch')
       + num('gain', 'Pegel', 0.5, 'dB') + num('fadeIn', 'Einblenden', 0.1, 's')
       + `<div class="row wide" title="Ort im Raum in Metern: x quer (0 = Mitte), y Tiefe (0 = Bühnenkante, Publikum positiv)"><span>Ort x / y</span><span class="un"><input class="num" type="number" step="0.5" data-k="x"> <input class="num" type="number" step="0.5" data-k="y"> <span class="dim">m</span></span></div>`
       + num('width', 'Breite', 0.5, 'm', '0 = Punktquelle, groß = umhüllend')
       + `<div class="note">Läuft der Cue, erscheint er als Objekt <code>cue_${c.id}</code> auf der Bühne und lässt sich dort wie jedes Objekt verschieben.</div>`;
     case 'scene': return sel('scene', 'Szene', [['', '– wählen –'], ...S.scenes.map(s => [s, s])]) + num('fade', 'Überblenden', 0.5, 's')
       + `<div class="note">Szenen baut man in der Ansicht <b>Bühne</b> und speichert sie oben links.</div>`;
-    case 'fade': return sel('target', 'Ziel-Cue', cueOpts(c.id, x => x.type === 'audio'), 'Audio-Cue, dessen Pegel gefahren wird')
+    case 'fade': return sel('target', 'Ziel-Cue', cueOpts(c.id, x => x.type === 'audio' || x.type === 'group'), 'Audio-Cue, dessen Pegel gefahren wird')
       + sel('obj', 'oder Objekt', [['', '–'], ['master', 'Master (Gesamtpegel)'], ...[...S.objs.keys()].filter(i => !i.startsWith('cue_')).map(i => [i, i]), ...(c.obj && c.obj !== 'master' && !S.objs.has(c.obj) ? [[c.obj, c.obj + ' (gerade nicht in der Szene)']] : [])], 'Objekt der Szene – hat Vorrang vor dem Ziel-Cue')
       + num('gain', 'auf', 0.5, 'dB') + num('time', 'in', 0.1, 's') + chk('stop', 'danach anhalten / entfernen');
     case 'stop': return sel('target', 'Ziel-Cue', [['', 'alle laufenden Cues'], ...cueOpts(c.id).slice(1)]) + num('time', 'Ausblenden', 0.1, 's');
@@ -189,8 +193,12 @@ function typeForm(c) {
     case 'midi': return sel('kind', 'Art', [['note_on', 'Note an'], ['note_off', 'Note aus'], ['cc', 'Controller'], ['pc', 'Programmwechsel']]) + num('ch', 'Kanal', 1) + num('d1', 'Nummer', 1) + num('d2', 'Wert', 1);
     case 'msc': return sel('cmd', 'Befehl', ['go', 'stop', 'resume', 'timed_go', 'load', 'fire', 'all_off', 'restore', 'reset', 'go_off'].map(x => [x, x.toUpperCase()])) + txt('cue', 'Cue-Nr.', '12.5') + txt('list', 'Liste', '', 'Cue-Liste / Sequenz') + num('dev', 'Geräte-ID', 1, '', '0–111 ein Gerät, 127 = alle');
     case 'wait': return num('time', 'Dauer', 0.1, 's');
-    case 'group': return sel('mode', 'Beim GO', [['all', 'alle Cues darin zugleich starten'], ['first', 'ersten Cue starten, Rest der Reihe nach']]) + `<div class="note">Cues kommen in die Gruppe, indem man sie auf einen Cue der Gruppe zieht oder unten „Gruppe“ wählt.</div>`;
-    case 'start': case 'goto': return sel('target', 'Ziel-Cue', cueOpts(c.id));
+    case 'group': return sel('mode', 'Beim GO', Object.entries(MODES)) + `<div class="note">Cues kommen in die Gruppe, indem man sie auf einen Cue der Gruppe zieht oder unten „Gruppe“ wählt.</div>`;
+    case 'start': case 'goto': case 'arm': case 'disarm': return sel('target', 'Ziel-Cue', cueOpts(c.id));
+    case 'pause': case 'reset': return sel('target', 'Ziel-Cue', [['', c.type === 'pause' ? 'alle laufenden Cues' : 'ganze Show'], ...cueOpts(c.id).slice(1)]);
+    case 'load': return sel('target', 'Ziel-Cue', cueOpts(c.id)) + num('at', 'ab Stelle', 0.1, 's', 'Minus = vom Ende gezählt');
+    case 'devamp': return sel('target', 'Ziel-Cue', cueOpts(c.id, x => (x.src || '').startsWith('file:'))) + chk('next', 'danach den nächsten Cue starten') + chk('halt', 'danach anhalten');
+    case 'target': return sel('target', 'Cue', cueOpts(c.id)) + sel('to', 'zielt auf', cueOpts(c.id));
     default: return '';
   }
 }

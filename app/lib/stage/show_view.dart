@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
 import '../showcontrol/ui/design_system/sc_typography.dart';
+import 'cue_lists.dart';
 import 'cue_text.dart';
 import 'fields.dart';
 import 'meters.dart';
@@ -25,8 +26,13 @@ class ShowPane extends StatelessWidget {
     return Row(children: [
       Expanded(
           child: Column(children: [
-        const _ListHead(),
-        Expanded(child: ShowList(l, jump: true)),
+        ListBar(l),
+        if (l.shown.cart)
+          Expanded(child: CartGrid(l, l.shown))
+        else ...[
+          const _ListHead(),
+          Expanded(child: ShowList(l, jump: true)),
+        ]
       ])),
       Container(
         width: 400,
@@ -45,6 +51,7 @@ class ShowPane extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 children: [
                   for (final a in run) RunRow(l, a),
+                  for (final p in l.post) PostRow(l, p),
                   // auch ohne laufenden Cue kann es klingen: die Szene
                   if (l.objs.any((o) => !o.isMic && !o.id.startsWith('cue_')))
                     StageNote(
@@ -79,7 +86,7 @@ class NextCard extends StatelessWidget {
     final after = n == null ? null : cueAfter(l, n);
     final notes = '${n?['notes'] ?? ''}';
     final bad = n == null ? null : l.problemOf('${n['id']}');
-    final off = n?['armed'] == false;
+    final off = n != null && !l.armed(n);
     final body =
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('ALS NÄCHSTES',
@@ -108,8 +115,7 @@ class NextCard extends StatelessWidget {
                   style: const TextStyle(color: ScColors.textSecondary))),
         ]),
         if (off)
-          const _Hint(
-              ScColors.warn, 'deaktiviert – GO überspringt die Wirkung'),
+          const _Hint(ScColors.warn, 'unscharf – GO überspringt die Wirkung'),
         if (bad != null)
           _Hint(bad.isErr ? ScColors.error : ScColors.warn, bad.text),
         if (notes.isNotEmpty) ...[
@@ -175,7 +181,7 @@ class _ListHead extends StatelessWidget {
           const SizedBox(
               width: _wNr,
               child: Text('Nr.', textAlign: TextAlign.right, style: st)),
-          const SizedBox(width: 44),
+          const SizedBox(width: 54),
           const Expanded(child: Text('Name', style: st)),
           if (box.maxWidth > 760)
             const SizedBox(
@@ -213,11 +219,23 @@ class _ShowListState extends State<ShowList> {
     super.dispose();
   }
 
+  static List<Map<String, dynamic>> _visible(StageLink l) => [
+        for (final c in l.listCues)
+          if (!l.parents(c).any((g) => l.folded.contains(g['id']))) c
+      ];
+
   void _follow() {
     if (!mounted || !_scroll.hasClients) return;
     final l = widget.l;
-    var i = l.cues.indexWhere((c) => c['id'] == l.playhead);
-    if (i < 0) i = l.cues.length;
+    final rows = _visible(l), at = l.cue(l.playhead);
+    // steht der Zeiger in einer zugeklappten Gruppe, zählt die Gruppe
+    final ids = {
+      l.playhead,
+      if (at != null)
+        for (final g in l.parents(at)) '${g['id']}'
+    };
+    var i = rows.lastIndexWhere((c) => ids.contains(c['id']));
+    if (i < 0) i = rows.length;
     // Zeiger im oberen Drittel: man sieht, was war, und vor allem, was kommt
     final y = (i * _rowH - _scroll.position.viewportDimension / 3)
         .clamp(0.0, _scroll.position.maxScrollExtent);
@@ -228,7 +246,7 @@ class _ShowListState extends State<ShowList> {
   @override
   Widget build(BuildContext context) {
     final l = widget.l;
-    final cues = l.cues;
+    final cues = _visible(l);
     if (_at != l.playhead) {
       _at = l.playhead;
       WidgetsBinding.instance.addPostFrameCallback((_) => _follow());
@@ -279,7 +297,7 @@ class _ShowRow extends StatelessWidget {
     void set() => l.send('/show/playhead', [id]);
     final can = jump && l.connected && !l.standby;
     return Opacity(
-      opacity: c['armed'] == false ? 0.45 : 1,
+      opacity: l.armed(c) ? 1 : 0.45,
       child: Material(
         color: play
             ? ScColors.nextBg
@@ -297,8 +315,7 @@ class _ShowRow extends StatelessWidget {
               decoration: BoxDecoration(
                 border: Border(
                   left: BorderSide(
-                      color: parseColor(c['color']) ?? Colors.transparent,
-                      width: 5),
+                      color: cueColor(l, c) ?? Colors.transparent, width: 5),
                   bottom: const BorderSide(color: ScColors.line),
                 ),
               ),
@@ -329,10 +346,10 @@ class _ShowRow extends StatelessWidget {
                               ? ScColors.next
                               : col ?? ScColors.textSecondary)),
                 ),
-                const SizedBox(width: 14),
+                SizedBox(width: 4 + l.parents(c).length.clamp(0, 5) * 20.0),
+                FoldMark(l, c),
                 CueIcon(typeOf(c)),
                 const SizedBox(width: 12),
-                if ('${c['group'] ?? ''}'.isNotEmpty) const SizedBox(width: 20),
                 Expanded(
                   child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -357,6 +374,12 @@ class _ShowRow extends StatelessWidget {
                                   fontSize: 12.5)),
                       ]),
                 ),
+                if (c['flag'] == true)
+                  const Icon(Icons.flag, size: 16, color: ScColors.textPrimary),
+                if ('${c['key'] ?? ''}'.isNotEmpty)
+                  Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: KeyCap('${c['key']}')),
                 if (info)
                   SizedBox(
                     width: _wInfo,
@@ -382,7 +405,7 @@ class _ShowRow extends StatelessWidget {
                           color: bad.isErr ? ScColors.error : ScColors.warn)),
                 SizedBox(
                   width: _wTime,
-                  child: Text(a != null ? timeText(l, a) : _planned(c),
+                  child: Text(a != null ? timeText(l, a) : _planned(l, c),
                       maxLines: 1,
                       textAlign: TextAlign.right,
                       style: a == null
@@ -416,8 +439,10 @@ class _ShowRow extends StatelessWidget {
     );
   }
 
-  /// Zeiten, die schon vorher feststehen: Vorlauf und Blendzeit
-  static String _planned(Map<String, dynamic> c) {
+  /// Zeiten, die schon vorher feststehen: geladene Stelle, Vorlauf, Blendzeit, Länge der Datei
+  static String _planned(StageLink l, Map<String, dynamic> c) {
+    final at = l.loaded[c['id']];
+    if (at != null) return 'ab ${fmtLen(at < 0 ? -at : at)}';
     String t(Object? v) {
       final x = v is num ? v.toDouble() : 0.0;
       return x == x.roundToDouble() ? '${x.toInt()}' : x.toStringAsFixed(1);
@@ -428,6 +453,11 @@ class _ShowRow extends StatelessWidget {
     final len = switch (c['type']) {
       'fade' || 'wait' => '${t(c['time'])} s',
       'scene' => '${t(c['fade'])} s',
+      'audio' => switch (playTime(l, c)) {
+          null => '',
+          < 0 => '∞',
+          final x => fmtLen(x)
+        },
       _ => ''
     };
     return pre.isNotEmpty && len.isEmpty ? '${pre}s' : '$pre$len';
@@ -446,16 +476,24 @@ class GoPane extends StatelessWidget {
       final flat = c.maxWidth > c.maxHeight && c.maxHeight < 520;
       final info =
           Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-            child: NextCard(l, frame: false)),
-        const Divider(),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-            children: [for (final a in run) RunRow(l, a)],
+        ListBar(l),
+        if (l.shown.cart)
+          Expanded(child: CartGrid(l, l.shown))
+        else ...[
+          Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+              child: NextCard(l, frame: false)),
+          const Divider(),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+              children: [
+                for (final a in run) RunRow(l, a),
+                for (final p in l.post) PostRow(l, p),
+              ],
+            ),
           ),
-        ),
+        ]
       ]);
       final controls = Padding(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
@@ -509,7 +547,8 @@ class SmPane extends StatelessWidget {
                     style: const TextStyle(color: ScColors.textSecondary)),
             ]),
       ),
-      Expanded(child: ShowList(l)),
+      ListBar(l),
+      Expanded(child: l.shown.cart ? CartGrid(l, l.shown) : ShowList(l)),
     ]);
   }
 }

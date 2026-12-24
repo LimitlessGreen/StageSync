@@ -493,7 +493,12 @@ void main() {
     expect(add['after'], 'c2');
     expect(add['tag'], l.tag);
     expect(add['cue'],
-        {'type': 'fade', 'target': 'c2', 'name': 'Fade Go+ Sequence 1'});
+        {
+      'type': 'fade',
+      'target': 'c2',
+      'curve': 's',
+      'name': 'Fade Go+ Sequence 1'
+    });
 
     // der Server meldet den neuen Cue: er wird gewählt
     final doc = Map<String, dynamic>.of(l.doc!);

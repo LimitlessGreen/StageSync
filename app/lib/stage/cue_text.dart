@@ -1,6 +1,7 @@
 // Anzeige-Texte für Cues, wie im Browser-Pult (ui/js/showcore.js).
 import 'package:material_ui/material_ui.dart';
 
+import 'media.dart';
 import 'stage_link.dart';
 
 class CueType {
@@ -36,6 +37,13 @@ const cueTypes = <String, CueType>{
   'group': CueType('Gruppe', Icons.folder_outlined, Color(0xFF8FA3C8)),
   'start': CueType('Start', Icons.play_circle_outline, Color(0xFF5CC46A)),
   'goto': CueType('Gehe zu', Icons.subdirectory_arrow_right, Color(0xFF8FA3C8)),
+  'pause': CueType('Anhalten', Icons.pause, Color(0xFFE0A63A)),
+  'load': CueType('Laden', Icons.start, Color(0xFF8FA3C8)),
+  'devamp': CueType('Schleife verlassen', Icons.redo, Color(0xFF4F8FD8)),
+  'reset': CueType('Zurücksetzen', Icons.restart_alt, Color(0xFF8FA3C8)),
+  'arm': CueType('Scharf', Icons.toggle_on_outlined, Color(0xFF8FA3C8)),
+  'disarm': CueType('Unscharf', Icons.toggle_off_outlined, Color(0xFF8FA3C8)),
+  'target': CueType('Zielwechsel', Icons.ads_click, Color(0xFF8FA3C8)),
 };
 
 CueType typeOf(Map<String, dynamic> c) =>
@@ -43,7 +51,12 @@ CueType typeOf(Map<String, dynamic> c) =>
 
 /// „Danach“ eines Cues: null = wartet auf GO, sonst Zeichen und Erklärung
 (IconData, String)? contOf(Map<String, dynamic> c) => switch (c['cont']) {
-      'continue' => (Icons.south, 'nächster Cue startet mit'),
+      'continue' => (
+          Icons.south,
+          num0(c['post']) > 0
+              ? 'nächster Cue startet nach ${secs(c['post'])}'
+              : 'nächster Cue startet mit'
+        ),
       'follow' => (
           Icons.vertical_align_bottom,
           'nächster folgt, wenn dieser fertig ist'
@@ -52,7 +65,103 @@ CueType typeOf(Map<String, dynamic> c) =>
     };
 
 String _s(Object? v) => v == null ? '' : '$v';
-String _src(String s) => s.replaceFirst('src_', '').replaceFirst('lib:', '');
+String _src(String s) => s.startsWith('file:')
+    ? mediaTitle(s)
+    : s.replaceFirst('src_', '').replaceFirst('lib:', '');
+
+double num0(Object? v, [double d = 0]) =>
+    v is num ? v.toDouble() : double.tryParse(_s(v)) ?? d;
+
+/// Zahl ohne überflüssige Nullen, mit Komma: 2 · 2,5 · 0,25
+String numText(Object? v) {
+  final t = num0(v).toStringAsFixed(2);
+  return t
+      .replaceFirst(RegExp(r'\.?0+$'), '')
+      .replaceFirst('.', ',')
+      .replaceFirst(RegExp(r'^-0$'), '0');
+}
+
+String secs(Object? v) => '${numText(v)} s';
+String db(Object? v) {
+  final x = num0(v);
+  return x <= -60 ? 'aus' : '${numText(x)} dB'.replaceFirst('-', '−');
+}
+
+/// Gruppenarten: was beim Start mit dem Inhalt geschieht
+const groupModes = [
+  ('all', 'alle zugleich'),
+  ('first', 'der Reihe nach'),
+  ('playlist', 'Playlist'),
+  ('random', 'zufällig einer'),
+  ('one', 'nur der erste'),
+];
+
+/// zweites Auslösen, während der Cue schon läuft
+const secondModes = [
+  ('', 'neu starten'),
+  ('none', 'nichts tun'),
+  ('stop', 'ausblenden'),
+  ('hardstop', 'sofort anhalten'),
+  ('panic', 'langsam ausblenden (Zeit von „Alles aus“)'),
+  ('devamp', 'Schleife verlassen'),
+  ('next', 'nächster Titel (Playlist)'),
+  ('prev', 'voriger Titel (Playlist)'),
+];
+
+const overModes = [
+  ('', 'nichts'),
+  ('peers', 'andere Cues der Gruppe'),
+  ('list', 'andere Cues der Liste'),
+  ('all', 'alle anderen Cues'),
+];
+
+/// Abschnitte einer Audio-Datei: (Anfang, Ende, Durchgänge), 0 = übersprungen, −1 = endlos.
+/// Dieselbe Regel wie im Kern (`core/src/player.rs`, `segments`).
+List<(double, double, int)> segments(Map<String, dynamic> c, double dur) {
+  const minSeg = 0.05;
+  var end = num0(c['end']);
+  if (end <= 0 || end > dur) end = dur;
+  final start =
+      num0(c['start']).clamp(0.0, (end - minSeg).clamp(0.0, dur)).toDouble();
+  final cut = <(double, int)>[(start, 1)];
+  final marks = slicesOf(c)..sort((a, b) => a.$1.compareTo(b.$1));
+  for (final (at, n) in marks) {
+    if (at <= start + 1e-6) {
+      cut[0] = (start, n);
+    } else if (at < end - minSeg && at - cut.last.$1 >= minSeg) {
+      cut.add((at, n));
+    }
+  }
+  return [
+    for (final (i, (a, n)) in cut.indexed)
+      (a, i + 1 < cut.length ? cut[i + 1].$1 : end, n)
+  ];
+}
+
+List<(double, int)> slicesOf(Map<String, dynamic> c) => [
+      for (final x in (c['slices'] as List?) ?? const [])
+        if (x is List && x.length >= 2) (num0(x[0]), num0(x[1]).toInt())
+    ];
+
+List<(double, double)> envOf(Map<String, dynamic> c) => [
+      for (final x in (c['env'] as List?) ?? const [])
+        if (x is List && x.length >= 2) (num0(x[0]), num0(x[1]))
+    ];
+
+/// Spieldauer eines Audio-Cues in Sekunden; null = unbekannt, −1 = endlos
+double? playTime(StageLink l, Map<String, dynamic> c) {
+  final f = l.mediaOf(_s(c['src']));
+  if (f == null || f.sec <= 0) return null;
+  var sum = 0.0;
+  for (final (a, b, n) in segments(c, f.sec)) {
+    if (n < 0) return -1;
+    sum += (b - a) * n;
+  }
+  final loops = num0(c['loops'], 1).toInt();
+  if (loops <= 0) return -1;
+  final rate = num0(c['rate'], 1);
+  return sum * loops / (rate <= 0 ? 1 : rate);
+}
 
 String cueName(Map<String, dynamic> c) {
   final n = _s(c['name']);
@@ -94,20 +203,27 @@ String cueInfo(StageLink l, Map<String, dynamic> c) {
   num n(Object? v) => v is num ? v : num.tryParse(_s(v)) ?? 0;
   switch (c['type']) {
     case 'audio':
-      return _s(c['src']).isEmpty
-          ? 'kein Klang gewählt'
-          : '${l.soundName(_s(c['src']))} · ${n(c['gain']).toStringAsFixed(0)} dB';
+      if (_s(c['src']).isEmpty) return 'kein Klang gewählt';
+      final len = playTime(l, c);
+      return [
+        l.soundName(_s(c['src'])),
+        if (len != null) len < 0 ? 'endlos' : fmtLen(len),
+        db(c['gain']),
+      ].join(' · ');
     case 'scene':
       return _s(c['scene']).isEmpty
           ? 'keine Szene gewählt'
-          : '${c['scene']} · ${c['fade']} s';
+          : '${c['scene']} · ${secs(c['fade'])}';
     case 'fade':
       final o = _s(c['obj']);
-      return '${o.isNotEmpty ? o : ref(c['target'])} → ${c['gain']} dB in ${c['time']} s${c['stop'] == true ? ', dann Stopp' : ''}';
+      final to = c['rel'] == true
+          ? 'um ${n(c['gain']) > 0 ? '+' : ''}${db(c['gain'])}'
+          : '→ ${db(c['gain'])}';
+      return '${o.isNotEmpty ? o : ref(c['target'])} $to in ${secs(c['time'])}${c['stop'] == true ? ', dann Stopp' : ''}';
     case 'stop':
       return _s(c['target']).isNotEmpty
-          ? '${ref(c['target'])} · ${c['time']} s'
-          : 'alle Cues · ${c['time']} s';
+          ? '${ref(c['target'])} · ${secs(c['time'])}'
+          : 'alle Cues · ${secs(c['time'])}';
     case 'engine':
       return '${c['addr']} ${c['args']}';
     case 'seq':
@@ -129,20 +245,81 @@ String cueInfo(StageLink l, Map<String, dynamic> c) {
       final cue = _s(c['cue']), list = _s(c['list']);
       return '${_s(c['cmd']).toUpperCase()}${cue.isNotEmpty ? ' Cue $cue' : ''}${list.isNotEmpty ? ' Liste $list' : ''} · Gerät ${c['dev']}';
     case 'wait':
-      return '${c['time']} s';
+      return secs(c['time']);
     case 'group':
-      return c['mode'] == 'all' ? 'alle zugleich' : 'der Reihe nach';
+      final m = groupModes.firstWhere((x) => x.$1 == c['mode'],
+          orElse: () => groupModes.first);
+      return [
+        m.$2,
+        if (c['mode'] == 'playlist') ...[
+          if (c['shuffle'] == true) 'gemischt',
+          if (c['loop'] == true) 'von vorn',
+          if (n(c['xfade']) > 0) 'Überblenden ${secs(c['xfade'])}',
+        ]
+      ].join(' · ');
     case 'start':
     case 'goto':
+    case 'arm':
+    case 'disarm':
       return ref(c['target']);
+    case 'pause':
+      return _s(c['target']).isEmpty ? 'alle laufenden Cues' : ref(c['target']);
+    case 'reset':
+      return _s(c['target']).isEmpty ? 'ganze Show' : ref(c['target']);
+    case 'load':
+      final at = n(c['at']);
+      return '${ref(c['target'])} · ${at < 0 ? '${secs(-at)} vor Schluss' : 'ab ${fmtLen(at.toDouble())}'}';
+    case 'devamp':
+      return '${ref(c['target'])}${c['next'] == true ? ', dann nächster Cue' : ''}${c['halt'] == true ? ', dann Stopp' : ''}';
+    case 'target':
+      return '${ref(c['target'])} zielt auf ${ref(c['to'])}';
   }
   return '';
 }
 
-String fmtT(double s) {
-  if (s < 0) s = 0;
+/// Länge: 3:25 · unter zehn Sekunden mit Zehntel (0:03,6)
+String fmtLen(double s) {
+  if (s < 9.95) return fmtT(s).replaceFirst(',0', '');
+  final t = s.round(), m = t ~/ 60;
+  String two(int x) => x.toString().padLeft(2, '0');
+  return t >= 3600
+      ? '${t ~/ 3600}:${two(m % 60)}:${two(t % 60)}'
+      : '$m:${two(t % 60)}';
+}
+
+/// „3:25,4“, „12,5“ oder „1:02:03“ → Sekunden; null, wenn es keine Zeit ist
+double? parseTime(String t) {
+  var neg = false;
+  var s = t.trim().replaceAll(',', '.').replaceAll('−', '-');
+  if (s.startsWith('-')) {
+    neg = true;
+    s = s.substring(1);
+  }
+  if (s.isEmpty) return 0;
+  var sum = 0.0;
+  final parts = s.split(':');
+  if (parts.length > 3) return null;
+  for (final p in parts) {
+    final x = double.tryParse(p.trim());
+    if (x == null || x < 0) return null;
+    sum = sum * 60 + x;
+  }
+  return neg ? -sum : sum;
+}
+
+/// Zeitpunkt zum Bearbeiten: 12,5 · 3:25,4
+String timeField(double s) {
+  if (s < 0) return '-${timeField(-s)}';
+  if (s < 60) return numText(s);
   final m = s ~/ 60;
-  return '$m:${(s - m * 60).toStringAsFixed(1).padLeft(4, '0')}';
+  final r = numText(s - m * 60);
+  return '$m:${r.split(',').first.length < 2 ? '0' : ''}$r';
+}
+
+/// laufende Zeit: 1:05,3
+String fmtT(double s) {
+  final t = s < 0 ? 0 : (s * 10).floor();
+  return '${t ~/ 600}:${(t ~/ 10 % 60).toString().padLeft(2, '0')},${t % 10}';
 }
 
 /// Fortschritt eines laufenden Cues, zwischen zwei Meldungen hochgerechnet.
@@ -190,15 +367,10 @@ String objName(StageLink l, String id) {
   return c == null ? id : '${c['number']} ${cueName(c)}'.trim();
 }
 
-/// Cue, der nach dem Zeiger drankommt: Kinder einer „alle zugleich“-Gruppe und mitlaufende Cues einer Kette übersprungen
+/// Cue, der nach dem Zeiger drankommt: was eine Gruppe selbst startet und mitlaufende Cues einer Kette übersprungen
 /// (wie im Server, `Runner::go`)
 Map<String, dynamic>? cueAfter(StageLink l, Map<String, dynamic> c) {
-  final list = l.cues;
-  bool hidden(Map<String, dynamic> x) {
-    final g = l.cue(_s(x['group']));
-    return g != null && g['type'] == 'group' && g['mode'] != 'first';
-  }
-
+  final list = l.cuesOf(l.listOf(c));
   final i = list.indexOf(c);
   if (i < 0) return null;
   if (c['type'] == 'goto') return l.cue(_s(c['target']));
@@ -206,7 +378,7 @@ Map<String, dynamic>? cueAfter(StageLink l, Map<String, dynamic> c) {
   final inFirst = c['type'] == 'group' && c['mode'] == 'first';
   var skipKid = inFirst; // „der Reihe nach“: das GO nimmt das erste Kind mit
   for (final x in list.skip(i + 1)) {
-    if (hidden(x)) continue;
+    if (l.byGroup(x)) continue;
     if (skipKid && x['group'] == c['id']) {
       skipKid = false;
       chain = contOf(x) != null;
@@ -217,3 +389,22 @@ Map<String, dynamic>? cueAfter(StageLink l, Map<String, dynamic> c) {
   }
   return null;
 }
+
+/// Farbe eines Cues; ist er schon gelaufen und hat eine zweite Farbe, dann diese
+Color? cueColor(StageLink l, Map<String, dynamic> c) =>
+    (l.ran.contains('${c['id']}') ? parseColor(c['color2']) : null) ??
+    parseColor(c['color']);
+
+/// Stelle in der Datei jetzt, zwischen zwei Meldungen hochgerechnet; null = spielt keine Datei
+double? filePos(StageLink l, ActiveCue a) => a.pos < 0
+    ? null
+    : a.hold || a.state == 'pre'
+        ? a.pos
+        : a.pos +
+            a.rate * DateTime.now().difference(l.stateAt).inMilliseconds / 1000;
+
+/// Hat der laufende Cue eine Schleife, die man verlassen kann?
+bool loopsOn(Map<String, dynamic> c) =>
+    _s(c['src']).startsWith('file:') &&
+    (num0(c['loops'], 1).toInt() != 1 ||
+        slicesOf(c).any((x) => x.$2 < 0 || x.$2 > 1));

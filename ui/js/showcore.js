@@ -17,6 +17,9 @@ handle('/show/added', a => emit('qadded', {id: a[0], tag: a[1]}));
 export const op = o => send('/show/op', JSON.stringify(o));
 export const cues = () => (Q.doc ? Q.doc.cues : []);
 export const cue = id => cues().find(c => c.id === id);
+// Cues der Liste, in der GO weitergeht. Weitere Listen, Carts und Audio-Dateien bearbeitet man in der App.
+const listOf = c => { let n = 0; while (c.group && cue(c.group) && n++ < 12) c = cue(c.group); return c.inlist || ''; };
+export const listCues = () => (Q.doc && Q.doc.lists ? cues().filter(c => listOf(c) === (Q.state.list || '')) : cues());
 export const activeOf = id => Q.state.active.find(a => a.id === id);
 
 export const TYPES = {
@@ -35,7 +38,15 @@ export const TYPES = {
   group: {name: 'Gruppe', ico: '▤', col: '#8fa3c8', tip: 'Mehrere Cues zusammenfassen'},
   start: {name: 'Start', ico: '▶', col: '#5cc46a', tip: 'Einen anderen Cue starten'},
   goto: {name: 'Gehe zu', ico: '↪', col: '#8fa3c8', tip: 'Playhead auf einen anderen Cue setzen'},
+  pause: {name: 'Anhalten', ico: '⏸', col: '#e0a63a', tip: 'Cue anhalten; noch einmal: weiter'},
+  load: {name: 'Laden', ico: '⇥', col: '#8fa3c8', tip: 'Cue ab einer bestimmten Stelle bereitlegen'},
+  devamp: {name: 'Schleife verlassen', ico: '↷', col: '#4f8fd8', tip: 'Schleife einer Audio-Datei zu Ende spielen und verlassen'},
+  reset: {name: 'Zurücksetzen', ico: '↺', col: '#8fa3c8', tip: 'Zurück auf Anfang'},
+  arm: {name: 'Scharf', ico: '◉', col: '#8fa3c8', tip: 'Cue für diesen Lauf scharf schalten'},
+  disarm: {name: 'Unscharf', ico: '○', col: '#8fa3c8', tip: 'Cue für diesen Lauf unscharf schalten'},
+  target: {name: 'Zielwechsel', ico: '⌖', col: '#8fa3c8', tip: 'Einem Cue für diesen Lauf ein anderes Ziel geben'},
 };
+export const MODES = {all: 'alle zugleich', first: 'der Reihe nach', playlist: 'Playlist', random: 'zufällig einer', one: 'nur der erste'};
 export const CONT = {none: '', continue: '↓', follow: '⤓'};
 export const CONT_NAME = {none: 'wartet auf GO', continue: 'nächster startet mit', follow: 'nächster folgt danach'};
 
@@ -47,7 +58,7 @@ export function cueInfo(c) {
   switch (c.type) {
     case 'audio': return c.src ? `${srcName(c.src)} · ${(+c.gain).toFixed(0)} dB` : 'kein Klang gewählt';
     case 'scene': return c.scene ? `${c.scene} · ${c.fade} s` : 'keine Szene gewählt';
-    case 'fade': return `${c.obj || ref(c.target)} → ${c.gain} dB in ${c.time} s${c.stop ? ', dann Stopp' : ''}`;
+    case 'fade': return `${c.obj || ref(c.target)} ${c.rel ? 'um' : '→'} ${c.gain} dB in ${c.time} s${c.stop ? ', dann Stopp' : ''}`;
     case 'stop': return c.target ? `${ref(c.target)} · ${c.time} s` : `alle Cues · ${c.time} s`;
     case 'engine': return `${c.addr} ${c.args}`;
     case 'seq': return c.seq || 'kein Ablauf gewählt';
@@ -56,8 +67,11 @@ export function cueInfo(c) {
     case 'midi': return `${{note_on: 'Note an', note_off: 'Note aus', cc: 'Controller', pc: 'Programm'}[c.kind]} Kanal ${c.ch} · ${c.d1}${c.kind === 'pc' ? '' : ' / ' + c.d2}`;
     case 'msc': return `${c.cmd.toUpperCase()}${c.cue ? ' Cue ' + c.cue : ''}${c.list ? ' Liste ' + c.list : ''} · Gerät ${c.dev}`;
     case 'wait': return `${c.time} s`;
-    case 'group': return c.mode === 'all' ? 'alle zugleich' : 'der Reihe nach';
-    case 'start': case 'goto': return ref(c.target);
+    case 'group': return MODES[c.mode] || '';
+    case 'start': case 'goto': case 'load': case 'devamp': case 'arm': case 'disarm': return ref(c.target);
+    case 'pause': return c.target ? ref(c.target) : 'alle laufenden Cues';
+    case 'reset': return c.target ? ref(c.target) : 'ganze Show';
+    case 'target': return `${ref(c.target)} zielt auf ${ref(c.to)}`;
     default: return '';
   }
 }

@@ -3,6 +3,8 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
+import 'cue_text.dart';
+import 'media.dart';
 import 'stage_link.dart';
 
 /// Art eines Klangs in der Bibliothek: Name und was sie beim Abspielen bedeutet
@@ -14,23 +16,58 @@ const soundModes = {
   'synth': ('Synthese', 'vom Server erzeugt'),
 };
 
-/// Öffnet die Auswahl; Rückgabe: Kennung des Klangs oder null
-Future<String?> pickSound(BuildContext context, StageLink l, String current) =>
+/// Öffnet die Auswahl; Rückgabe: Kennung des Klangs oder null. [files]: auch Audio-Dateien der Show anbieten (nur Cues
+/// können sie spielen, Objekte der Szene nicht)
+Future<String?> pickSound(BuildContext context, StageLink l, String current,
+        {bool files = false}) =>
     showDialog<String>(
-        context: context, builder: (_) => SoundPicker(l, current));
+        context: context,
+        builder: (_) => SoundPicker(l, current, files: files));
+
+const _files = 'file';
 
 class SoundPicker extends StatefulWidget {
   final StageLink l;
   final String current;
-  const SoundPicker(this.l, this.current, {super.key});
+  final bool files;
+  const SoundPicker(this.l, this.current, {super.key, this.files = false});
   @override
   State<SoundPicker> createState() => _SoundPickerState();
 }
 
 class _SoundPickerState extends State<SoundPicker> {
-  String _q = '', _mode = '';
+  String _q = '';
+  late String _mode = widget.files &&
+          (widget.current.startsWith('file:') ||
+              widget.current.isEmpty && widget.l.media.isNotEmpty)
+      ? _files
+      : '';
   bool _busy = false;
   String? _error;
+
+  /// Datei unverändert in die Show, ohne Fragen
+  Future<void> _addFile() async {
+    final List<XFile>? f;
+    try {
+      f = await pickMedia();
+    } catch (e) {
+      setState(() => _error = 'Dateiauswahl geht auf diesem Gerät nicht.');
+      return;
+    }
+    if (f == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final (ok, bad) = await widget.l.uploadAll(f);
+    if (!mounted) return;
+    if (ok.length == 1 && bad == null) return Navigator.pop(context, ok.first);
+    setState(() {
+      _busy = false;
+      _error = bad;
+      _mode = _files;
+    });
+  }
 
   Future<void> _upload() async {
     final XFile? f;
@@ -73,6 +110,10 @@ class _SoundPickerState extends State<SoundPicker> {
     final l = widget.l;
     final q = _q.toLowerCase();
     final list = [
+      if (widget.files && (_mode.isEmpty || _mode == _files))
+        for (final m in l.media.values)
+          if (q.isEmpty || m.name.toLowerCase().contains(q))
+            (m.src, m.name, _files),
       for (final s in l.sources)
         if ((_mode.isEmpty || s.$3 == _mode) &&
             (q.isEmpty ||
@@ -104,7 +145,11 @@ class _SoundPickerState extends State<SoundPicker> {
               const SizedBox(width: 8),
               OutlinedButton.icon(
                   key: const Key('soundAdd'),
-                  onPressed: _busy ? null : _upload,
+                  onPressed: _busy
+                      ? null
+                      : widget.files && (_mode.isEmpty || _mode == _files)
+                          ? _addFile
+                          : _upload,
                   icon: _busy
                       ? const SizedBox(
                           width: 16,
@@ -124,6 +169,7 @@ class _SoundPickerState extends State<SoundPicker> {
             child: Wrap(spacing: 6, runSpacing: 6, children: [
               for (final (k, n) in [
                 ('', 'Alle'),
+                if (widget.files) (_files, 'Dateien der Show'),
                 for (final m in soundModes.entries)
                   if (l.sources.any((s) => s.$3 == m.key)) (m.key, m.value.$1)
               ])
@@ -138,9 +184,12 @@ class _SoundPickerState extends State<SoundPicker> {
           const Divider(),
           Expanded(
             child: list.isEmpty
-                ? const Center(
-                    child: Text('Kein Klang gefunden.',
-                        style: TextStyle(color: ScColors.textSecondary)))
+                ? Center(
+                    child: Text(
+                        _mode == _files && l.media.isEmpty
+                            ? 'Noch keine Dateien. Oben mit „Datei …“ hinzufügen.'
+                            : 'Kein Klang gefunden.',
+                        style: const TextStyle(color: ScColors.textSecondary)))
                 : ListView.builder(
                     itemCount: list.length,
                     itemBuilder: (_, i) {
@@ -152,7 +201,13 @@ class _SoundPickerState extends State<SoundPicker> {
                         selectedTileColor: ScColors.selected,
                         selectedColor: ScColors.textPrimary,
                         title: Text(s.$2),
-                        trailing: Text(soundModes[s.$3]?.$1 ?? s.$3,
+                        trailing: Text(
+                            switch (l.mediaOf(s.$1)) {
+                              final m? when m.failed => 'nicht lesbar',
+                              final m? when m.sec > 0 => fmtLen(m.sec),
+                              MediaFile() => 'wird vorbereitet',
+                              _ => soundModes[s.$3]?.$1 ?? s.$3
+                            },
                             style: const TextStyle(
                                 color: ScColors.textDim, fontSize: 12)),
                         onTap: () => Navigator.pop(context, s.$1),

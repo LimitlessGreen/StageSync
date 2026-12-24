@@ -24,6 +24,7 @@ dependencies:
 
   material_ui: any
   file_selector: ^1.1.0
+  desktop_drop: ^0.8.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

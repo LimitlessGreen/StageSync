@@ -6,7 +6,8 @@ Gesamtplan und Stand: `../PLAN_FUSION.md`. Der alte Go-Server liegt nur noch in 
 
 ## Verbindung
 
-- HTTP (8080): `/cfg`, `/layout`, `/catalog`, `/midiports`, `/upload`. WebSocket (8765): JSON `{"addr", "args"}`,
+- HTTP (8080): `/cfg`, `/layout`, `/catalog`, `/midiports`, `/upload` (Klangbibliothek), `/media`, `/mediadel`,
+  `/media/peaks` (Audio-Dateien der Show). WebSocket (8765): JSON `{"addr", "args"}`,
   dasselbe Protokoll wie das Browser-Pult in `../ui/` – Änderungen müssen dort weiter funktionieren.
 - `lib/stage/stage_link.dart` hält den letzten Stand (`StageLink`, `ChangeNotifier`, Provider `stageLinkProvider`).
   Bildschirme lesen nur und rufen `send`/`op`/`go`/`pause` auf.
@@ -21,7 +22,11 @@ Gesamtplan und Stand: `../PLAN_FUSION.md`. Der alte Go-Server liegt nur noch in 
 | `stage_shell.dart` | Rahmen: breit (ab 1000×560) Leiste links, Statuszeile, Transportleiste; sonst Leiste unten. Tasten |
 | `transport.dart` | GO, Zeiger, Anhalten, Stopp, Alles aus, laufende Cues |
 | `show_view.dart` | Show (breit), GO (Handy), Inspizienz |
-| `cue_editor.dart`, `sound_picker.dart` | Cue-Liste bearbeiten, Inspektor, Klangwahl mit Hochladen |
+| `cue_editor.dart`, `cue_inspector.dart` | Cue-Liste bearbeiten (Mehrfachauswahl, Ziehen, Tasten), Inspektor in Reitern |
+| `cue_lists.dart` | Leiste der Listen, Cart (Knopftafel) |
+| `wave_editor.dart` | Wellenform: Ausschnitt, Abschnitte, Lautstärkekurve |
+| `cue_clip.dart` | Kopieren und Einfügen, Eigenschaften übertragen |
+| `media.dart`, `media_screen.dart`, `sound_picker.dart` | Audio-Dateien: Hochladen, Wellenform holen, verwalten; Klangwahl |
 | `mixer.dart`, `meters.dart` | Kanalzüge, Ausgangspegel |
 | `stage_map.dart`, `scene_panel.dart`, `prop_cards.dart`, `motion.dart` | Bühne, Szene/Raum/Effekte, Big Ben/Lok, Bewegungen |
 | `graph_editor.dart`, `timeline.dart` | Steuergraph und Timeline |
@@ -37,6 +42,9 @@ Gesamtplan und Stand: `../PLAN_FUSION.md`. Der alte Go-Server liegt nur noch in 
   kommt oder der Zeiger woanders ist.
 - Show-Modus (`locked`): Bearbeiten gesperrt (`canEdit`), Fahren, Regler und Szenenwechsel bleiben frei. Der Server
   prüft das selbst.
+- Cues über `listCues`/`cuesOf` lesen, nicht über `cues`: Das sind alle Cues aller Listen. Ein offener Cart gilt nur
+  für diesen Bedienplatz (`cart`), GO bleibt bei der Liste (`list`).
+- Zusatzfelder fehlen im Cue, solange sie die Vorgabe haben (`extras` in `core/src/show/cue.rs`); beim Lesen Vorgabe angeben.
 - Texte und Kommentare auf Deutsch, kurz und ohne Fachjargon.
 
 ## Bauen und prüfen
