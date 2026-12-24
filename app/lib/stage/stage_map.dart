@@ -1,7 +1,7 @@
 // Bühnen-Ansicht: Gelände von oben wie im Browser-Pult (ui/js/map.js). Objekte ziehen, Objekt und
 // Lautsprecher im Inspektor einstellen, Klang aus der Bibliothek als neues Objekt setzen, Bewegungen
 // (Pfad, Kreis, Fläche, Wandern, Folgen) wählen und mit Griffen auf der Karte formen, Abhörplatz 🎧 ziehen.
-// Effekte, Raumhall und das Einrichten des Geländes bleiben vorerst im Browser-Pult.
+// Das Einrichten des Geländes bleibt vorerst im Browser-Pult.
 import 'dart:async';
 import 'dart:math' as math;
 

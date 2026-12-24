@@ -706,3 +706,23 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
   - Geprüft: Paket (`--no-app`) in leerem Ordner: `--prot` endet sofort mit 2; `--port 18090 --ws-port 18795 --scene
     hafen` → `/cfg` meldet die Ports; Auswahl Mesa/System im App-Starter trocken geprüft.
   - Offen: Ursache bei NVIDIA (Flutter-Engine/GTK) eingrenzen, damit die App auch mit Hardware-Grafik läuft.
+- 2026-12-24: **Showfest** (Nutzer: Oberfläche und Bedienung „bei weitem noch nicht produktionstauglich“):
+  - **Server**: öffnet nach dem Start die letzte Show, nach einem Absturz mit Zeiger, Sperre und laufenden Klängen
+    (`state/session.json`); Doppel-GO-Schutz (`goLock`, 0,3 s); GO mit erwartetem Cue und Serverzeit, zu spät (> 2,5 s)
+    oder am falschen Cue wird verworfen; `/show/pause [id]`; Show-Modus `/show/lock`; `/show/check` (Prüfung der
+    Cue-Liste); Protokoll `logs/<Tag>.log`; frühere Stände `shows/.verlauf/`; Schleifen in Cue-Ketten brechen ab.
+  - **Fehler behoben**: Ein Szenen-Cue schaltete laufende Audio-Cues stumm ab (die Liste zeigte sie weiter als laufend);
+    beim Show-Wechsel meldete der Server seinen eigenen OSC-Port als belegt; kam die
+    Ton-Engine nicht mehr hoch (JACK weg), reagierte er minutenlang nicht auf „Beenden“.
+  - **App**: neue Oberfläche (Aufbau in `app/AGENTS.md`), Show-Ansicht, GO in jeder Ansicht, Kanalzüge, Prüfung und
+    Protokoll, Klangwahl mit Suche, erkennt tote Verbindungen, verbindet sich nach Neustart selbst.
+  - **Rechenzeit**: Bei NVIDIA-Treiber zeichnet die App jetzt mit Skia auf dem Prozessor statt Impeller über Mesa
+    (`FLUTTER_LINUX_RENDERER=software`, Impeller aus): 1600×900 mit laufendem Cue 220–350 % → 26–57 %, Leerlauf 18 %.
+    Zurück mit `STAGESYNC_GL=mesa`.
+  - Geprüft: `cargo test`, `flutter analyze`, `flutter test`, Live-Tests am stummen Testserver (JACK-Dummy), `kill -9`
+    während laufender Klänge, Ausfall der Ton-Engine, Bildschirmfotos breit/Tablet/Handy (Xvfb), Android-Debug-Bau, Backup-Server
+    daneben (führt Zeiger, Pause, Sperre mit; übernimmt nach `kill -9` des Hauptservers).
+  - Nicht geprüft: Hören (Pause, Fortsetzen nach Absturz), echtes Fenster unter Wayland/NVIDIA mit Skia, echtes Handy,
+    grandMA3 und MIDI-Geräte, Backup auf eigenem Rechner, Windows/macOS.
+  - Offen: Solange die Ton-Engine neu startet, steht auch die Cue-Liste (MA3, MIDI) still. Das VST-Modul hängt am
+    Bildschirm: Stirbt die Desktop-Sitzung, fällt die Engine aus (kommt dann von selbst wieder).

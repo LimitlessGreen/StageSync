@@ -38,12 +38,18 @@ class ShowPane extends StatelessWidget {
           Padding(padding: const EdgeInsets.all(12), child: NextCard(l)),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: StageHead(run.isEmpty ? 'Es läuft nichts' : 'Läuft'),
+            child: StageHead(run.isEmpty ? 'Kein Cue läuft' : 'Läuft'),
           ),
           Expanded(
             child: ListView(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                children: [for (final a in run) RunRow(l, a)]),
+                children: [
+                  for (final a in run) RunRow(l, a),
+                  // auch ohne laufenden Cue kann es klingen: die Szene
+                  if (l.objs.any((o) => !o.isMic && !o.id.startsWith('cue_')))
+                    StageNote(
+                        'Dazu klingt die Szene${l.scene.isEmpty || l.scene == 'none' ? '' : ' „${l.scene}“'}.'),
+                ]),
           ),
           if (l.speakers.isNotEmpty) ...[
             const Padding(

@@ -315,7 +315,7 @@ impl Engine {
             if let Ok(Some(st)) = e.child.try_wait() {
                 return Err(format!("scsynth endete beim Start ({st})"));
             }
-            if t0.elapsed() > Duration::from_secs(20) {
+            if t0.elapsed() > Duration::from_secs(20) || QUIT.load(Ordering::Relaxed) {
                 e.child.kill().ok();
                 return Err("scsynth antwortet nicht".into());
             }
@@ -1322,7 +1322,7 @@ fn main() {
     log("info", &format!("bereit – Pult: http://{}:{} · Befehle als OSC an 127.0.0.1:{}",
                          if h.opt.host == "127.0.0.1" { "localhost" } else { h.opt.host.as_str() }, h.opt.http_port, h.opt.cmd_port));
     let mut fails = 0;
-    loop {
+    'lauf: loop {
         let t0 = Instant::now();
         if QUIT.load(Ordering::Relaxed) {
             break;
@@ -1334,6 +1334,9 @@ fn main() {
             Next::Restart => {
                 // nicht endlos neu starten, wenn scsynth gar nicht mehr hochkommt
                 while let Err(e) = h.restart_engine() {
+                    if QUIT.load(Ordering::Relaxed) {
+                        break 'lauf;
+                    }
                     fails += 1;
                     h.show_log("err", &format!("Neustart der Ton-Engine misslungen ({fails}. Versuch): {e}"));
                     if fails >= 5 {
