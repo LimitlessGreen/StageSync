@@ -7,6 +7,7 @@ pub mod desk;
 pub mod fx;
 pub mod graph;
 pub mod osc;
+pub mod player;
 pub mod props;
 pub mod seq;
 pub mod show;
