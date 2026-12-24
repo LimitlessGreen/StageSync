@@ -652,7 +652,7 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     `--samples` nur `index.json`, ~12 MB statt ~450 MB), `start-show.sh` (Daten in `~/.local/share/stagesync`,
     Neustart mit `--restore`), `check-deps.sh`. scsynth, VSTPlugin und pw-jack bleiben Systempakete.
   - Server: `SC80_SCSYNTH` bzw. mitgeliefertes `scsynth/scsynth[.exe]` neben dem Programm, sonst PATH; Standard-Audio
-    `pw` nur unter Linux (Commit d8d952c).
+    `pw` nur unter Linux (Commit 83d839d).
   - Synthdefs brauchen nur Kern-UGens + VSTPlugin (geprüft: scsynth nur mit Kern-Plugins lädt alles außer den
     VST-Defs) → unter Windows reichen `scsynth.exe` + `plugins/*.scx` aus dem offiziellen Zip (SC 3.14.1).
   - `release.yml` neu: Job `defs` baut die Synthdefs mit sclang (+ VSTPlugin) als Artefakt; Linux = Paketskript;
