@@ -108,6 +108,8 @@ class _SceneInspectorState extends State<SceneInspector> {
   @override
   Widget build(BuildContext context) {
     final locked = !l.connected;
+    final noSave = locked ||
+        l.locked; // im Show-Modus lädt man Szenen, ändert sie aber nicht
     final cur = l.scene.isEmpty || l.scene == 'none' ? '' : l.scene;
     if (_scene.text.isEmpty && cur.isNotEmpty) _scene.text = cur;
     return ListView(
@@ -176,7 +178,7 @@ class _SceneInspectorState extends State<SceneInspector> {
             child: TextField(
               key: const Key('sceneName'),
               controller: _scene,
-              enabled: !locked,
+              enabled: !noSave,
               decoration:
                   const InputDecoration(hintText: 'Name', isDense: true),
               onSubmitted: (_) => _saveScene(),
@@ -185,7 +187,7 @@ class _SceneInspectorState extends State<SceneInspector> {
           const SizedBox(width: 8),
           FilledButton(
               key: const Key('sceneSave'),
-              onPressed: locked ? null : _saveScene,
+              onPressed: noSave ? null : _saveScene,
               child: const Text('Speichern')),
         ]),
 
@@ -224,7 +226,7 @@ class _SceneInspectorState extends State<SceneInspector> {
             child: TextField(
               key: const Key('roomName'),
               controller: _room,
-              enabled: !locked,
+              enabled: !noSave,
               decoration: const InputDecoration(
                   hintText: 'Als Raum speichern – Name', isDense: true),
               onSubmitted: (_) => _saveRoom(),
@@ -233,7 +235,7 @@ class _SceneInspectorState extends State<SceneInspector> {
           const SizedBox(width: 8),
           OutlinedButton(
               key: const Key('roomSave'),
-              onPressed: locked ? null : _saveRoom,
+              onPressed: noSave ? null : _saveRoom,
               child: const Text('Speichern')),
         ]),
 

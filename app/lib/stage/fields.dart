@@ -7,16 +7,21 @@ class StageHead extends StatelessWidget {
   final String text;
   final Widget? action;
   const StageHead(this.text, {super.key, this.action});
+
+  /// nur der Text, für Spalten ohne feste Breite
+  static Widget plain(String text) => Padding(
+      padding: const EdgeInsets.only(top: 12, bottom: 6),
+      child: Text(text.toUpperCase(), style: _style));
+  static const _style = TextStyle(
+      color: ScColors.textSecondary,
+      fontSize: 11,
+      letterSpacing: 1.2,
+      fontWeight: FontWeight.w600);
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: 12, bottom: 4),
         child: Row(children: [
-          Text(text.toUpperCase(),
-              style: const TextStyle(
-                  color: ScColors.textSecondary,
-                  fontSize: 11,
-                  letterSpacing: 1.2,
-                  fontWeight: FontWeight.w600)),
+          Text(text.toUpperCase(), style: _style),
           const Spacer(),
           if (action != null)
             Flexible(
@@ -46,7 +51,10 @@ class StageRow extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(children: [
-          SizedBox(width: 120, child: Text(label)),
+          SizedBox(
+              width: 120,
+              child: Text(label,
+                  style: const TextStyle(color: ScColors.textSecondary))),
           Expanded(child: child),
         ]),
       );
@@ -118,14 +126,31 @@ class _StageFieldState extends State<StageField> {
         decoration: InputDecoration(
           isDense: true,
           hintText: widget.hint,
-          hintStyle: const TextStyle(color: ScColors.textDim),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-          // Unterstrich wie bei der Auswahl, damit das Feld als Eingabe erkennbar ist
-          enabledBorder: const UnderlineInputBorder(
-              borderSide: BorderSide(color: ScColors.divider)),
-          focusedBorder: const UnderlineInputBorder(
-              borderSide: BorderSide(color: ScColors.active)),
+        ),
+      );
+}
+
+/// Auswahlliste im Aussehen der Textfelder
+class StageDrop extends StatelessWidget {
+  final String value;
+  final List<DropdownMenuItem<String>> items;
+  final ValueChanged<String?>? onChanged;
+  const StageDrop(
+      {super.key, required this.value, required this.items, this.onChanged});
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+            color: ScColors.bg,
+            border: Border.all(color: ScColors.divider),
+            borderRadius: BorderRadius.circular(6)),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<String>(
+              isExpanded: true,
+              isDense: true,
+              value: value,
+              items: items,
+              onChanged: onChanged),
         ),
       );
 }
@@ -143,9 +168,7 @@ class StageSelect extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final known = options.any((o) => o.$1 == value);
-    return DropdownButton<String>(
-      isExpanded: true,
-      isDense: true,
+    return StageDrop(
       value: value,
       items: [
         for (final o in options)

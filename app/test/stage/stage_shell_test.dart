@@ -145,7 +145,7 @@ void main() {
     await t.tap(find.widgetWithText(FilledButton, 'Alles aus'));
     await t.pump(const Duration(milliseconds: 300));
     expect(l.sent, [
-      '/show/go []',
+      '/show/go ["c2"]',
       '/show/next []',
       '/show/stop ["c1",0.5]',
       '/show/panic []'
@@ -237,7 +237,7 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     expect(l.sent, [
-      '/show/go []',
+      '/show/go ["c2"]',
       '/show/next []',
       '/show/prev []',
       '/show/stop []',
@@ -245,13 +245,14 @@ void main() {
     ]);
     l.sent.clear();
 
-    // 3 = Mischer: dort gehören Leertaste und Pfeile den Reglern
+    // 3 = Mischer: die Leertaste bleibt GO, die Pfeile gehören den Reglern
     await t.sendKeyEvent(LogicalKeyboardKey.digit3);
     await settle(t);
     expect(find.byKey(const Key('master')), findsOneWidget);
     await t.sendKeyEvent(LogicalKeyboardKey.space);
     await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-    expect(l.sent, isEmpty);
+    expect(l.sent, ['/show/go ["c2"]']);
+    l.sent.clear();
 
     // 4 = Cues: wählen, Zeiger setzen, duplizieren, rückgängig, löschen
     await t.sendKeyEvent(LogicalKeyboardKey.digit4);
@@ -301,6 +302,7 @@ void main() {
     await pump(t, l);
     await t.sendKeyEvent(LogicalKeyboardKey.space);
     expect(l.sent, isEmpty);
+    await t.pumpWidget(const SizedBox());
     final m = fed();
     await pump(t, m);
     await t.tap(find.text('Alles aus'));

@@ -73,7 +73,33 @@ class StageZone {
 class ActiveCue {
   final String id, state;
   final double el, pre, dur;
-  const ActiveCue(this.id, this.state, this.el, this.pre, this.dur);
+
+  /// in Pause: Klang und Uhr stehen
+  final bool hold;
+  const ActiveCue(this.id, this.state, this.el, this.pre, this.dur,
+      {this.hold = false});
+}
+
+/// Befund der Prüfung (`/show/check`) zu einem Cue; [id] leer = betrifft die ganze Show.
+class Problem {
+  final String id, level, text;
+  const Problem(this.id, this.level, this.text);
+  bool get isErr => level == 'err';
+}
+
+/// Zeile im Protokoll (`/show/entry`): Stufe info | warn | err | cue (Ablauf).
+class LogEntry {
+  final DateTime at;
+  final String level, text;
+  const LogEntry(this.at, this.level, this.text);
+}
+
+/// Früherer Stand der offenen Show (`/show/versions`).
+class ShowVersion {
+  final String file;
+  final DateTime at;
+  final int cues;
+  const ShowVersion(this.file, this.at, this.cues);
 }
 
 enum LinkStatus { idle, connecting, connected, lost }
@@ -86,8 +112,15 @@ class StageLink extends ChangeNotifier {
   String? error;
   WebSocketChannel? _ch;
   StreamSubscription? _sub;
-  Timer? _retry;
+  Timer? _retry, _watch, _soon;
   bool _wanted = false;
+
+  /// Der Server meldet sich 10-mal je Sekunde. Bleibt er so lange stumm, ist die Verbindung tot, auch wenn das
+  /// Betriebssystem das (WLAN weg) erst nach Minuten merkt.
+  static const staleAfter = Duration(milliseconds: 2500);
+  DateTime _heard = DateTime.now();
+  final _same = <String, String>{}; // zuletzt gesehener Stand je Adresse
+  bool _first = true; // noch keine Meldung auf dieser Verbindung
 
   // aus /cfg: Name des Rechners und die Adressen, unter denen er im Netz erreichbar ist
   String serverName = '';
@@ -105,6 +138,70 @@ class StageLink extends ChangeNotifier {
   DateTime stateAt = DateTime.now();
   List<String> shows = const [];
   int undo = 0; // Zahl der rücknehmbaren Änderungen
+
+  /// Show-Modus: Cue-Liste, Szenen und Aufbau sind gegen Änderungen gesperrt, Fahren und Regler gehen weiter
+  bool locked = false;
+
+  /// MIDI des Show-Rechners: offener Ausgang und Eingänge
+  String midiOut = '';
+  List<String> midiIn = const [];
+  double _serverT = 0; // Uhr des Servers im letzten Stand
+
+  /// Darf gerade bearbeitet werden?
+  bool get canEdit => connected && !standby && !locked;
+  bool get canGo => connected && !standby && cue(playhead) != null;
+
+  /// wann zuletzt GO gedrückt wurde (Rückmeldung am Knopf)
+  DateTime goAt = DateTime(0);
+
+  /// GO für den Cue, auf dem der Zeiger hier steht. Der Server verwirft es, wenn der Zeiger inzwischen woanders ist
+  /// oder das GO wegen schlechter Verbindung zu spät kommt.
+  void go() {
+    if (!canGo) return;
+    goAt = DateTime.now();
+    send('/show/go', [playhead, if (_serverT > 0) _serverT]);
+    notifyListeners();
+  }
+
+  /// Alles, was läuft, anhalten bzw. weiterlaufen lassen ([id]: nur diesen Cue)
+  void pause([String id = '']) => send('/show/pause', [if (id.isNotEmpty) id]);
+  bool get allHeld => active.isNotEmpty && active.every((a) => a.hold);
+  void setLocked(bool on) => send('/show/lock', [on ? 1 : 0]);
+
+  // ---------------------------------------------------------------- Prüfung und Protokoll
+  List<Problem> problems = const [];
+  List<LogEntry> entries = [];
+
+  /// ungelesene Warnungen und Fehler seit dem letzten Öffnen des Protokolls
+  int unread = 0;
+  void markRead() {
+    if (unread == 0) return;
+    unread = 0;
+    notifyListeners();
+  }
+
+  /// Schlimmster Befund zu einem Cue (Hinweise zählen nicht)
+  Problem? problemOf(String id) {
+    Problem? w;
+    for (final p in problems) {
+      if (p.id != id || p.level == 'info') continue;
+      if (p.isErr) return p;
+      w ??= p;
+    }
+    return w;
+  }
+
+  /// Cue, den die Cue-Ansicht zeigen soll (Sprung aus Prüfung oder Show-Ansicht)
+  final ValueNotifier<String> reveal = ValueNotifier('');
+
+  List<ShowVersion> versions = const [];
+  void loadVersions() => send('/show/versions');
+  void restoreVersion(String file) => send('/show/restore', [file]);
+
+  static LogEntry _entry(List a) => LogEntry(
+      DateTime.fromMillisecondsSinceEpoch((a[0] as num).toInt()),
+      '${a[1]}',
+      '${a[2]}');
 
   // ---------------------------------------------------------------- Auswahl für den Editor
   /// Klänge (Kennung, Name, Art) aus `/setup/sources`
@@ -140,6 +237,9 @@ class StageLink extends ChangeNotifier {
   double master = 0;
   double cpu = 0;
   List<double> meters = const [];
+
+  /// neue Pegel: nur die Anzeige der Pegel zeichnet sich neu, nicht die ganze Seite
+  final meterTick = ValueNotifier(0);
 
   // ---------------------------------------------------------------- Bühne
   List<StageSpk> speakers = const [];
@@ -288,13 +388,23 @@ class StageLink extends ChangeNotifier {
     return null;
   }
 
-  static const _kHost = 'stage_host', _kPin = 'stage_pin';
+  static const _kHost = 'stage_host',
+      _kPin = 'stage_pin',
+      _kAuto = 'stage_auto';
 
   Future<void> loadSaved() async {
     final p = await SharedPreferences.getInstance();
     host = p.getString(_kHost) ?? '';
     pin = p.getString(_kPin) ?? '';
     notifyListeners();
+    // App mitten in der Show neu gestartet: ohne Zutun wieder verbinden
+    if (host.isNotEmpty && p.getBool(_kAuto) == true) await connect(host, pin);
+  }
+
+  /// Beim nächsten Start von selbst verbinden? Nur, wenn es zuletzt ging und niemand getrennt hat.
+  void _auto(bool on) {
+    SharedPreferences.getInstance()
+        .then((p) => p.setBool(_kAuto, on), onError: (_) => false);
   }
 
   /// Mit dem Server verbinden: `/cfg` über HTTP liefert den WebSocket-Port.
@@ -309,6 +419,7 @@ class StageLink extends ChangeNotifier {
   }
 
   void disconnect() {
+    _auto(false);
     _wanted = false;
     _retry?.cancel();
     _close();
@@ -390,6 +501,44 @@ class StageLink extends ChangeNotifier {
   /// MA3-Befehl zur Probe an ein Ziel schicken, ohne einen Cue anzulegen.
   void testPatch(String id, String cmd) => send('/show/patchtest', [id, cmd]);
 
+  /// Tondatei in die Klangbibliothek des Servers laden. Rückgabe: Kennung (`lib:…`); wirft einen Satz für den Bildschirm.
+  Future<String> uploadSound(
+      String file, List<int> bytes, String name, String mode) async {
+    final http.Response r;
+    try {
+      r = await http
+          .post(
+              Uri.parse('http://$host/upload').replace(queryParameters: {
+                'file': file,
+                'name': name,
+                'mode': mode,
+                if (pin.isNotEmpty) 'pin': pin
+              }),
+              body: bytes)
+          .timeout(const Duration(minutes: 5));
+    } catch (e) {
+      throw 'Hochladen abgebrochen: Verbindung zum Server verloren.';
+    }
+    Map m;
+    try {
+      m = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
+    } catch (_) {
+      m = const {};
+    }
+    if (r.statusCode != 200) {
+      throw 'Der Server konnte die Datei nicht übernehmen: ${m['error'] ?? r.statusCode}';
+    }
+    return '${m['src']}';
+  }
+
+  /// Name eines Klangs für die Anzeige
+  String soundName(String src) {
+    for (final s in sources) {
+      if (s.$1 == src) return s.$2;
+    }
+    return src.replaceFirst('src_', '').replaceFirst('lib:', '');
+  }
+
   /// MIDI-Anschlüsse des Show-Rechners: {in: [...], out: [...]}
   Future<Map<String, List<String>>> midiPorts() async {
     try {
@@ -419,6 +568,26 @@ class StageLink extends ChangeNotifier {
     return s;
   }
 
+  /// Verständlicher Satz statt der Fehlermeldung des Systems
+  static String explain(Object e, String host) {
+    if (e is String) return e;
+    if (e is TimeoutException) {
+      return '$host antwortet nicht. Läuft der Server, und ist das Gerät im selben Netz?';
+    }
+    return 'Unter $host ist kein StageSync-Server erreichbar.';
+  }
+
+  /// Endgültig gescheitert (falsche PIN): zurück zur Anmeldung statt endlos neu zu versuchen
+  void _giveUp(String why) {
+    _auto(false);
+    _wanted = false;
+    _retry?.cancel();
+    _close();
+    status = LinkStatus.idle;
+    error = why;
+    notifyListeners();
+  }
+
   Future<void> _open() async {
     _retry?.cancel();
     _close();
@@ -431,9 +600,11 @@ class StageLink extends ChangeNotifier {
       final r = await http
           .get(Uri.parse('http://$host/cfg$q'))
           .timeout(const Duration(seconds: 3));
-      if (r.statusCode == 403) throw 'PIN fehlt oder ist falsch';
       if (r.statusCode != 200) throw 'Server antwortet mit ${r.statusCode}';
       final cfg = jsonDecode(r.body) as Map<String, dynamic>;
+      if (cfg['pin'] == true && pin.isEmpty) {
+        return _giveUp('Dieser Server verlangt eine PIN.');
+      }
       final ws = (cfg['ws'] as num?)?.toInt() ?? 8765;
       serverName = cfg['name'] as String? ?? '';
       addrs = ((cfg['addrs'] as List?) ?? const []).cast<String>();
@@ -446,9 +617,22 @@ class StageLink extends ChangeNotifier {
       _sub =
           ch.stream.listen(_onText, onDone: _onLost, onError: (_) => _onLost());
       status = LinkStatus.connected;
+      _auto(true);
       error = null;
+      _heard = DateTime.now();
+      _first = true;
+      _same.clear();
+      _watch = Timer.periodic(const Duration(milliseconds: 500), (_) {
+        // beim Verbinden darf der Server länger brauchen (lädt gerade Klänge)
+        final max = _first ? const Duration(seconds: 10) : staleAfter;
+        if (DateTime.now().difference(_heard) > max) {
+          error = 'Der Server antwortet nicht mehr.';
+          _close();
+          _onLost();
+        }
+      });
     } catch (e) {
-      error = e.toString();
+      error = explain(e, host);
       status = LinkStatus.lost;
       _scheduleRetry();
     }
@@ -458,6 +642,7 @@ class StageLink extends ChangeNotifier {
   void _close() {
     _graphReady = false;
     _graphTimer?.cancel();
+    _watch?.cancel();
     _sub?.cancel();
     _sub = null;
     _ch?.sink.close();
@@ -494,7 +679,23 @@ class StageLink extends ChangeNotifier {
       return;
     }
     final a = (m['args'] as List?) ?? const [];
-    if (handle(m['addr'] as String? ?? '', a)) notifyListeners();
+    _heard = DateTime.now();
+    _first = false;
+    // der Server wiederholt den Stand 10-mal je Sekunde: nur Neues einarbeiten
+    final addr = m['addr'] as String? ?? '';
+    if (addr.startsWith('/state/') && addr != '/state/tl') {
+      final bb = addr == '/state/bigben' || addr == '/state/loco';
+      final key = bb && a.isNotEmpty ? '$addr ${a[0]}' : addr;
+      if (_same[key] == data) return;
+      _same[key] = data;
+    }
+    // viele Meldungen je Sekunde: höchstens 30-mal je Sekunde neu zeichnen
+    if (handle(addr, a)) {
+      _soon ??= Timer(const Duration(milliseconds: 33), () {
+        _soon = null;
+        notifyListeners();
+      });
+    }
   }
 
   /// Eine Meldung einarbeiten; true, wenn sich die Anzeige ändert. Öffentlich für Tests.
@@ -507,6 +708,11 @@ class StageLink extends ChangeNotifier {
       case '/show/state':
         final s = jsonDecode(a[0] as String) as Map<String, dynamic>;
         playhead = s['playhead'] as String? ?? '';
+        locked = s['locked'] == true;
+        _serverT = _d(s['t'] ?? 0);
+        final out = (s['out'] as Map?) ?? const {};
+        midiOut = '${out['midiOut'] ?? ''}';
+        midiIn = ((out['midiIn'] as List?) ?? const []).cast<String>();
         standby = s['standby'] == true;
         role = s['role'] as String? ?? 'main';
         tc = s['tc'] as String? ?? '';
@@ -515,9 +721,39 @@ class StageLink extends ChangeNotifier {
         active = ((s['active'] as List?) ?? const []).map((e) {
           final x = e as Map<String, dynamic>;
           return ActiveCue(x['id'] as String, x['state'] as String? ?? 'run',
-              _d(x['el']), _d(x['pre']), _d(x['dur']));
+              _d(x['el']), _d(x['pre']), _d(x['dur']),
+              hold: x['hold'] == true);
         }).toList();
         stateAt = DateTime.now();
+        return true;
+      case '/auth/fail':
+        _giveUp('Die PIN ist falsch.');
+        return false;
+      case '/show/check':
+        problems = [
+          for (final p in jsonDecode(a[0] as String) as List)
+            Problem('${p['id']}', '${p['level']}', '${p['text']}')
+        ];
+        return true;
+      case '/show/entries':
+        entries = [
+          for (final e in jsonDecode(a[0] as String) as List) _entry(e as List)
+        ];
+        return true;
+      case '/show/entry':
+        final e = _entry(a);
+        entries.add(e);
+        if (entries.length > 500) entries.removeRange(0, 100);
+        if (e.level == 'err' || e.level == 'warn') unread++;
+        return true;
+      case '/show/versions':
+        versions = [
+          for (final v in jsonDecode(a[0] as String) as List)
+            ShowVersion(
+                '${v['file']}',
+                DateTime.fromMillisecondsSinceEpoch((v['at'] as num).toInt()),
+                (v['cues'] as num).toInt())
+        ];
         return true;
       case '/show/list':
         shows = a.map((e) => e.toString()).toList();
@@ -652,7 +888,8 @@ class StageLink extends ChangeNotifier {
         return true;
       case '/meters':
         meters = a.map(_d).toList();
-        return true;
+        meterTick.value++;
+        return false;
     }
     return false;
   }
@@ -664,7 +901,10 @@ class StageLink extends ChangeNotifier {
   void dispose() {
     _wanted = false;
     _retry?.cancel();
+    _soon?.cancel();
     _close();
+    reveal.dispose();
+    meterTick.dispose();
     _log.close();
     _added.close();
     super.dispose();

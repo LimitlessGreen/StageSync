@@ -363,13 +363,13 @@ void main() {
     await settle(t);
     expect(lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p']['mute'], true);
     // Fader ohne Verbindung in den Pegel stellt den Pegel des Knotens; verbunden wird er zum Trim
-    await t.drag(find.descendant(of: grp, matching: find.byType(Slider)), const Offset(-60, 0));
+    await t.drag(find.descendant(of: grp, matching: find.byType(Slider)), const Offset(0, 60));
     await settle(t);
     final p5 = lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p'];
     expect(p5['gain'], lessThan(0));
     expect(p5['trim'], isNull);
     // umbenennen: Name im Mischer und als Titel im Graphen
-    await t.tap(find.descendant(of: grp, matching: find.byTooltip('Umbenennen')));
+    await t.tap(find.descendant(of: grp, matching: find.byIcon(Icons.edit_outlined)));
     await settle(t);
     await t.enterText(find.byKey(const Key('grp-name')), 'Chor');
     await t.tap(find.text('OK'));

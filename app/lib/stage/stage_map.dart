@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
+import 'cue_text.dart';
 import 'fields.dart';
 import 'motion.dart';
 import 'prop_cards.dart';
@@ -201,6 +202,9 @@ List<List<double>> pathLine(GNode n) {
 }
 
 // ------------------------------------------------------------------ Ansicht
+/// Auf der Bühne ist etwas gewählt: dann hebt Esc zuerst die Auswahl auf, statt die Show zu stoppen
+bool stageHasSelection = false;
+
 class StagePane extends StatefulWidget {
   final StageLink l;
   const StagePane(this.l, {super.key});
@@ -249,6 +253,7 @@ class StagePaneState extends State<StagePane> {
   void dispose() {
     FocusManager.instance.removeEarlyKeyEventHandler(_onKey);
     _release?.cancel();
+    stageHasSelection = false;
     super.dispose();
   }
 
@@ -277,7 +282,8 @@ class StagePaneState extends State<StagePane> {
       return KeyEventResult.handled;
     }
     if ((k == LogicalKeyboardKey.delete || k == LogicalKeyboardKey.backspace) &&
-        !o.isMic) {
+        !o.isMic &&
+        !l.locked) {
       removeObj(context, l, o);
       return KeyEventResult.handled;
     }
@@ -530,6 +536,7 @@ class StagePaneState extends State<StagePane> {
       view.fit(l.zones);
     }
     final sel = _sel;
+    stageHasSelection = sel != null;
     final o = _selObj;
     final spk = sel != null && sel.spk
         ? l.speakers.indexWhere((s) => s.name == sel.id)
@@ -579,7 +586,7 @@ class StagePaneState extends State<StagePane> {
         left: 24,
         top: 24,
         child: Row(children: [
-          _AddButton(l, enabled: !_locked, onAdd: _addObj),
+          _AddButton(l, enabled: !_locked && !l.locked, onAdd: _addObj),
           const SizedBox(width: 4),
           _MapButton(
               key: const Key('fit'),
@@ -1073,7 +1080,7 @@ class _MapPainter extends CustomPainter {
           .round();
       _tag(
           c,
-          off ? '${o.id} · $dist m' : o.id,
+          off ? '${objName(l, o.id)} · $dist m' : objName(l, o.id),
           p + Offset(flip ? -13 : 13, 0),
           on
               ? Colors.white
@@ -1163,7 +1170,7 @@ class ObjInspector extends StatelessWidget {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(o.id,
+                    Text(objName(l, o.id),
                         key: const Key('objName'),
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -1203,7 +1210,9 @@ class ObjInspector extends StatelessWidget {
                   key: const Key('objDel'),
                   tooltip: 'Entfernen (blendet 2 s aus)',
                   icon: const Icon(Icons.delete_outline, size: 20),
-                  onPressed: locked ? null : () => removeObj(context, l, o)),
+                  onPressed: locked || l.locked
+                      ? null
+                      : () => removeObj(context, l, o)),
             IconButton(
                 tooltip: 'Auswahl aufheben',
                 icon: const Icon(Icons.close, size: 20),

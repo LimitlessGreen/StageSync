@@ -113,7 +113,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       listenable: l,
       builder: (context, _) {
         final s = l.settings;
-        final locked = !l.connected || l.standby;
+        final locked = !l.canEdit;
         final map = (s['midiMap'] as Map?) ?? const {};
         return Scaffold(
           appBar: AppBar(
@@ -131,11 +131,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: Text(
-                          l.connected
-                              ? 'Backup im Mitlauf: Einstellungen kommen vom Hauptrechner.'
-                              : 'Keine Verbindung zum Server.',
+                          !l.connected
+                              ? 'Keine Verbindung zum Server.'
+                              : l.standby
+                                  ? 'Backup im Mitlauf: Einstellungen kommen vom Hauptrechner.'
+                                  : 'Show-Modus: zum Ändern oben auf das Schloss tippen.',
                           style: const TextStyle(color: ScColors.warn)),
                     ),
+                  const StageHead('Fahren'),
+                  StageRow(
+                      'Doppel-GO (s)',
+                      StageField(
+                          key: const Key('goLock'),
+                          value: '${s['goLock'] ?? 0.3}',
+                          number: true,
+                          onCommit: (v) => l.setSettings({
+                                'goLock':
+                                    double.tryParse(v.replaceAll(',', '.')) ??
+                                        0.3
+                              }))),
+                  StageRow(
+                      'Alles aus (s)',
+                      StageField(
+                          key: const Key('panicTime'),
+                          value: '${s['panicTime'] ?? 3}',
+                          number: true,
+                          onCommit: (v) => l.setSettings({
+                                'panicTime':
+                                    double.tryParse(v.replaceAll(',', '.')) ?? 3
+                              }))),
+                  const StageNote(
+                      'Doppel-GO: ein zweites GO in dieser Zeit zählt nicht (prellender Taster, doppelt gedrückt); 0 = aus. '
+                      'Alles aus: so lange blenden „Stopp“ und „Alles aus“ aus.'),
                   StageHead('Ziele',
                       action: TextButton.icon(
                           key: const Key('addPatch'),
@@ -220,18 +247,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           onCommit: (v) =>
                               l.setSettings({'oscIn': int.tryParse(v) ?? 0}))),
                   const StageNote(
-                      '/go  /stop  /panic  /next  /prev  /cue/NR/start  /cue/NR/stop  /playhead/NR'),
-                  const StageHead('Alles aus'),
-                  StageRow(
-                      'Ausblenden (s)',
-                      StageField(
-                          key: const Key('panicTime'),
-                          value: '${s['panicTime'] ?? 3}',
-                          number: true,
-                          onCommit: (v) => l.setSettings({
-                                'panicTime':
-                                    double.tryParse(v.replaceAll(',', '.')) ?? 3
-                              }))),
+                      '/go  /stop  /pause  /panic  /next  /prev  /cue/NR/start  /cue/NR/stop  /playhead/NR'),
                 ],
               ),
             ),
@@ -252,9 +268,8 @@ class _PortRow extends StatelessWidget {
     final list = names ?? const <String>[];
     return StageRow(
       label,
-      DropdownButton<String>(
+      StageDrop(
         key: Key(settingKey),
-        isExpanded: true,
         value: current,
         items: [
           const DropdownMenuItem(value: '', child: Text('– aus –')),

@@ -95,6 +95,12 @@ class _ShowPickerState extends State<ShowPicker> {
           content: SizedBox(
             width: 360,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (l.locked)
+                const Padding(
+                    padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+                    child: Text(
+                        'Show-Modus: Zum Wechseln erst entsperren (Schloss in der Kopfzeile).',
+                        style: TextStyle(color: ScColors.warn))),
               Flexible(
                 child: ListView(shrinkWrap: true, children: [
                   if (l.shows.isEmpty)
@@ -122,8 +128,8 @@ class _ShowPickerState extends State<ShowPicker> {
                               key: Key('del:$n'),
                               tooltip: 'Show löschen',
                               icon: const Icon(Icons.delete_outline, size: 20),
-                              onPressed: () => _delete(n)),
-                      onTap: n == current
+                              onPressed: l.locked ? null : () => _delete(n)),
+                      onTap: n == current || l.locked
                           ? null
                           : () => _switch(
                               '„$n“ öffnen?', 'Öffnen', () => l.openShow(n)),
@@ -155,7 +161,8 @@ class _ShowPickerState extends State<ShowPicker> {
                         message: 'Leere Show anlegen und öffnen',
                         child: OutlinedButton(
                             key: const Key('showNew'),
-                            onPressed: () => _create(copy: false),
+                            onPressed:
+                                l.locked ? null : () => _create(copy: false),
                             child: const Text('Neu')),
                       ),
                       const SizedBox(width: 6),
@@ -163,7 +170,8 @@ class _ShowPickerState extends State<ShowPicker> {
                         message: '„$current“ unter dem neuen Namen sichern',
                         child: OutlinedButton(
                             key: const Key('showCopy'),
-                            onPressed: () => _create(copy: true),
+                            onPressed:
+                                l.locked ? null : () => _create(copy: true),
                             child: const Text('Kopie')),
                       ),
                     ]),
@@ -171,6 +179,13 @@ class _ShowPickerState extends State<ShowPicker> {
             ]),
           ),
           actions: [
+            TextButton(
+                key: const Key('versions'),
+                onPressed: l.locked || current.isEmpty
+                    ? null
+                    : () => showDialog<void>(
+                        context: context, builder: (_) => VersionPicker(l)),
+                child: const Text('Frühere Stände …')),
             TextButton(
                 onPressed: () => Navigator.pop(context),
                 child: const Text('Schließen')),
@@ -222,7 +237,7 @@ class _ShowPickerState extends State<ShowPicker> {
       builder: (c) => AlertDialog(
         title: Text('Show „$name“ löschen?'),
         content: const Text(
-            'Die Datei wird auf dem Show-Rechner gelöscht. Das lässt sich nicht zurücknehmen.'),
+            'Die Show verschwindet aus der Liste. Frühere Stände bleiben auf dem Show-Rechner im Ordner shows/.verlauf.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(c, false),
@@ -236,6 +251,95 @@ class _ShowPickerState extends State<ShowPicker> {
     );
     if (ok == true) l.deleteShow(name);
   }
+}
+
+/// Frühere Stände der offenen Show, die der Server beim Bearbeiten von selbst sichert
+class VersionPicker extends StatefulWidget {
+  final StageLink l;
+  const VersionPicker(this.l, {super.key});
+  @override
+  State<VersionPicker> createState() => _VersionPickerState();
+}
+
+class _VersionPickerState extends State<VersionPicker> {
+  @override
+  void initState() {
+    super.initState();
+    widget.l.loadVersions();
+  }
+
+  static String _when(DateTime t) {
+    String two(int x) => x.toString().padLeft(2, '0');
+    final now = DateTime.now();
+    final clock = '${two(t.hour)}:${two(t.minute)} Uhr';
+    if (t.year == now.year && t.month == now.month && t.day == now.day) {
+      return 'heute, $clock';
+    }
+    return '${two(t.day)}.${two(t.month)}.${t.year}, $clock';
+  }
+
+  Future<void> _open(ShowVersion v) async {
+    final l = widget.l;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Stand von ${_when(v.at)} öffnen?'),
+        content: Text(l.active.isEmpty
+            ? 'Der jetzige Stand wird vorher gesichert.'
+            : 'Laufende Cues, die es damals nicht gab, werden ausgeblendet. Der jetzige Stand wird vorher gesichert.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Abbrechen')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Öffnen')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    l.restoreVersion(v.file);
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: widget.l,
+        builder: (context, _) {
+          final list = [...widget.l.versions]
+            ..sort((a, b) => b.at.compareTo(a.at));
+          return AlertDialog(
+            title: Text('Frühere Stände von „${widget.l.doc?['name'] ?? ''}“'),
+            contentPadding: const EdgeInsets.only(top: 12),
+            content: SizedBox(
+              width: 360,
+              child: list.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
+                      child: Text(
+                          'Noch keine. Beim Bearbeiten sichert der Server alle paar Minuten einen Stand.'))
+                  : ListView(shrinkWrap: true, children: [
+                      for (final v in list)
+                        ListTile(
+                            key: Key('version:${v.file}'),
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 24),
+                            leading: const Icon(Icons.history,
+                                color: ScColors.textSecondary),
+                            title: Text(_when(v.at)),
+                            subtitle: Text(
+                                '${v.cues} ${v.cues == 1 ? 'Cue' : 'Cues'}'),
+                            onTap: () => _open(v)),
+                    ]),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Schließen')),
+            ],
+          );
+        },
+      );
 }
 
 /// QR-Code mit Adresse (und PIN) dieses Servers für die Handy-App.
@@ -259,7 +363,7 @@ class _PhoneLinkState extends State<PhoneLink> {
         content: const Text(
             'Der Server ist nur auf dem Show-Rechner selbst erreichbar.\n\n'
             'Für andere Geräte den Server mit Netz-Freigabe und PIN starten:\n'
-            'PULT_HOST=0.0.0.0 PULT_PIN=… stageserver'),
+            'stageserver --host 0.0.0.0 --pin …'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context),
