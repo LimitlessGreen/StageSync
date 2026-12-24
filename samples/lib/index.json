@@ -1217,6 +1217,20 @@
    "license": "KI-generiert (small-sfx, Stability AI Community License)",
    "author": "Stable Audio",
    "source": "prompt: Blizzard on an open plain, howling wind gusts, blowing snow, no music, no voices"
+  },
+  "emb03_0_53_24_sk24_2023_04_01_05_44_01_2": {
+   "name": "emb03_0.53_24_SK24_2023_04_01_05_44_01_20s",
+   "mode": "loop",
+   "files": [
+    "emb03_0_53_24_sk24_2023_04_01_05_44_01_2/01.wav"
+   ],
+   "channels": 1,
+   "gain_db": 0.0,
+   "seconds": 8.2,
+   "stamp": 1796066820,
+   "origin": [
+    "emb03_0.53_24_SK24_2023_04_01_05_44_01_20s.wav"
+   ]
   }
  }
 }
