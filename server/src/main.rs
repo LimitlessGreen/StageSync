@@ -31,6 +31,7 @@ mod psn;
 mod record;
 mod showio;
 mod ui;
+mod video;
 mod wire;
 
 use chrono::{Datelike, Local, Timelike};
@@ -47,7 +48,7 @@ use net::{msg, In, Net, NetCfg};
 use serde_json::{json, Value};
 use stagecore::desk::{self, Desk, HostJob};
 use stagecore::osc::{self, Arg};
-use stagecore::show::{Out, Val};
+use stagecore::show::{Kind, Out, Val};
 use stagecore::stage::{Config, Layout, Stage};
 use stagecore::Event;
 use std::io::{BufRead, BufReader};
@@ -136,6 +137,7 @@ Optionen:
 Weitere Umgebungsvariablen:
   SC80_SCSYNTH (Pfad zu scsynth), SC80_MDNS=0 (nicht im Netz ankündigen), SC80_WIRE=0 (nicht verkabeln),
   SC80_TRACKING (andere Tracking-Datei), SC80_DEBUG=1, SC80_RESTORE=1,
+  SC80_STAGEVIDEO (Pfad zu stagevideo, 0 = nie selbst starten),
   Backup-Rechner: SHOW_ROLE=backup SHOW_PRIMARY=<Hauptrechner>[:8765] [SHOW_TAKEOVER=2.5]
 ";
 
@@ -459,6 +461,9 @@ struct Host {
     join: Option<(Vec<stagecore::show::Saved>, f64)>,
     t_clock: i64,
     t_play: f64,
+    video: video::Video,
+    previews: Arc<video::Previews>,
+    t_video: f64,
 }
 
 enum Next {
@@ -533,7 +538,9 @@ impl Host {
             }
         }
         let media = Media::open(&opt.data);
-        let net = Net::start(NetCfg { media: media.files(), root: opt.root.clone(), host: opt.host.clone(), http_port: opt.http_port,
+        let start = Instant::now();
+        let previews = Arc::new(video::Previews::default());
+        let net = Net::start(NetCfg { media: media.files(), start, previews: previews.clone(), root: opt.root.clone(), host: opt.host.clone(), http_port: opt.http_port,
                                       ws_port: opt.ws_port, pin: opt.pin.clone() })?;
         if opt.host != "127.0.0.1" && env::var("SC80_MDNS").map(|v| v != "0").unwrap_or(true) {
             match find::announce(opt.http_port, opt.ws_port, !opt.pin.is_empty(), opt.backup) {
@@ -556,8 +563,7 @@ impl Host {
         let cmd = UdpSocket::bind(("127.0.0.1", opt.cmd_port)).map_err(|e| format!("Port {}: {e}", opt.cmd_port))?;
         cmd.set_nonblocking(true).ok();
         let engine = Engine::boot(&opt)?;
-        let start = Instant::now();
-        let ntp0 = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64() + 2208988800.0;
+        let ntp0 = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64() + 2208988800.0 - start.elapsed().as_secs_f64();
         let (stage, has_vst) = Self::new_stage(&opt, &defs, &plugin_file, 0.0)?;
         let mut desk = Desk::new(Layout::parse(&read(&opt.root.join("config/layout.json"))?)?,
                                  Config { spk_bus: 0, mon_bus: 22, first_private: OUTS + INS }, seed());
@@ -593,7 +599,8 @@ impl Host {
             let host = host.rsplit_once(':').map(|h| h.0).unwrap_or(&host).to_string();
             format!("http://{host}:{}", env::var("SHOW_PRIMARY_HTTP").ok().and_then(|p| p.parse().ok()).unwrap_or(opt.http_port))
         };
-        let mut h = Host { opt, desk, engine, start, ntp0, cmd, defs, plugin_file, has_vst,
+        let video = video::Video::new(&opt.data);
+        let mut h = Host { video, previews, t_video: 0.0, opt, desk, engine, start, ntp0, cmd, defs, plugin_file, has_vst,
                               debug: env::var("SC80_DEBUG").is_ok(), net, sent: Vec::new(), cpu: 0.0,
                               t_state: 0.0, t_slow: 0.0, t_show: 0.0, io, io_cfg: String::new(), t_scan: 0.0,
                               mirrors: HashMap::new(), t_hb: 0.0, standby, mirror_tx, mirror_rx, primary_url,
@@ -649,15 +656,16 @@ impl Host {
 
     /// Nach einem Absturz mit `--restore`: Audio-Dateien dort fortsetzen, wo sie jetzt wären
     fn resume_files(&mut self, s: &Session, age: f64) {
-        if s.show != self.show_name() || s.playing.is_empty() {
+        if s.show != self.show_name() || (s.playing.is_empty() && s.pics.as_array().is_none_or(|p| p.is_empty())) {
             return;
         }
         self.load_now();
         let now = self.now();
         let n = s.playing.iter().filter(|p| self.desk.with_runner(now, |r| r.resume_file(p, age + now, now))).count();
         if n > 0 {
-            self.show_log("info", &format!("{n} laufende Audio-Datei(en) fortgesetzt"));
+            self.show_log("info", &format!("{n} laufende Datei(en) fortgesetzt"));
         }
+        self.desk.with_runner(now, |r| r.resume_pics(&s.pics, age + now, now));
     }
 
     /// Audio-Dateien an den Kern melden, wenn sich im Ordner etwas getan hat
@@ -668,13 +676,18 @@ impl Host {
         }
         self.media_rev = rev;
         let ready: Vec<desk::Media> = self.media.items().iter().filter(|(_, i)| !i.file.is_empty())
-            .map(|(k, i)| desk::Media { name: k.clone(), path: self.media.ready(i), stereo: i.channels > 1, seconds: i.seconds }).collect();
+            .map(|(k, i)| desk::Media {
+                name: k.clone(), path: self.media.ready(i), stereo: i.channels > 1, seconds: i.seconds,
+                kind: Kind { pic: i.pic.is_some(), still: i.pic.as_ref().is_some_and(|p| p.still), sound: i.channels > 0 },
+            }).collect();
         self.desk.set_media(&ready, now);
         self.desk.preload();
         self.t_check = 0.0;
         self.t_loading = 0.0;
         self.want_media();
-        self.to_mirrors("/mirror/media", vec![json!(self.media_sizes())]);
+        self.to_mirrors("/mirror/media", vec![json!(self.media_sizes()), json!(self.opt.http_port)]);
+        self.to_players("/video/media", vec![json!(self.video_media())]);
+        self.video.last.clear();
     }
 
     /// Fassungen mit gleicher Tonhöhe bestellen, die die Show braucht
@@ -813,6 +826,76 @@ impl Host {
         }
     }
 
+    fn to_players(&self, addr: &str, args: Vec<Value>) {
+        if self.video.players.is_empty() {
+            return;
+        }
+        let m = msg(addr, args);
+        for id in self.video.players.keys() {
+            self.net.send_to(*id, m.clone());
+        }
+    }
+
+    /// Filme und Bilder für die Bildrechner: Name → Stand und Bildformat
+    fn video_media(&self) -> String {
+        // nur was die offene Show braucht: der Ordner gilt für alle Shows, und ferne Bildrechner holen alles hier Genannte
+        let used: Vec<&str> = self.desk.runner.doc["cues"].as_array().into_iter().flatten()
+            .filter(|c| c["type"] == "video").filter_map(|c| c["src"].as_str()?.strip_prefix("file:")).collect();
+        let m: serde_json::Map<String, Value> = self.media.items().iter().filter(|(k, _)| used.contains(&k.as_str())).filter_map(|(k, i)| {
+            let p = i.pic.as_ref()?;
+            Some((k.clone(), json!({"stamp": i.stamp, "sec": i.seconds, "w": p.w, "h": p.h, "fps": p.fps, "still": p.still,
+                                    "alpha": p.alpha, "matrix": p.matrix, "hdr": p.hdr})))
+        }).collect();
+        Value::Object(m).to_string()
+    }
+
+    fn video_rig(&self) -> Value {
+        let mut r = self.video.rig.clone();
+        r["lead"] = json!(LEAD);
+        // Bildrechner schalten bei Ausfall dorthin um
+        r["peers"] = json!(self.mirrors.values().cloned().collect::<Vec<_>>());
+        r["http"] = json!(self.opt.http_port);
+        r
+    }
+
+    /// Aufbau der Bildausgabe geändert: sichern und allen sagen
+    fn set_rig(&mut self, rig: Value) {
+        self.video.rig = rig;
+        self.write("video.json", &self.video.rig.to_string());
+        self.publish("/video/rig", msg("/video/rig", vec![json!(self.video.rig.to_string())]));
+        self.to_players("/video/rig", vec![json!(self.video_rig().to_string())]);
+        self.to_mirrors("/mirror/rig", vec![json!(self.video.rig.to_string())]);
+        self.t_check = 0.0;
+        self.t_video = 0.0;
+    }
+
+    /// Bildzustand an die Bildrechner, sobald sich etwas daran ändert
+    fn publish_video(&mut self, now: f64, dirty: bool) {
+        if dirty {
+            self.video.soon = self.desk.runner.soon_json();
+        }
+        if !self.video.players.is_empty() {
+            let mut v = self.desk.runner.video_json();
+            v["soon"] = self.video.soon.clone();
+            v["standby"] = json!(self.standby.load(Ordering::Relaxed));
+            v["watch"] = json!(self.previews.watched());
+            let t = v.to_string();
+            if t != self.video.last {
+                self.to_players("/video/state", vec![json!(t)]);
+                self.video.last = t;
+            }
+        }
+        if now >= self.t_video {
+            self.t_video = now + 1.0;
+            let (port, pin, data) = (self.opt.ws_port, self.opt.pin.clone(), self.opt.data.clone());
+            if let Some((level, text)) = self.video.keep(now, port, &pin, &data) {
+                self.show_log(level, &text);
+            }
+            self.publish("/video/rig", msg("/video/rig", vec![json!(self.video.rig.to_string())]));
+            self.publish("/video/players", msg("/video/players", vec![json!(self.video.players_json().to_string())]));
+        }
+    }
+
     fn mirror_events(&mut self, now: f64) {
         while let Ok(e) = self.mirror_rx.try_recv() {
             let text = |a: &[Value], i: usize| a.get(i).and_then(Value::as_str).unwrap_or("").to_string();
@@ -845,9 +928,27 @@ impl Host {
                         self.desk.command(&c, &args, now);
                     }
                     "/mirror/media" => {
+                        // der Hauptrechner weiß selbst am besten, wo er Dateien ausgibt
+                        if let (Some(p), Err(_), Some((h, _))) = (a.get(1).and_then(Value::as_u64), env::var("SHOW_PRIMARY_HTTP"), self.primary_url.rsplit_once(':')) {
+                            self.primary_url = format!("{h}:{p}");
+                        }
                         let list: Vec<(String, u64)> = serde_json::from_str::<Value>(&text(&a, 0)).ok().and_then(|v| v.as_array().cloned())
                             .unwrap_or_default().iter().filter_map(|f| Some((f[0].as_str()?.to_string(), f[1].as_u64()?))).collect();
                         mirror::sync_media(self.primary_url.clone(), self.opt.pin.clone(), list, self.media.files(), self.fetching.clone());
+                    }
+                    "/mirror/rig" => {
+                        if let Some(r) = serde_json::from_str::<Value>(&text(&a, 0)).ok().and_then(|v| video::clean_rig(&v).ok()) {
+                            // eigene Bildausgabe bleibt, wie sie an diesem Rechner eingestellt ist
+                            let mut r = r;
+                            r["local"] = self.video.rig["local"].clone();
+                            if r != self.video.rig {
+                                self.set_rig(r);
+                            }
+                        }
+                    }
+                    "/mirror/pics" => {
+                        let v: Value = serde_json::from_str(&text(&a, 0)).unwrap_or(Value::Null);
+                        self.desk.with_runner(now, |r| r.resume_pics(&v, 0.0, now));
                     }
                     "/mirror/play" => {
                         let v = serde_json::from_str(&text(&a, 0)).unwrap_or(Value::Null);
@@ -890,7 +991,7 @@ impl Host {
         let list: Vec<Value> = self.media.items().iter().filter(|(_, i)| i.rate.is_none()).map(|(k, i)| {
             let state = if !i.err.is_empty() { "err" } else if i.file.is_empty() { "work" } else if busy(self, k) { "load" } else { "ok" };
             json!({"name": k, "sec": (i.seconds * 1000.0).round() / 1000.0, "ch": i.source, "lufs": i.lufs, "state": state, "err": i.err,
-                   "stamp": i.stamp})
+                   "stamp": i.stamp, "pic": i.pic.as_ref().map(|p| json!({"w": p.w, "h": p.h, "fps": p.fps, "still": p.still, "alpha": p.alpha}))})
         }).collect();
         self.publish("/show/media", msg("/show/media", vec![json!(Value::Array(list).to_string())]));
     }
@@ -915,13 +1016,69 @@ impl Host {
                 let url = format!("http://{ip}:{port}");
                 self.show_log("info", &format!("Backup-Rechner verbunden: {url}"));
                 self.mirrors.insert(id, url);
+                self.to_players("/video/rig", vec![json!(self.video_rig().to_string())]);
                 let state = self.desk.stage.autosave_data(now).to_string();
                 self.net.send_to(id, msg("/mirror/doc", vec![json!(self.desk.runner.doc_json())]));
                 self.net.send_to(id, msg("/mirror/state", vec![json!(state)]));
-                self.net.send_to(id, msg("/mirror/media", vec![json!(self.media_sizes())]));
+                self.net.send_to(id, msg("/mirror/media", vec![json!(self.media_sizes()), json!(self.opt.http_port)]));
+                self.net.send_to(id, msg("/mirror/rig", vec![json!(self.video.rig.to_string())]));
+                self.net.send_to(id, msg("/mirror/pics", vec![json!(self.desk.runner.pics_saved(now).to_string())]));
                 self.net.send_to(id, msg("/mirror/play", vec![json!(json!(self.desk.runner.playing(now)).to_string())]));
                 let lock = mirror::val_json(&[Val::I(self.desk.runner.locked as i64)]);
                 self.net.send_to(id, msg("/mirror/cmd", vec![json!("/show/lock"), json!(lock)]));
+                return;
+            }
+            "/video/hello" => {
+                let Some(Val::S(t)) = args.first() else { return };
+                let v: Value = serde_json::from_str(t).unwrap_or(json!({}));
+                let ip = self.net.mark_mirror(id).unwrap_or_default();
+                let new = !self.video.players.contains_key(&id);
+                if new {
+                    self.show_log("info", &format!("Bildrechner „{}“ verbunden ({ip})", v["name"].as_str().unwrap_or("?")));
+                }
+                self.video.players.insert(id, v);
+                if new {
+                    self.net.send_to(id, msg("/video/rig", vec![json!(self.video_rig().to_string())]));
+                    self.net.send_to(id, msg("/video/media", vec![json!(self.video_media())]));
+                    self.video.last.clear();
+                }
+                self.t_video = 0.0;
+                self.t_check = 0.0;
+                return;
+            }
+            // {"outputs": {Ausgang: "ok" | Fehler}, "fps": …, "late": …}
+            "/video/status" => {
+                if let (Some(Val::S(t)), Some(p)) = (args.first(), self.video.players.get_mut(&id)) {
+                    p["status"] = serde_json::from_str(t).unwrap_or(Value::Null);
+                }
+                return;
+            }
+            "/video/log" => {
+                if let Some(Val::S(t)) = args.first() {
+                    let name = self.video.players.get(&id).and_then(|p| p["name"].as_str()).unwrap_or("?").to_string();
+                    self.show_log("warn", &format!("Bildrechner „{name}“: {t}"));
+                }
+                return;
+            }
+            // Testbild: [an, Leinwand („“ = alle)] – gilt nur bis zum Ausschalten, nie für die Datei
+            "/video/test" => {
+                let on = matches!(args.first(), Some(Val::I(n)) if *n != 0);
+                let st = if let Some(Val::S(s)) = args.get(1) { s.clone() } else { String::new() };
+                self.to_players("/video/test", vec![json!(on), json!(st)]);
+                return;
+            }
+            "/video/set" => {
+                if self.desk.runner.locked {
+                    return self.show_log("warn", "Show-Modus: Ändern ist gesperrt. Zum Bearbeiten erst entsperren.");
+                }
+                if standby {
+                    return self.show_log("warn", "Backup im Mitlauf: Änderungen bitte am Hauptrechner");
+                }
+                let Some(Val::S(t)) = args.first() else { return };
+                match serde_json::from_str::<Value>(t).map_err(|e| e.to_string()).and_then(|v| video::clean_rig(&v)) {
+                    Ok(r) => self.set_rig(r),
+                    Err(e) => self.show_log("err", &format!("Bild-Ausgänge: {e}")),
+                }
                 return;
             }
             "/show/versions" => {
@@ -1019,6 +1176,7 @@ impl Host {
         if !want("midiIn").is_empty() && io["midiIn"].as_array().is_none_or(|a| a.is_empty()) {
             all.push(json!({"id": "", "level": "err", "text": format!("MIDI-Eingang „{}“ nicht gefunden", want("midiIn"))}));
         }
+        all.extend(self.video.check(&self.desk.runner.doc["cues"]));
         self.publish("/show/check", msg("/show/check", vec![json!(Value::Array(all).to_string())]));
     }
 
@@ -1114,9 +1272,12 @@ impl Host {
 
     fn save_session(&mut self, clean: bool) {
         let r = &self.desk.runner;
-        let s = Session { show: self.show_name(), playhead: r.playhead.clone(), locked: r.locked, playing: r.playing(self.now()) };
+        let s = Session { show: self.show_name(), playhead: r.playhead.clone(), locked: r.locked, playing: r.playing(self.now()),
+                          pics: r.pics_saved(self.now()) };
         // laufende Dateien ändern sich ständig: alle 2 s genügt, der Rest rechnet sich aus der Uhrzeit
-        let same = Session { playing: self.session.playing.clone(), ..s.clone() } == self.session
+        let still = |v: &Value| v.as_array().map(|a| a.iter().map(|p| (p[0].clone(), p[1].clone())).collect::<Vec<_>>());
+        let same = Session { playing: self.session.playing.clone(), pics: self.session.pics.clone(), ..s.clone() } == self.session
+            && still(&s.pics) == still(&self.session.pics)
             && s.playing.len() == self.session.playing.len();
         let due = !s.playing.is_empty() && self.now() - self.t_play >= 2.0;
         if clean || !same || due {
@@ -1311,6 +1472,10 @@ impl Host {
                 In::Hello(id) => self.hello(id, now),
                 In::Msg(id, addr, args) => self.net_msg(id, addr, args, now),
                 In::Bye(id) => {
+                    if let Some(p) = self.video.players.remove(&id) {
+                        self.show_log("err", &format!("Bildrechner „{}“ getrennt – er zeigt sein letztes Bild weiter", p["name"].as_str().unwrap_or("?")));
+                        self.t_check = 0.0;
+                    }
                     if self.mirrors.remove(&id).is_some() {
                         self.show_log("warn", "Backup-Rechner getrennt");
                     }
@@ -1385,7 +1550,7 @@ impl Host {
                         self.loading.retain(|l| l.0 as i64 != *id);
                     }
                 }
-                "/cueseg" => self.desk.engine_reply(&addr, &args, now - LEAD),
+                "/cueseg" | "/cuepos" => self.desk.engine_reply(&addr, &args, now - LEAD),
                 _ => self.desk.engine_reply(&addr, &args, now),
             }
         }
@@ -1445,7 +1610,16 @@ impl Host {
         for e in self.desk.runner.take_journal() {
             self.show_log("cue", &e);
         }
-        if self.desk.runner.take_dirty().0 {
+        let dirty = self.desk.runner.take_dirty();
+        if dirty.0 {
+            let m = self.video_media();
+            if m != self.video.media {
+                self.to_players("/video/media", vec![json!(m)]);
+                self.video.media = m;
+            }
+        }
+        self.publish_video(now, dirty.0 || dirty.1);
+        if dirty.0 {
             if now - self.t_version >= VERSION_GAP {
                 self.keep_version(now);
             }
@@ -1516,6 +1690,7 @@ fn main() {
     }
     h.show_log("info", "Server beendet");
     h.save_session(true);
+    h.video.stop();
     h.engine.stop();
 }
 

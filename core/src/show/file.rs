@@ -175,6 +175,16 @@ impl Runner {
         }
     }
 
+    /// Stelle, an der die Engine gerade ist (jede Sekunde)
+    pub fn on_pos(&mut self, obj: &str, n: i64, sec: f64, at: f64) {
+        let Some(a) = self.active.iter_mut().find(|a| a.hold.is_none() && !a.frozen && Self::obj_of(&a.id) == obj) else { return };
+        if let Some(p) = a.player.as_mut().filter(|_| a.started) {
+            if p.heard(n, sec, at) {
+                a.due = Some(p.due());
+            }
+        }
+    }
+
     /// Änderungen an laufenden Cues sofort hörbar machen
     pub(super) fn live(&mut self, now: f64) {
         let edits: Vec<(String, Cue, Cue)> = self

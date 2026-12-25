@@ -1,0 +1,19 @@
+[package]
+name = "stagevideo"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+stagecore = { path = "../core" }
+serde_json = "1"
+tungstenite = "0.24"
+mdns-sd = "0.21"
+wgpu = "31"
+winit = "0.30.13"
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+cosmic-text = "0.19"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tiff", "tga"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

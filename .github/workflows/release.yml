@@ -84,8 +84,8 @@ jobs:
           flutter pub get
           flutter build windows --release
 
-      - name: Build stageserver
-        run: cargo build --release -p stageserver
+      - name: Build stageserver, stagevideo
+        run: cargo build --release -p stageserver -p stagevideo
 
       - name: Get version
         id: version
@@ -105,7 +105,12 @@ jobs:
           $dst = "pkg"
           New-Item -ItemType Directory -Force "$dst\bin","$dst\engine\defs","$dst\scenes","$dst\samples\lib","$dst\tools" | Out-Null
           Copy-Item -Recurse "app\build\windows\x64\runner\Release\*" $dst
-          Copy-Item "target\release\stageserver.exe" "$dst\bin\"
+          Copy-Item "target\release\stageserver.exe","target\release\stagevideo.exe" "$dst\bin\"
+          # ffmpeg (LGPL) neben die Programme: liest Audio-, Film- und Bilddateien
+          gh release download latest -R BtbN/FFmpeg-Builds -p "ffmpeg-master-latest-win64-lgpl.zip" -O ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg
+          Copy-Item "ffmpeg\*\bin\ffmpeg.exe","ffmpeg\*\bin\ffprobe.exe" "$dst\bin\"
+          Copy-Item "ffmpeg\*\LICENSE.txt" "$dst\bin\ffmpeg-LICENSE.txt"
           Copy-Item -Recurse "engine\defs\out" "$dst\engine\defs\out"
           Copy-Item "engine\defs\build.scd" "$dst\engine\defs\"
           if (Test-Path "engine\bigben_model.scd") { Copy-Item "engine\bigben_model.scd" "$dst\engine\" }
@@ -127,6 +132,12 @@ jobs:
           cd /d "%~dp0"
           bin\stageserver.exe --root . --data "%LOCALAPPDATA%\StageSync\data" %*
           "@ | Out-File -FilePath "$dst\start-show.cmd" -Encoding ascii
+          @"
+          @echo off
+          rem Bildausgabe auf einem weiteren Rechner; findet den Server im Netz. Angaben: bin\stagevideo.exe --help
+          cd /d "%~dp0"
+          bin\stagevideo.exe %*
+          "@ | Out-File -FilePath "$dst\start-bild.cmd" -Encoding ascii
 
       - name: Install NSIS
         shell: pwsh
@@ -177,6 +188,7 @@ jobs:
             CreateDirectory "`$SMPROGRAMS\StageSync"
             CreateShortcut "`$SMPROGRAMS\StageSync\StageSync.lnk" "`$INSTDIR\app.exe"
             CreateShortcut "`$SMPROGRAMS\StageSync\StageSync Server.lnk" "`$INSTDIR\start-show.cmd"
+            CreateShortcut "`$SMPROGRAMS\StageSync\StageSync Bildausgabe.lnk" "`$INSTDIR\start-bild.cmd"
             CreateShortcut "`$DESKTOP\StageSync.lnk" "`$INSTDIR\app.exe"
           SectionEnd
 
@@ -304,6 +316,23 @@ jobs:
       - name: Staple notarization
         if: env.APPLE_NOTARIZE == 'true'
         run: xcrun stapler staple "$DMG_NAME"
+
+      # Bildausgabe für Macs an Beamern; braucht ffmpeg (brew install ffmpeg)
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build stagevideo
+        working-directory: .
+        run: |
+          cargo build --release -p stagevideo
+          tar -C target/release -czf "app/StageSync-${{ steps.version.outputs.VER }}-macos-bildausgabe.tar.gz" stagevideo
+
+      - name: Upload stagevideo
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-bildausgabe
+          path: app/StageSync-${{ steps.version.outputs.VER }}-macos-bildausgabe.tar.gz
+          retention-days: 30
+          compression-level: 0
 
       - name: Upload macOS DMG
         uses: actions/upload-artifact@v7
@@ -489,6 +518,7 @@ jobs:
           files: |
             dist/windows-installer/StageSync-${{ steps.version.outputs.VER }}-windows-x64-setup.exe
             dist/macos-dmg/StageSync-${{ steps.version.outputs.VER }}-macos.dmg
+            dist/macos-bildausgabe/StageSync-${{ steps.version.outputs.VER }}-macos-bildausgabe.tar.gz
             dist/linux-x86_64-packages/StageSync-${{ steps.version.outputs.VER }}-linux-x86_64.tar.gz
             dist/android-apk/StageSync-${{ steps.version.outputs.VER }}-android.apk
             dist/ios-ipa/StageSync-${{ steps.version.outputs.VER }}-ios.ipa

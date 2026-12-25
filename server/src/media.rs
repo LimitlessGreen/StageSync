@@ -1,5 +1,6 @@
-//! Audio-Dateien der Shows: `<data>/media/` enthält die Originale (auch von Hand hineinkopierte), `.fertig/` darin die
-//! auf 48 kHz umgewandelten Fassungen für die Engine, dazu Länge, Lautheit (EBU R128) und Wellenform.
+//! Ton-, Film- und Bilddateien der Shows: `<data>/media/` enthält die Originale (auch von Hand hineinkopierte), `.fertig/` darin die
+//! auf 48 kHz umgewandelten Tonspuren für die Engine, dazu Länge, Lautheit (EBU R128), Wellenform und Vorschaubilder.
+//! Das Bild selbst wird nicht umgewandelt: die Bildrechner (`stagevideo`) lesen das Original.
 //!
 //! Alles Langsame macht ein eigener Thread mit ffmpeg bei niedriger Priorität; der Takt des Wirts fragt nur `rev` ab.
 
@@ -14,20 +15,41 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, UNIX_EPOCH};
+use stagecore::video::tool;
 
 /// Werte der Wellenform je Sekunde (je einer für Tiefst- und Höchstwert)
 pub const PEAKS: usize = 200;
 const SR: usize = 48000;
-const TYPES: [&str; 17] = ["wav", "aif", "aiff", "flac", "mp3", "m4a", "aac", "ogg", "opus", "oga", "wma", "caf", "w64", "mp4", "mov",
-                           "mkv", "webm"];
+const SOUND: [&str; 13] = ["wav", "aif", "aiff", "flac", "mp3", "m4a", "aac", "ogg", "opus", "oga", "wma", "caf", "w64"];
+const MOVIE: [&str; 15] = ["mp4", "mov", "mkv", "webm", "m4v", "avi", "mpg", "mpeg", "ts", "mts", "m2ts", "mxf", "ogv", "wmv", "gif"];
+const STILL: [&str; 8] = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "tga"];
+
+fn ext(n: &str) -> String {
+    n.rsplit_once('.').map(|e| e.1.to_lowercase()).unwrap_or_default()
+}
+
+/// Bild einer Datei: Größe nach Drehung und mit quadratischen Bildpunkten
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Pic {
+    pub w: u32,
+    pub h: u32,
+    pub fps: f64,
+    pub still: bool,
+    pub alpha: bool,
+    /// Farbmatrix: 601 | 709 | 2020
+    pub matrix: u32,
+    /// Helligkeit für HDR-Bildschirme (PQ, HLG)
+    pub hdr: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Item {
     /// Größe und Änderungszeit des Originals
     pub stamp: String,
-    /// Datei in `.fertig/`, leer = noch in Arbeit
+    /// Tonspur (ohne Ton: Vorschaubild) in `.fertig/`, leer = noch in Arbeit
     pub file: String,
     pub seconds: f64,
+    /// 0 = kein Ton
     pub channels: usize,
     /// Kanäle des Originals (mehr als zwei werden zu Stereo gemischt)
     pub source: usize,
@@ -35,6 +57,7 @@ pub struct Item {
     pub err: String,
     /// Tempo in Tausendsteln bei Fassungen mit gleicher Tonhöhe
     pub rate: Option<i64>,
+    pub pic: Option<Pic>,
 }
 
 type Items = BTreeMap<String, Item>;
@@ -58,7 +81,7 @@ pub fn clean_name(n: &str) -> Option<String> {
     let n = n.trim().trim_start_matches('.').to_string();
     let (stem, ext) = n.rsplit_once('.')?;
     let short: String = stem.trim().chars().take(100).collect();
-    (!short.is_empty() && TYPES.contains(&ext.to_lowercase().as_str())).then(|| format!("{short}.{ext}"))
+    (!short.is_empty() && [&SOUND[..], &MOVIE, &STILL].concat().contains(&ext.to_lowercase().as_str())).then(|| format!("{short}.{ext}"))
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -86,13 +109,19 @@ fn stamp(p: &Path) -> Option<String> {
 impl Item {
     fn json(&self) -> Value {
         json!({"stamp": self.stamp, "file": self.file, "seconds": self.seconds, "channels": self.channels, "source": self.source,
-               "lufs": self.lufs, "err": self.err, "rate": self.rate})
+               "lufs": self.lufs, "err": self.err, "rate": self.rate, "v": 2,
+               "pic": self.pic.as_ref().map(|p| json!([p.w, p.h, p.fps, p.still, p.alpha, p.matrix, p.hdr]))})
     }
     fn parse(v: &Value) -> Item {
         let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
         Item { stamp: text("stamp"), file: text("file"), seconds: v["seconds"].as_f64().unwrap_or(0.0),
                channels: v["channels"].as_u64().unwrap_or(1) as usize, source: v["source"].as_u64().unwrap_or(1) as usize,
-               lufs: v["lufs"].as_f64(), err: text("err"), rate: v["rate"].as_i64() }
+               lufs: v["lufs"].as_f64(), err: text("err"), rate: v["rate"].as_i64(),
+               pic: v["pic"].as_array().map(|p| {
+                   let n = |i: usize| p.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+                   let b = |i: usize| p.get(i).and_then(Value::as_bool).unwrap_or(false);
+                   Pic { w: n(0) as u32, h: n(1) as u32, fps: n(2), still: b(3), alpha: b(4), matrix: n(5) as u32, hdr: b(6) }
+               }) }
     }
 }
 
@@ -103,7 +132,8 @@ impl Media {
         fs::create_dir_all(dir.join(".fertig")).ok();
         let mut items: Items = fs::read_to_string(dir.join(".fertig/index.json")).ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|v| v.as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), Item::parse(v))).collect()))
+            // ältere Verzeichnisse kennen bei Filmen nur den Ton: neu ansehen
+            .and_then(|v| v.as_object().map(|m| m.iter().filter(|(k, v)| v["v"] == 2 || SOUND.contains(&ext(k).as_str())).map(|(k, v)| (k.clone(), Item::parse(v))).collect()))
             .unwrap_or_default();
         items.retain(|_, i| !i.file.is_empty() && dir.join(".fertig").join(&i.file).is_file());
         let (tx, rx) = channel();
@@ -149,7 +179,7 @@ impl MediaFiles {
     /// `replace`: eine vorhandene Datei gleichen Namens ersetzen. Sonst bleibt sie, und die neue heißt „Name 2“ –
     /// der Ordner gilt für alle Shows.
     pub fn put(&self, name: &str, from: &mut dyn Read, size: Option<u64>, replace: bool) -> Result<String, String> {
-        let name = clean_name(name).ok_or("Dateiart geht nicht (wav, aiff, flac, mp3, m4a, ogg, opus …)")?;
+        let name = clean_name(name).ok_or("Dateiart geht nicht (wav, flac, mp3, m4a, ogg … mp4, mov, mkv, webm … png, jpg, webp …)")?;
         let tmp = self.dir.join(format!(".fertig/{}.{:?}.neu", name, thread::current().id()));
         let r = fs::File::create(&tmp).and_then(|mut f| {
             let n = std::io::copy(from, &mut f)?;
@@ -219,6 +249,19 @@ impl MediaFiles {
 
     pub fn peaks(&self, name: &str) -> Option<Vec<u8>> {
         fs::read(self.dir.join(".fertig").join(format!("{}.peaks", self.known(name)?.file))).ok()
+    }
+
+    /// Vorschaubild; mit `t` das Bild an dieser Stelle des Films
+    pub fn thumb(&self, name: &str, t: Option<f64>) -> Option<Vec<u8>> {
+        let it = self.known(name)?;
+        let p = it.pic.as_ref()?;
+        let Some(t) = t.filter(|_| !p.still) else {
+            return fs::read(self.dir.join(format!(".fertig/{name}.{}.jpg", it.stamp))).ok();
+        };
+        let t = t.clamp(0.0, (it.seconds - 0.05).max(0.0));
+        let mut c = low_prio(tool("ffmpeg"));
+        c.args(["-v", "error", "-nostdin", "-ss", &format!("{t:.3}"), "-i"]).arg(self.dir.join(name)).args(THUMB).arg("-");
+        c.stdin(Stdio::null()).output().ok().map(|o| o.stdout).filter(|d| !d.is_empty())
     }
 
     pub fn original(&self, name: &str) -> Option<PathBuf> {
@@ -307,6 +350,9 @@ impl Worker {
         for f in old {
             fs::remove_file(self.dir.join(".fertig").join(&f)).ok();
             fs::remove_file(self.dir.join(format!(".fertig/{f}.peaks"))).ok();
+            if let Some(base) = f.strip_suffix(".wav") {
+                fs::remove_file(self.dir.join(format!(".fertig/{base}.jpg"))).ok();
+            }
         }
         self.changed();
     }
@@ -314,13 +360,21 @@ impl Worker {
     fn convert(&mut self, name: &str) {
         let src = self.dir.join(name);
         let Some(it) = self.items.lock().unwrap().get(name).cloned() else { return };
-        let source = probe(&src);
-        let r = source.and_then(|n| {
+        let r = probe(&src, name).and_then(|(n, pic, len)| {
+            if let Some(p) = &pic {
+                let thumb = format!("{name}.{}.jpg", it.stamp);
+                self.thumb(&src, &thumb, if p.still { 0.0 } else { (len * 0.1).min(3.0) })?;
+                if n == 0 {
+                    return Ok(Item { file: thumb, seconds: if p.still { 0.0 } else { len }, pic, ..it.clone() });
+                }
+            }
             let file = format!("{name}.{}.wav", it.stamp);
-            let lufs = self.ffmpeg(&src, &file, n.min(2), "aresample=48000:resampler=soxr,ebur128=framelog=quiet")
-                .or_else(|_| self.ffmpeg(&src, &file, n.min(2), "aresample=48000,ebur128=framelog=quiet"))?;
+            // bei Filmen genau so lang wie das Bild, und ein versetzter Beginn der Tonspur bleibt erhalten
+            let fit = if pic.is_some() { format!("aresample=async=1:first_pts=0,apad,atrim=end={len:.6},") } else { String::new() };
+            let lufs = self.ffmpeg(&src, &file, n.min(2), &format!("{fit}aresample=48000:resampler=soxr,ebur128=framelog=quiet"))
+                .or_else(|_| self.ffmpeg(&src, &file, n.min(2), &format!("{fit}aresample=48000,ebur128=framelog=quiet")))?;
             let seconds = self.peaks(&file)?;
-            Ok(Item { file, seconds, channels: n.min(2), source: n, lufs, ..it.clone() })
+            Ok(Item { file, seconds, channels: n.min(2), source: n, lufs, pic, ..it.clone() })
         });
         self.store(name, it, r);
     }
@@ -331,7 +385,7 @@ impl Worker {
             let it = self.items.lock().unwrap();
             (it.get(name).cloned(), it.contains_key(&key))
         };
-        let Some(base) = base.filter(|b| !b.file.is_empty() && !have) else { return };
+        let Some(base) = base.filter(|b| !b.file.is_empty() && b.channels > 0 && !have) else { return };
         let r = rate as f64 / 1000.0;
         let file = format!("{key}.{}.wav", base.stamp);
         // genau auf die rechnerische Länge bringen, damit Marken und Schleifen stimmen
@@ -347,17 +401,29 @@ impl Worker {
 
     fn store(&mut self, name: &str, old: Item, r: Result<Item, String>) {
         let it = r.unwrap_or_else(|e| {
-            eprintln!("[warn] Audio-Datei {name}: {e}");
+            eprintln!("[warn] Datei {name}: {e}");
             Item { err: e, ..old }
         });
         self.items.lock().unwrap().insert(name.to_string(), it);
         self.changed();
     }
 
+    fn thumb(&self, src: &Path, file: &str, t: f64) -> Result<(), String> {
+        let to = self.dir.join(".fertig").join(file);
+        let mut c = low_prio(tool("ffmpeg"));
+        c.args(["-v", "error", "-nostdin", "-y", "-ss", &format!("{t:.3}"), "-i"]).arg(src).args(THUMB).arg(&to);
+        let out = c.stdin(Stdio::null()).output().map_err(|_| "ffmpeg ist nicht installiert".to_string())?;
+        if fs::metadata(&to).map_or(0, |m| m.len()) == 0 {
+            fs::remove_file(&to).ok();
+            return Err(format!("Bild nicht lesbar: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
+        }
+        Ok(())
+    }
+
     /// Umwandeln nach `.fertig/<file>`; zurück kommt die Lautheit in LUFS, falls gemessen
     fn ffmpeg(&self, src: &Path, file: &str, channels: usize, filter: &str) -> Result<Option<f64>, String> {
         let tmp = self.dir.join(".fertig/umwandeln.tmp");
-        let mut c = low_prio("ffmpeg");
+        let mut c = low_prio(tool("ffmpeg"));
         c.args(["-hide_banner", "-nostdin", "-nostats", "-y", "-i"]).arg(src)
             .args(["-vn", "-map", "0:a:0", "-ac", &channels.to_string(), "-af", filter, "-ar", "48000", "-c:a", "pcm_f32le",
                    "-rf64", "auto", "-f", "wav"])
@@ -434,21 +500,67 @@ fn wav_data(f: &mut impl Read) -> Option<usize> {
     }
 }
 
-/// Kanäle der ersten Tonspur
-fn probe(p: &Path) -> Result<usize, String> {
-    let out = Command::new("ffprobe")
-        .args(["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels", "-of", "csv=p=0"]).arg(p)
+/// ffmpeg-Angaben für ein Vorschaubild
+const THUMB: [&str; 11] = ["-an", "-frames:v", "1", "-vf", "scale=w=480:h=480:force_original_aspect_ratio=decrease,format=yuvj420p", "-c:v",
+                           "mjpeg", "-q:v", "4", "-f", "image2pipe"];
+
+/// (Kanäle der ersten Tonspur, Bild, Länge in s)
+fn probe(p: &Path, name: &str) -> Result<(usize, Option<Pic>, f64), String> {
+    let out = Command::new(tool("ffprobe")).args(["-v", "error", "-show_streams", "-show_format", "-of", "json"]).arg(p)
         .stdin(Stdio::null()).output().map_err(|_| "ffmpeg ist nicht installiert".to_string())?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.trim().trim_end_matches(',').lines().next().and_then(|l| l.trim_end_matches(',').parse().ok()).filter(|n| *n > 0)
-        .ok_or("keine Tonspur gefunden".to_string())
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    let all = v["streams"].as_array().cloned().unwrap_or_default();
+    let of = |t: &str| all.iter().find(|s| s["codec_type"] == t && s["disposition"]["attached_pic"] != 1);
+    let still = STILL.contains(&ext(name).as_str());
+    let sound = of("audio").filter(|_| !still).and_then(|s| s["channels"].as_u64()).unwrap_or(0) as usize;
+    let num = |v: &Value| v.as_str().and_then(|t| t.parse::<f64>().ok()).filter(|n| *n > 0.0);
+    let video = of("video").filter(|_| !SOUND.contains(&ext(name).as_str()));
+    let len = video.and_then(|s| num(&s["duration"])).or(num(&v["format"]["duration"])).unwrap_or(0.0);
+    let pic = video.and_then(|s| {
+        let (mut w, mut h) = (s["width"].as_f64()?, s["height"].as_f64()?);
+        if w < 1.0 || h < 1.0 {
+            return None;
+        }
+        let ratio = |k: &str| {
+            let (a, b) = s[k].as_str()?.split_once([':', '/'])?;
+            Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?).filter(|r| r.is_finite() && *r > 0.0)
+        };
+        w = (w * ratio("sample_aspect_ratio").unwrap_or(1.0)).round();
+        let turn = s["side_data_list"].as_array().into_iter().flatten().find_map(|d| d["rotation"].as_f64()).unwrap_or(0.0);
+        if (turn.abs() % 180.0 - 90.0).abs() < 45.0 {
+            (w, h) = (h, w);
+        }
+        let (avg, base) = (ratio("avg_frame_rate"), ratio("r_frame_rate"));
+        let fps = match (avg, base) {
+            (Some(a), Some(b)) if (a - b).abs() / b < 0.02 => b,
+            (Some(a), _) => a,
+            (None, b) => b.unwrap_or(25.0),
+        };
+        let fmt = s["pix_fmt"].as_str().unwrap_or("");
+        let alpha = ["rgba", "bgra", "argb", "abgr", "yuva", "gbrap", "ya8", "ya16", "pal8"].iter().any(|a| fmt.starts_with(a))
+            || s["tags"]["alpha_mode"] == "1";
+        let matrix = match s["color_space"].as_str().unwrap_or("") {
+            "bt709" => 709,
+            m if m.starts_with("bt2020") => 2020,
+            "smpte170m" | "bt470bg" => 601,
+            _ if h.min(w) >= 720.0 => 709,
+            _ => 601,
+        };
+        let hdr = matches!(s["color_transfer"].as_str(), Some("smpte2084" | "arib-std-b67"));
+        Some(Pic { w: w as u32, h: h as u32, fps: fps.clamp(1.0, 120.0), still, alpha, matrix, hdr })
+    });
+    match (&pic, sound) {
+        (None, 0) => Err(if still { "kein Bild gefunden" } else { "weder Ton noch Bild gefunden" }.into()),
+        (Some(p), _) if !p.still && len <= 0.0 => Err("Länge des Films nicht lesbar".into()),
+        _ => Ok((sound, pic, len)),
+    }
 }
 
 /// Hintergrundarbeit soll dem Ton keine Rechenzeit wegnehmen
-fn low_prio(prog: &str) -> Command {
+fn low_prio(prog: PathBuf) -> Command {
     if cfg!(unix) {
         let mut c = Command::new("nice");
-        c.args(["-n", "15", prog]);
+        c.args(["-n", "15"]).arg(prog);
         c
     } else {
         Command::new(prog)
@@ -463,6 +575,7 @@ mod tests {
     fn namen() {
         assert_eq!(clean_name("../../Böser Wolf (1).MP3").as_deref(), Some("Böser Wolf (1).MP3"));
         assert_eq!(clean_name("C:\\x\\a@b:c.wav").as_deref(), Some("a_b_c.wav"));
+        assert_eq!(clean_name("Bild.PNG").as_deref(), Some("Bild.PNG"));
         for n in ["", "wav", ".wav", "a.exe", "../..", "notiz.txt"] {
             assert_eq!(clean_name(n), None, "{n}");
         }
@@ -470,7 +583,7 @@ mod tests {
 
     #[test]
     fn umwandeln_messen_loeschen() {
-        let run = |a: &[&str]| Command::new("ffmpeg").args(a).stdin(Stdio::null()).output().is_ok_and(|o| o.status.success());
+        let run = |a: &[&str]| Command::new(tool("ffmpeg")).args(a).stdin(Stdio::null()).output().is_ok_and(|o| o.status.success());
         let data = std::env::temp_dir().join(format!("stagesync-media-{}", std::process::id()));
         fs::create_dir_all(data.join("media")).unwrap();
         let mp3 = data.join("ton.flac");
@@ -517,6 +630,47 @@ mod tests {
         wait(&|i| i.len() == 1);
         assert!(data.join("media/.geloescht/Ton 1.flac").is_file());
         assert!(f.remove("../x").is_err());
+        fs::remove_dir_all(&data).ok();
+    }
+
+    #[test]
+    fn filme_und_bilder() {
+        let data = std::env::temp_dir().join(format!("stagesync-film-{}", std::process::id()));
+        let dir = data.join("media");
+        fs::create_dir_all(&dir).unwrap();
+        let make = |a: &str, to: &str| {
+            Command::new(tool("ffmpeg")).args(["-v", "error", "-y"]).args(a.split_whitespace()).arg(dir.join(to)).stdin(Stdio::null())
+                .output().is_ok_and(|o| o.status.success())
+        };
+        if !make("-f lavfi -i testsrc=s=1280x720:r=25:d=2 -f lavfi -i sine=d=1 -c:v libx264 -pix_fmt yuv420p -c:a aac", "film.mp4") {
+            eprintln!("übersprungen: ffmpeg fehlt");
+            return;
+        }
+        assert!(make("-f lavfi -i testsrc=s=640x360:r=30:d=1 -c:v libx264 -pix_fmt yuv420p", "stumm.mov"));
+        assert!(make("-f lavfi -i color=red@0.5:s=101x51,format=rgba -frames:v 1", "bild.png"));
+        fs::write(dir.join("kaputt.jpg"), b"nix").unwrap();
+        let m = Media::open(&data);
+        for _ in 0..400 {
+            if m.items().len() == 4 && m.items().values().all(|i| !i.file.is_empty() || !i.err.is_empty()) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let it = m.items();
+        let f = &it["film.mp4"];
+        let p = f.pic.clone().unwrap();
+        assert!((f.seconds - 2.0).abs() < 0.01 && f.channels == 1, "Ton so lang wie das Bild: {f:?}");
+        assert_eq!((p.w, p.h, p.fps, p.still, p.alpha, p.matrix), (1280, 720, 25.0, false, false, 709));
+        let s = &it["stumm.mov"];
+        assert!((s.seconds - 1.0).abs() < 0.01 && s.channels == 0 && s.pic.as_ref().unwrap().fps == 30.0, "{s:?}");
+        let b = it["bild.png"].pic.clone().unwrap();
+        assert!(b.still && b.alpha && (b.w, b.h) == (101, 51));
+        assert!(!it["kaputt.jpg"].err.is_empty());
+        let f = m.files();
+        for (n, t) in [("film.mp4", None), ("film.mp4", Some(1.5)), ("bild.png", Some(1.0)), ("stumm.mov", None)] {
+            assert!(f.thumb(n, t).unwrap().starts_with(&[0xFF, 0xD8]), "{n} {t:?}");
+        }
+        assert_eq!(Media::open(&data).items().values().filter(|i| !i.file.is_empty()).count(), 3, "sofort wieder da");
         fs::remove_dir_all(&data).ok();
     }
 }

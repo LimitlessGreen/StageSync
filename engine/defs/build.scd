@@ -173,6 +173,8 @@ def.(\cue_file, { |out, bufL, bufR, len0 = 48000, nstart = 0, nlen = -1, rate = 
 	var amp = db.dbamp * (db > -59.9) * Slew.ar(1 - over, 1e6, 250);
 	LocalOut.ar(len);
 	SendReply.ar(go, '/cueseg', PulseCount.ar(go));
+	// jede Sekunde die Stelle (s im Abschnitt): die Uhr der Tonkarte läuft anders als die des Rechners, das Bild folgt dem Ton
+	SendReply.ar(Impulse.ar(1), '/cuepos', [PulseCount.ar(go), pos / BufSampleRate.ir(bufL)]);
 	FreeSelf.kr(TDelay.kr(A2K.kr(over), 0.05));
 	Out.ar(out, [PlayBuf.ar(1, bufL, r, go, nstart), PlayBuf.ar(1, bufR, r, go, nstart)] * amp);
 });

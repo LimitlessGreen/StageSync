@@ -277,14 +277,17 @@ impl Desk {
     }
 
     /// Antwort von scsynth (VST3: `/vst_open`, `/vst_param`, …); der Wirt reicht alles herein, was von der Engine kommt.
-    /// Bei `/cueseg` (Sprung in einer Audio-Datei) ist `now` die Zeit abzüglich des Vorlaufs, mit dem er Ereignisse schickt.
+    /// Bei `/cueseg` und `/cuepos` (Sprung und Stelle in einer Audio-Datei) ist `now` die Zeit abzüglich des Vorlaufs, mit dem er Ereignisse schickt.
     pub fn engine_reply(&mut self, addr: &str, args: &[Val], now: f64) {
-        if addr == "/cueseg" {
-            // [Knoten, Kennung, Nummer des Sprungs]
+        if addr == "/cueseg" || addr == "/cuepos" {
+            // [Knoten, Kennung, Nummer des Sprungs, Stelle]
             if let (Some(Val::I(node)), Some(n)) = (args.first(), args.get(2)) {
                 let n = match n { Val::F(x) => *x as i64, Val::I(i) => *i, _ => 0 };
                 if let Some(obj) = self.stage.file_obj(*node as i32) {
-                    self.runner.on_seg(&obj, n, now);
+                    match args.get(3) {
+                        Some(Val::F(sec)) => self.runner.on_pos(&obj, n, *sec as f64, now),
+                        _ => self.runner.on_seg(&obj, n, now),
+                    }
                 }
             }
             return;

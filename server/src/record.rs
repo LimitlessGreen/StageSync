@@ -59,12 +59,14 @@ pub struct Session {
     pub locked: bool,
     /// laufende Audio-Dateien, siehe `Runner::playing`
     pub playing: Vec<Saved>,
+    /// stehende Bilder, siehe `Runner::pics_saved`
+    pub pics: Value,
 }
 
 impl Session {
     pub fn json(&self, clean: bool) -> String {
         json!({"show": self.show, "playhead": self.playhead, "locked": self.locked, "clean": clean,
-               "playing": self.playing, "at": Local::now().timestamp_millis()}).to_string()
+               "playing": self.playing, "pics": self.pics, "at": Local::now().timestamp_millis()}).to_string()
     }
 
     /// (Sitzung, abgebrochen): abgebrochen heißt, der Server wurde nicht ordentlich beendet und das ist keine 3 Stunden
@@ -74,7 +76,7 @@ impl Session {
         let age = fs::metadata(file).ok()?.modified().ok()?.elapsed().unwrap_or(Duration::ZERO);
         let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
         Some((Session { show: text("show"), playhead: text("playhead"), locked: v["locked"].as_bool().unwrap_or(false),
-                        playing: playing(&v["playing"]) },
+                        playing: playing(&v["playing"]), pics: v["pics"].clone() },
               !v["clean"].as_bool().unwrap_or(false) && age < Duration::from_secs(3 * 3600)))
     }
 }
@@ -180,7 +182,7 @@ mod tests {
         let d = dir("sitzung");
         let f = d.join("session.json");
         assert!(Session::read(&f).is_none());
-        let s = Session { show: "x".into(), playhead: "c4".into(), locked: true, playing: vec![("c1".into(), 0, 0, -1, 2.5)] };
+        let s = Session { show: "x".into(), playhead: "c4".into(), locked: true, playing: vec![("c1".into(), 0, 0, -1, 2.5)], pics: json!([["b", {}, 1.5]]) };
         fs::write(&f, s.json(false)).unwrap();
         assert_eq!(Session::read(&f), Some((s.clone(), true)));
         fs::write(&f, s.json(true)).unwrap();

@@ -36,6 +36,10 @@ pub struct Player {
     /// Sprünge bisher
     pub n: i64,
     env: Vec<(f64, f64)>,
+    /// Stelle, an der die Engine den laufenden Abschnitt begonnen hat
+    from: f64,
+    /// Abweichung der Engine-Uhr (s), geglättet, aus so vielen Meldungen
+    drift: (f64, u32),
     send_at: Option<f64>,
     sent: Option<Option<(f64, f64)>>,
 }
@@ -89,7 +93,7 @@ impl Player {
         let rate = rate.clamp(0.03, 33.0);
         let mut env = env;
         env.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut p = Player { segs, i, left, outer, rate, pos0: start, t0: t, n: 0, env, send_at: Some(t), sent: None };
+        let mut p = Player { segs, i, left, outer, rate, pos0: start, t0: t, n: 0, env, from: start, drift: (0.0, 0), send_at: Some(t), sent: None };
         let mut rest = (pos - start).max(0.0) + off.max(0.0) * rate;
         // ganze Runden endloser Folgen überspringen, damit eine lange Laufzeit schnell gerechnet ist
         if p.outer < 0 && p.segs.iter().all(|s| s.2 > 0) {
@@ -110,6 +114,7 @@ impl Player {
             let (i, l, o) = p.peek()?;
             (p.i, p.left, p.outer) = (i, l, o);
         }
+        p.from = p.pos0;
         p.plan(t, 0.0);
         Some(p)
     }
@@ -242,6 +247,7 @@ impl Player {
             let past = at - self.t0;
             (self.i, self.left, self.outer) = (i, l, o);
             self.pos0 = self.segs[i].0;
+            self.from = self.pos0;
             self.t0 = at;
             self.n += 1;
             self.plan(at, past);
@@ -304,6 +310,25 @@ impl Player {
         self.segs.truncate(self.i + 1);
         (self.left, self.outer) = (0, 0);
         self.send_at = Some(t);
+    }
+
+    /// Meldung der Engine: zur Zeit `t` war sie `sec` Sekunden (der Datei) im Abschnitt nach Sprung `n`. Zieht die Uhr nach,
+    /// sobald die Abweichung größer ist als die übliche Laufzeit der Meldungen. true = nachgezogen
+    pub fn heard(&mut self, n: i64, sec: f64, t: f64) -> bool {
+        let e = (self.from + sec - self.pos(t)) / self.rate;
+        if n != self.n || self.seg_end() <= t || e.abs() > 1.0 {
+            return false;
+        }
+        let k = self.drift.1 + 1;
+        self.drift = (self.drift.0 + (e - self.drift.0) / k.min(8) as f64, k);
+        if k < 5 || self.drift.0.abs() < 0.008 {
+            return false;
+        }
+        let by = -self.drift.0;
+        self.t0 += by;
+        self.send_at = self.send_at.map(|s| s + by);
+        self.drift = (0.0, 0);
+        true
     }
 
     /// Rückmeldung der Engine: Sprung Nummer `n` war zur Zeit `t`
@@ -388,6 +413,20 @@ mod tests {
         assert_eq!(v[1], (3.5, Step::Env(0.0, 0.005)));
         assert_eq!(v[2], (3.5, Step::Env(0.0, 1.0)));
         assert_eq!(v[3], (4.5, Step::Env(-10.0, 1.0)));
+    }
+
+    #[test]
+    fn lange_datei_bleibt_bei_der_uhr_der_tonkarte() {
+        // Tonkarte läuft 200 ppm zu schnell, Meldungen kommen 0–4 ms verspätet
+        let mut p = Player::new(segments(7200.0, 0.0, 0.0, &[]), 1, 1.0, vec![], 0.0, 0.0).unwrap();
+        let mut n = 0;
+        for k in 1..7000 {
+            let t = k as f64;
+            n += p.heard(0, t * 1.0002, t + (k * 7 % 5) as f64 * 0.001) as i32;
+            assert!((p.pos(t) - t * 1.0002).abs() < 0.014, "bei {t}: {}", p.pos(t) - t * 1.0002);
+        }
+        assert!((100..260).contains(&n), "{n} Korrekturen");
+        assert!(!p.heard(3, 0.0, 7000.0), "fremder Abschnitt zählt nicht");
     }
 
     #[test]

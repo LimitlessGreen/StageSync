@@ -5,6 +5,7 @@
 //! Alles hier läuft in eigenen Threads und fasst den Kern nicht an: Befehle gehen als `In` an den Takt des Wirts.
 
 use crate::media::MediaFiles;
+use crate::video::Previews;
 use crate::wire;
 use serde_json::{json, Value};
 use stagecore::show::Val;
@@ -16,7 +17,7 @@ use std::process::Command;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server};
 use tungstenite::Message;
 
@@ -56,6 +57,9 @@ pub struct NetCfg {
     pub ws_port: u16,
     pub pin: String,
     pub media: MediaFiles,
+    /// Nullpunkt der Uhr des Wirts; die Bildrechner gleichen sich danach ab
+    pub start: Instant,
+    pub previews: Arc<Previews>,
 }
 
 pub fn msg(addr: &str, args: Vec<Value>) -> String {
@@ -76,8 +80,8 @@ impl Net {
                 let mut next = 0u64;
                 for s in ws.incoming().flatten() {
                     next += 1;
-                    let (id, tx, clients, pin) = (next, tx.clone(), clients.clone(), cfg.pin.clone());
-                    thread::spawn(move || ws_client(s, id, tx, clients, pin));
+                    let (id, tx, clients, cfg) = (next, tx.clone(), clients.clone(), cfg.clone());
+                    thread::spawn(move || ws_client(s, id, tx, clients, &cfg));
                 }
             });
         }
@@ -130,7 +134,8 @@ fn vals(args: &Value) -> Vec<Val> {
     }).collect()).unwrap_or_default()
 }
 
-fn ws_client(stream: TcpStream, id: u64, tx: Sender<In>, clients: Clients, pin: String) {
+fn ws_client(stream: TcpStream, id: u64, tx: Sender<In>, clients: Clients, cfg: &NetCfg) {
+    let pin = &cfg.pin;
     stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
     stream.set_nodelay(true).ok();
     let ip = stream.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
@@ -155,6 +160,14 @@ fn ws_client(stream: TcpStream, id: u64, tx: Sender<In>, clients: Clients, pin: 
             Ok(Message::Text(t)) => {
                 if let Ok(m) = serde_json::from_str::<Value>(&t) {
                     if let Some(addr) = m["addr"].as_str() {
+                        // Uhrenabgleich sofort beantworten, nicht erst im Takt des Wirts
+                        if addr == "/video/ping" {
+                            let now = cfg.start.elapsed().as_secs_f64();
+                            if ws.send(Message::Text(msg("/video/pong", vec![m["args"][0].clone(), json!(now)]))).is_err() {
+                                break 'run;
+                            }
+                            continue;
+                        }
                         tx.send(In::Msg(id, addr.to_string(), vals(&m["args"]))).ok();
                     }
                 }
@@ -382,6 +395,12 @@ fn http_post(req: &mut Request, path: &str, q: &HashMap<String, String>, cfg: &N
             let name = cfg.media.put(&name, req.as_reader(), size, q.get("replace").is_some_and(|r| r == "1")).map_err(bad)?;
             Ok(json!({"name": name, "src": format!("file:{name}")}))
         }
+        // Kontrollbild eines Ausgangs, vom Bildrechner
+        "/video/preview" => {
+            let d = body(req, 2_000_000).map_err(bad)?;
+            cfg.previews.put(q.get("id").map(String::as_str).unwrap_or(""), d);
+            Ok(json!({"ok": true}))
+        }
         "/mediadel" => {
             cfg.media.remove(q.get("name").map(String::as_str).unwrap_or("")).map_err(|e| (404, e))?;
             Ok(json!({"ok": true}))
@@ -446,7 +465,18 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
                 None => reply_json(req, 404, json!({"error": "keine Wellenform"})),
             };
         }
-        // das Original, für den Backup-Rechner
+        // Vorschaubild eines Films oder Bildes, mit `t` das an dieser Stelle
+        "/media/thumb" => {
+            return match cfg.media.thumb(q.get("name").map(String::as_str).unwrap_or(""), q.get("t").and_then(|t| t.parse().ok())) {
+                Some(d) => reply(req, 200, d, "image/jpeg"),
+                None => reply_json(req, 404, json!({"error": "kein Bild"})),
+            };
+        }
+        "/video/preview" => {
+            let d = cfg.previews.get(q.get("id").map(String::as_str).unwrap_or(""));
+            return if d.is_empty() { reply_json(req, 404, json!({"error": "noch kein Bild"})) } else { reply(req, 200, d, "image/jpeg") };
+        }
+        // das Original, für Backup- und Bildrechner
         "/media/file" => {
             if !cfg.pin.is_empty() && q.get("pin") != Some(&cfg.pin) {
                 return reply_json(req, 403, json!({"error": "PIN fehlt oder falsch"}));

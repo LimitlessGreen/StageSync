@@ -9,7 +9,7 @@
 #   --out DIR   Zielordner (Standard: dist/)
 #
 # Ergebnis: dist/stagesync-<version>-linux-<arch>.tar.gz mit einem Ordner stagesync/:
-#   bin/stageserver, app/ (Flutter-Bundle), engine/defs/{out,build.scd}, engine/bigben_model.scd, config/,
+#   bin/stageserver, bin/stagevideo, app/ (Flutter-Bundle), engine/defs/{out,build.scd}, engine/bigben_model.scd, config/,
 #   scenes/kern/, shows/, ui/, samples/, tools/soundlib.py, start-show.sh, check-deps.sh, LIESMICH.txt
 # Nicht im Paket (Systempakete): scsynth (supercollider-server), VSTPlugin-Erweiterung, pw-jack/pw-link.
 set -euo pipefail
@@ -30,9 +30,9 @@ STAGE=$(mktemp -d)/stagesync
 trap 'rm -rf "$(dirname "$STAGE")"' EXIT
 mkdir -p "$STAGE"/{bin,engine/defs,scenes,samples/lib,tools}
 
-echo "== stageserver (release)"
-cargo build --release -p stageserver
-cp target/release/stageserver "$STAGE/bin/"
+echo "== stageserver und stagevideo (release)"
+cargo build --release -p stageserver -p stagevideo
+cp target/release/stageserver target/release/stagevideo "$STAGE/bin/"
 
 [ -f engine/defs/out/defs.json ] || { echo "engine/defs/out fehlt – erst engine/defs/build.scd laufen lassen"; exit 1; }
 cp -r engine/defs/out engine/defs/build.scd "$STAGE/engine/defs/"
@@ -88,6 +88,7 @@ cat > "$STAGE/check-deps.sh" <<'EOF'
 # Prüft, ob die Systemteile da sind, die nicht im Paket stecken.
 ok=1
 command -v scsynth >/dev/null || { echo "FEHLT: scsynth  →  sudo apt install supercollider-server sc3-plugins-server"; ok=0; }
+command -v ffmpeg >/dev/null || { echo "FEHLT: ffmpeg (Audio-, Film- und Bilddateien)  →  sudo apt install ffmpeg"; ok=0; }
 command -v pw-jack >/dev/null || echo "Hinweis: pw-jack fehlt (nur für --jack/--dummy egal)  →  sudo apt install pipewire-jack"
 [ -d "$HOME/.local/share/SuperCollider/Extensions/VSTPlugin" ] || [ -d /usr/share/SuperCollider/Extensions/VSTPlugin ] \
   || echo "Hinweis: VSTPlugin fehlt – VST3-Effekte aus  →  tools/install_vstplugin.sh im Quell-Repo"
@@ -95,8 +96,21 @@ command -v pw-jack >/dev/null || echo "Hinweis: pw-jack fehlt (nur für --jack/-
   || echo "Hinweis: keine Klänge in samples/lib – mit tools/sync_backup.sh vom Arbeitsrechner holen"
 [ $ok = 1 ]
 EOF
+cat > "$STAGE/start-bild.sh" <<'EOF'
+#!/usr/bin/env bash
+# Bildausgabe auf einem weiteren Rechner (am Showrechner selbst startet der Server sie: App → Bildausgabe).
+#   ./start-bild.sh                                    Server im Netz suchen
+#   ./start-bild.sh --server 192.168.1.10 --pin 1234   (alle Angaben: bin/stagevideo --help)
+cd "$(dirname "$0")"
+command -v ffmpeg >/dev/null || { echo "FEHLT: ffmpeg  →  sudo apt install ffmpeg"; exit 1; }
+while true; do
+  ./bin/stagevideo "$@"; rc=$?
+  [ $rc = 0 ] || [ $rc = 2 ] && exit $rc
+  echo "[start-bild] Bildausgabe beendet ($rc) – Neustart"; sleep 0.5
+done
+EOF
 cp tools/start_app.sh "$STAGE/start-app.sh"
-chmod +x "$STAGE"/start-show.sh "$STAGE"/check-deps.sh "$STAGE"/start-app.sh
+chmod +x "$STAGE"/start-bild.sh "$STAGE"/start-show.sh "$STAGE"/check-deps.sh "$STAGE"/start-app.sh
 cat > "$STAGE/LIESMICH.txt" <<EOF
 StageSync $VER – Show-Paket für Linux ($ARCH)
 
@@ -104,6 +118,7 @@ StageSync $VER – Show-Paket für Linux ($ARCH)
 2. Server:      ./start-show.sh   → Browser-Pult http://localhost:8080
 3. Bedienplatz: ./start-app.sh  (zeichnet bei NVIDIA-Treiber ohne Grafikkarte, sonst wäre das Fenster verschoben;
                 oder die Handy-App, Server per Adresse/QR)
+4. Weitere Bildrechner für Beamer: Paket dort auspacken, ./start-bild.sh
 Daten liegen in ~/.local/share/stagesync (STAGESYNC_DATA), nicht im Paket.
 EOF
 
