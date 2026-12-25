@@ -12,6 +12,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'catalog.dart';
 import 'media.dart';
+import 'soundcheck.dart';
 import 'video.dart';
 import 'motion.dart';
 
@@ -128,7 +129,7 @@ class ShowVersion {
 
 enum LinkStatus { idle, connecting, connected, lost }
 
-class StageLink extends ChangeNotifier with MediaLink, VideoLink {
+class StageLink extends ChangeNotifier with MediaLink, VideoLink, CheckLink {
   // ---------------------------------------------------------------- Verbindung
   @override
   String host = ''; // z. B. 192.168.1.20:8080
@@ -879,6 +880,7 @@ class StageLink extends ChangeNotifier with MediaLink, VideoLink {
   @visibleForTesting
   bool handle(String addr, List a) {
     if (videoMsg(addr, a) case final r?) return r;
+    if (checkMsg(addr, a) case final r?) return r;
     switch (addr) {
       case '/show/doc':
         doc = jsonDecode(a[0] as String) as Map<String, dynamic>;

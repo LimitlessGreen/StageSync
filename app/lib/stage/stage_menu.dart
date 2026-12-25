@@ -4,10 +4,11 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
 import 'settings_screen.dart';
+import 'soundcheck_screen.dart';
 import 'stage_link.dart';
 import 'video_screen.dart';
 
-enum _Item { shows, video, settings, phone, disconnect }
+enum _Item { shows, video, check, settings, phone, disconnect }
 
 class StageMenu extends StatelessWidget {
   final StageLink l;
@@ -25,6 +26,9 @@ class StageMenu extends StatelessWidget {
           case _Item.video:
             Navigator.of(context)
                 .push(MaterialPageRoute<void>(builder: (_) => VideoScreen(l)));
+          case _Item.check:
+            Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => SoundcheckScreen(l)));
           case _Item.settings:
             Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => SettingsScreen(l)));
@@ -43,6 +47,9 @@ class StageMenu extends StatelessWidget {
         const PopupMenuItem(
             value: _Item.video,
             child: _Entry(Icons.connected_tv, 'Bildausgabe …')),
+        const PopupMenuItem(
+            value: _Item.check,
+            child: _Entry(Icons.record_voice_over, 'Soundcheck …')),
         const PopupMenuItem(
             value: _Item.settings,
             child: _Entry(Icons.settings, 'Einstellungen …')),

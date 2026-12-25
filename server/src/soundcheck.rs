@@ -451,6 +451,10 @@ impl Soundcheck {
         let text = |i: usize| match args.get(i) { Some(Val::S(s)) => s.clone(), _ => String::new() };
         let on = |i: usize| args.get(i).and_then(num).unwrap_or(0.0) > 0.0;
         let id = text(0);
+        // abschalten muss auch in der Vorstellung gehen
+        if self.locked && matches!(what, "set" | "tweak" | "undo" | "key") {
+            return self.log("warn", "Show-Modus: Ändern ist gesperrt. Zum Bearbeiten erst entsperren.".into());
+        }
         match what {
             "set" => {
                 let Ok(v) = serde_json::from_str::<Value>(&id) else { return };

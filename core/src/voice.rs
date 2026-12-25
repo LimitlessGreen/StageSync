@@ -190,7 +190,7 @@ impl Take {
     pub fn analyse(x: &[f32], noise: Option<&Take>) -> Take {
         Take::of(x, Some(noise.map_or(-70.0, |n| (n.floor + 5.0).max(-70.0))))
     }
-    /// Stille auswerten: alles zählt
+    /// Stille auswerten
     pub fn silence(x: &[f32]) -> Take {
         Take::of(x, None)
     }
@@ -232,7 +232,9 @@ impl Take {
         }
         let ks = sorted(frames.iter().map(|f| f.k).collect());
         let gate = least.map_or(f64::NEG_INFINITY, |l| l.max(quant(&ks, 0.95) - 20.0));
-        let act: Vec<usize> = (0..frames.len()).filter(|i| frames[*i].k > gate).collect();
+        // in der Stille zählt der Grund, nicht der Rest vom letzten Wort oder ein Husten
+        let lid = if least.is_some() { f64::INFINITY } else { quant(&ks, 0.3) + 5.0 };
+        let act: Vec<usize> = (0..frames.len()).filter(|i| frames[*i].k > gate && frames[*i].k <= lid).collect();
         let mean = |f: &dyn Fn(&Frame) -> f64| act.iter().map(|i| f(&frames[*i])).sum::<f64>() / act.len().max(1) as f64;
         // über 100 ms geglättet: so hört auch ein Kompressor hin
         let smooth = sorted(act.iter().map(|i| {
@@ -259,7 +261,7 @@ impl Take {
             lo: quant(&smooth, 0.1).max(-120.0),
             hi: quant(&smooth, 0.95).max(-120.0),
             rms,
-            floor: quant(&ks, if least.is_some() { 0.05 } else { 0.5 }).max(-120.0),
+            floor: quant(&ks, if least.is_some() { 0.05 } else { 0.3 }).max(-120.0),
             bands: (0..BANDS).map(|b| db(mean(&|f| f.bands[b])).max(-140.0)).collect(),
             f0: if pitch.len() > 8 { quant(&pitch, 0.5) } else { 0.0 },
             f0_lo: if pitch.len() > 8 { quant(&pitch, 0.1) } else { 0.0 },
@@ -706,6 +708,15 @@ mod tests {
         assert!((t.bands[13] + 23.0).abs() < 0.3, "{:?}", t.bands);
         assert!(t.bands[10] < -60.0);
         assert!((t.shift(6.0).loud - t.loud - 6.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stille_trotz_husten() {
+        let mut x = noise(0.001, 4.0);
+        let calm = Take::silence(&x);
+        noise(0.2, 0.9).iter().enumerate().for_each(|(i, v)| x[i] += v);
+        let t = Take::silence(&x);
+        assert!((t.loud - calm.loud).abs() < 1.0 && (t.floor - calm.floor).abs() < 1.0, "{} {}", t.loud, calm.loud);
     }
 
     #[test]
