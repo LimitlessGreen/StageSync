@@ -21,6 +21,7 @@ use crate::graph::{ag_keys, Graph, V};
 use crate::props::{Act, BigBen, Loco, Mode, ANLAESSE};
 use crate::osc::{self, Arg};
 use crate::show::Val;
+use crate::voice::Strip;
 use crate::Event;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -449,6 +450,8 @@ pub struct Stage {
     sub_bus: i32,
     atmos_bus: i32,
     objects: Vec<Obj>,
+    /// Kanalzug je Mikroport (Nummer), auch wenn der Mikroport gerade nicht an ist
+    strips: HashMap<String, Strip>,
     lib: HashMap<String, LibEntry>,
     loads: Vec<Load>,
     scenes: HashMap<String, String>,
@@ -534,6 +537,7 @@ impl Stage {
             atmos_bus: cfg.first_private + 2,
             next_bus: cfg.first_private + 2 + n as i32,
             free_bus: Vec::new(),
+            strips: HashMap::new(),
             objects: Vec::new(),
             lib: HashMap::new(),
             loads: Vec::new(),
@@ -1216,6 +1220,9 @@ impl Stage {
             self.s_new(t, "src_in", node, 0, G_SRC, &[("out", bus as f64), ("ch", c), ("st", st)]);
         } else if src == "src_mic" {
             self.s_new(t, "src_mic", node, 0, G_SRC, &[("out", bus as f64), ("ch", ch.unwrap_or(0.0))]);
+            if let Some(n) = id.strip_prefix("mic").filter(|n| self.strips.contains_key(*n)) {
+                self.set_strip(n, node, t);
+            }
         } else {
             self.s_new(t, src, node, 0, G_SRC, &[("out", bus as f64), ("density", density)]);
         }
@@ -1226,6 +1233,12 @@ impl Stage {
         self.update_obj(i, t);
         self.ag_refresh();
         Some(i)
+    }
+
+    fn set_strip(&mut self, n: &str, node: i32, t: f64) {
+        let Some((ctl, pk)) = self.strips.get(n).map(|s| (s.controls(), s.peaks())) else { return };
+        self.set(t, node, &ctl);
+        self.setn(t, node, "pk", &pk);
     }
 
     fn remove_obj(&mut self, id: &str, fade: f64, t: f64) {
@@ -2905,6 +2918,15 @@ impl Stage {
                 let ch = num(0).unwrap_or(0.0).max(0.0);
                 self.add_obj(&format!("mic{n}"), "src_mic", P::new(0.0, -3.0), 0.0, 0.5, 0.0, Some(ch), 0.5,
                              Kind::Mic, now);
+            }
+            // /mic/<n>/strip <JSON>: Kanalzug aus dem Soundcheck (voice.rs), gilt auch für später eingeschaltete Mikroports
+            ["mic", n, "strip"] => {
+                let Ok(v) = serde_json::from_str::<Value>(&text(0)) else { return self.warn("Kanalzug nicht lesbar".into()) };
+                self.strips.insert(n.to_string(), Strip::from_json(&v));
+                if let Some(i) = self.idx(&format!("mic{n}")).filter(|i| self.objects[*i].src_def == "src_mic") {
+                    let node = self.objects[i].src;
+                    self.set_strip(n, node, now);
+                }
             }
             ["mic", n, cmd] => self.obj_cmd(&format!("mic{n}"), cmd, &nums, now),
             ["add"] => {

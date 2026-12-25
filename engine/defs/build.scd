@@ -231,7 +231,23 @@ def.(\src_bell, { |out, t_trig = 0, freq = 620|
 	Out.ar(out, sig * 0.15);
 });
 
-def.(\src_mic, { |out, ch = 0| Out.ar(out, SoundIn.ar(ch)) });
+// Mikroport mit Kanalzug: Werte und Vorbild in core/src/voice.rs (Strip::run rechnet dasselbe). on = 0 → unverändert.
+def.(\src_mic, { |out, ch = 0, on = 0, trim = 0, lc = 20, lsF = 200, lsG = 0, hsF = 8000, hsG = 0,
+	dsF = 6500, dsT = 0, dsR = 0, gT = -90, gR = 0, cT = 0, cR = 1, mk = 0|
+	var pk = NamedControl.kr(\pk, [300, 0, 1, 1000, 0, 1, 3000, 0, 1, 5000, 0, 1], 0.05);
+	var dry = SoundIn.ar(ch), sig, over;
+	var level = { |x, up, dn| A2K.kr(LagUD.ar(x.squared, up, dn)).max(1e-12).log10 * 10 };
+	sig = dry * trim.lag(0.05).dbamp;
+	sig = BHiPass.ar(BHiPass.ar(sig, lc.lag(0.05), 1.848), lc.lag(0.05), 0.765);
+	sig = sig * (level.(sig, 0.01, 0.4) - gT).clip(gR.neg, 0).dbamp;
+	sig = BLowShelf.ar(sig, lsF.lag(0.05), 1, lsG.lag(0.05));
+	pk.clump(3).do { |p| sig = BPeakEQ.ar(sig, p[0], p[2].reciprocal, p[1]) };
+	sig = BHiShelf.ar(sig, hsF.lag(0.05), 1, hsG.lag(0.05));
+	over = (level.(BHiPass.ar(sig, dsF * 0.8, 1.41421356), 0.003, 0.05) - dsT).clip(0, dsR);
+	sig = BHiShelf.ar(sig, dsF, 1, over.neg);
+	sig = sig * ((level.(sig, 0.02, 0.25) - cT).max(0) * (cR.max(1).reciprocal - 1)).dbamp * mk.lag(0.05).dbamp;
+	Out.ar(out, LinXFade2.ar(dry, sig, (on.lag(0.05) * 2) - 1));
+});
 def.(\src_in, { |out, ch = 0, st = 0| Out.ar(out, [SoundIn.ar(ch), SoundIn.ar(ch + 1) * st]) });
 
 
@@ -441,6 +457,10 @@ vdef.(\fxRoomVst, { |in, out, bypass = 0, mix = 1, gate = 1|
 // ---------------------------------------------------------------- Mitschnitt (aus show.scd; nur nativ, schreibt auf die Platte)
 vdef.(\recSpk, { |in, buf| DiskOut.ar(buf, In.ar(in, nSpk)) });
 vdef.(\recBin, { |in, buf| DiskOut.ar(buf, In.ar(in, 2)) });
+
+// ---------------------------------------------------------------- Soundcheck (server/src/soundcheck.rs): Pegel aller Eingänge, Aufnahme eines Mikroports
+vdef.(\micMeter, { SendPeakRMS.kr(SoundIn.ar((0..11)), 20, 3, '/inmeters') });
+vdef.(\recMic, { |ch, buf| DiskOut.ar(buf, SoundIn.ar(ch)) });
 
 (defs ++ vdefs).do { |d| d.writeDefFile(outDir) };
 // vstIndex: Stelle der VSTPlugin-UGen in der Definition (für /u_cmd)
