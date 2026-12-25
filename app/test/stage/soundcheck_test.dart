@@ -85,6 +85,13 @@ void main() {
       find.text('http://192.168.1.5:8080/soundcheck?k=abc123'),
       findsOneWidget,
     );
+    l.addrs = ['192.168.1.5', '10.0.0.5'];
+    l.setCheck((_) {});
+    await settle(t);
+    await t.tap(find.text('10.0.0.5'));
+    await settle(t);
+    expect(
+        find.text('http://10.0.0.5:8080/soundcheck?k=abc123'), findsOneWidget);
     await t.tap(find.byKey(const Key('checkOpen')));
     expect(l.sent.last, '/soundcheck/open [0]');
     await t.tap(find.byKey(const Key('checkAdd')));

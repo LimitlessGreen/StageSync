@@ -59,7 +59,10 @@ impl Web {
     pub fn view(&self, key: &str, who: &str) -> Option<Value> {
         let mut v = {
             let s = self.state.lock().unwrap();
-            if s.0.is_empty() || s.0 != key {
+            if s.0.is_empty() {
+                return Some(json!({"open": false, "people": [], "run": null})); // Server startet noch
+            }
+            if s.0 != key {
                 return None;
             }
             s.1.clone()
@@ -209,6 +212,8 @@ fn wing_strip(n: i64, s: &Strip) -> Vec<Ask> {
     set("dyn/thr", f((s.comp.0 + rest).clamp(-60.0, 0.0)));
     set("dyn/ratio", t(r));
     set("dyn/det", t("RMS"));
+    set("dyn/mix", f(100.0));
+    set("dyn/auto", on(false));
     set("dyn/att", f(15.0));
     set("dyn/hld", f(10.0));
     set("dyn/rel", f(200.0));
@@ -345,8 +350,8 @@ pub struct Soundcheck {
     /// Aufnahmen löschen, sobald scsynth sie geschlossen hat
     trash: Vec<(f64, PathBuf)>,
     now: f64,
-    /// Aufträge ans Pult, auf deren Ergebnis niemand wartet: (Nummer, wofür)
-    loose: Vec<(u64, String)>,
+    /// Aufträge ans Pult, auf deren Ergebnis niemand wartet: Nummer, Meldung danach, was sonst von Hand zu tun ist
+    loose: Vec<(u64, String, String)>,
     locked: bool,
     standby: bool,
 }
@@ -542,8 +547,14 @@ impl Soundcheck {
 
     fn desk_job(&mut self, a: Vec<Ask>, done: String) {
         if !a.is_empty() && self.conf.wing {
+            let hand: Vec<String> = a.iter().filter_map(|a| match a {
+                Ask::Set(k, v) if k.ends_with("/g") => Some(format!("Vorverstärker {} auf {:.1} dB", &k[7..k.len() - 2], num(v)?)),
+                Ask::Set(k, Val::I(0)) if k.ends_with("/mute") => Some(format!("Kanal {} wieder öffnen", &k[4..k.len() - 5])),
+                _ => None,
+            }).collect();
+            let hand = if hand.is_empty() { String::new() } else { format!(" – bitte am Pult von Hand: {}", hand.join(", ")) };
             let id = self.wing.ask(a);
-            self.loose.push((id, done));
+            self.loose.push((id, done, hand));
         }
     }
 
@@ -588,10 +599,10 @@ impl Soundcheck {
         if !standby {
             self.wing.poll(now);
         }
-        for (id, done) in std::mem::take(&mut self.loose) {
+        for (id, done, hand) in std::mem::take(&mut self.loose) {
             match self.wing.take(id) {
-                None => self.loose.push((id, done)),
-                Some(Err(e)) => self.log("err", format!("Soundcheck: {e}")),
+                None => self.loose.push((id, done, hand)),
+                Some(Err(e)) => self.log("err", format!("Soundcheck: {e}{hand}")),
                 Some(Ok(_)) if !done.is_empty() => self.log("info", done),
                 Some(Ok(_)) => {}
             }

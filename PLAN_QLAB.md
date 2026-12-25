@@ -22,6 +22,8 @@ laufende Prüfung der Cue-Liste · frühere Stände · VST3 statt nur AudioUnits
 | **Q5 Licht** | Art-Net/sACN: Patch, Geräte-Definitionen, Gruppen, Licht-Cues mit Blenden, Dashboard, Parken | offen |
 | **Q6 Rest** | MIDI-Datei, Timecode senden (MTC/LTC) und LTC lesen, Skript-Cue, Netzwerk-Blenden und Gerätevorlagen, Probehören auf anderem Ausgang, Rechte je Bedienplatz, Show als ein Paket, QLab-Import | offen |
 
+Dazu, was QLab nicht hat: Soundcheck, den die Darsteller selbst machen (`SOUNDCHECK.md`).
+
 Reihenfolge-Begründung: Q1–Q3 decken das ab, wofür QLab im Theater am häufigsten läuft (Ton). Video und Licht sind eigene
 Prozesse und hängen an derselben Cue-Maschine – die muss vorher stehen.
 

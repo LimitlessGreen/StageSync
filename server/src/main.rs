@@ -20,7 +20,7 @@
 //!   /quit                beenden
 //! Daten des Wirts unter `<data>` (Vorgabe `<root>/kerndata`): state/autosave.json, state/fx/, state/plugins.ini,
 //! state/session.json (offene Show, Zeiger, Sperre), seq/<name>.json, shows/<name>.json (frühere Stände in
-//! shows/.verlauf/), media/ (Audio-Dateien der Cues, siehe `media.rs`), logs/<Tag>.log, rec/. Endet scsynth, startet der Wirt es neu und spielt die Sicherung ein.
+//! shows/.verlauf/), soundcheck.json (siehe `soundcheck.rs`), media/ (Audio-Dateien der Cues, siehe `media.rs`), logs/<Tag>.log, rec/. Endet scsynth, startet der Wirt es neu und spielt die Sicherung ein.
 //! Beim Start öffnet er die Show, die zuletzt offen war.
 
 mod find;
@@ -1232,6 +1232,9 @@ impl Host {
         }
         all.extend(self.video.check(&self.desk.runner.doc["cues"]));
         all.extend(self.check.check(self.now()));
+        if !self.defs.contains("\"recMic\"") {
+            all.push(json!({"id": "", "level": "warn", "text": "Klangdefinitionen sind veraltet: Soundcheck geht erst nach engine/defs/build.scd"}));
+        }
         self.publish("/show/check", msg("/show/check", vec![json!(Value::Array(all).to_string())]));
     }
 

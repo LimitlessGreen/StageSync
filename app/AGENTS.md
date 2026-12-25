@@ -32,6 +32,7 @@ Gesamtplan und Stand: `../PLAN_FUSION.md`. Der alte Go-Server liegt nur noch in 
 | `video.dart` | Bild: Stand der Ausgabe (`VideoLink`), Lage und Größe auf der Leinwand, Quellen |
 | `pic_editor.dart`, `pic_picker.dart` | Bild auf der Leinwand ziehen, Film oder Bild wählen |
 | `video_screen.dart`, `warp_editor.dart` | Bildausgabe (Bildrechner, Leinwände, Ausgänge), Ausrichten (Ecken, Gitter, Masken, Überlappung) |
+| `soundcheck.dart`, `soundcheck_screen.dart` | Soundcheck der Darsteller: einrichten, freigeben, Ergebnisse (`../SOUNDCHECK.md`) |
 | `mixer.dart`, `meters.dart` | Kanalzüge, Ausgangspegel |
 | `stage_map.dart`, `scene_panel.dart`, `prop_cards.dart`, `motion.dart` | Bühne, Szene/Raum/Effekte, Big Ben/Lok, Bewegungen |
 | `graph_editor.dart`, `timeline.dart` | Steuergraph und Timeline |

@@ -55,7 +55,7 @@ Rückkanal: /status, Pegel-Meter → Cue-Software
     (z.B. pyroomacoustics / eigene Image-Source + Ray-Tracing in Python), oder vergleichbare reale Räume messen (Sweep)
   - Gleicher Raum für Mikros UND Atmos → Darsteller und Geräusche „stehen im selben Raum“
 - Risiko: Feedback bei Hall auf Mikros über 5 Lautsprecher → Hall eher spät/diffus, Ls/Rs vorsichtig, EQ/Gain-Struktur, Tests im Saal
-- Arbeitsteilung: WING macht Kanalzug (Gain, EQ, Dynamik) der Mikros, Engine macht Raum/Position
+- Arbeitsteilung: WING macht Kanalzug (Gain, EQ, Dynamik) der Mikros, Engine macht Raum/Position (seit 2026-12-25 kann der Kanalzug auch in der Engine liegen: SOUNDCHECK.md)
 
 ## Rahmen: Outdoor Schlosspark 25x45 m (2026-11-07)
 - Tracking: OpenFollow (Ausgabeprotokoll noch klären) · 3–6 Mikroports, selten >10

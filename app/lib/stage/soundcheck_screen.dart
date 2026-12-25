@@ -10,9 +10,18 @@ import 'soundcheck.dart';
 import 'stage_link.dart';
 import 'video_screen.dart' show freeId;
 
-class SoundcheckScreen extends StatelessWidget {
+class SoundcheckScreen extends StatefulWidget {
   final StageLink l;
   const SoundcheckScreen(this.l, {super.key});
+  @override
+  State<SoundcheckScreen> createState() => _SoundcheckScreenState();
+}
+
+class _SoundcheckScreenState extends State<SoundcheckScreen> {
+  StageLink get l => widget.l;
+
+  /// welche Adresse des Servers im Code steht (mehrere Netze)
+  int _net = 0;
 
   bool get _wing => (l.check['desk'] as Map?)?['kind'] == 'wing';
 
@@ -41,6 +50,7 @@ class SoundcheckScreen extends StatelessWidget {
       for (final a in l.addrs)
         'http://$a:${l.httpPort}/soundcheck?k=${l.check['key']}',
     ];
+    final link = links.isEmpty ? '' : links[_net.clamp(0, links.length - 1)];
     return _Box([
       SwitchListTile(
         key: const Key('checkOpen'),
@@ -73,7 +83,7 @@ class SoundcheckScreen extends StatelessWidget {
                 padding: const EdgeInsets.all(8),
                 child: QrImageView(
                   key: const Key('checkQr'),
-                  data: links.first,
+                  data: link,
                   size: 180,
                   gapless: true,
                 ),
@@ -84,7 +94,7 @@ class SoundcheckScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     SelectableText(
-                      links.first,
+                      link,
                       style: const TextStyle(color: ScColors.textSecondary),
                     ),
                     const SizedBox(height: 8),
@@ -94,7 +104,7 @@ class SoundcheckScreen extends StatelessWidget {
                       children: [
                         OutlinedButton(
                           onPressed: () => Clipboard.setData(
-                            ClipboardData(text: links.first),
+                            ClipboardData(text: link),
                           ),
                           child: const Text('Adresse kopieren'),
                         ),
@@ -106,6 +116,16 @@ class SoundcheckScreen extends StatelessWidget {
                         ),
                       ],
                     ),
+                    if (links.length > 1)
+                      Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Wrap(spacing: 6, runSpacing: 6, children: [
+                            for (var k = 0; k < links.length; k++)
+                              ChoiceChip(
+                                  label: Text(l.addrs[k]),
+                                  selected: links[k] == link,
+                                  onSelected: (_) => setState(() => _net = k)),
+                          ])),
                     const StageNote(
                       'Der Code öffnet nur den Soundcheck, nicht die Show. Ein neuer Code macht den alten ungültig.',
                     ),
