@@ -13,6 +13,7 @@ pub mod seq;
 pub mod show;
 pub mod stage;
 pub mod video;
+pub mod voice;
 
 /// scsynth-Befehl mit Zeitpunkt (Sekunden auf der Uhr des Wirts)
 pub struct Event {
