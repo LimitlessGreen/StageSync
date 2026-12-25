@@ -453,7 +453,7 @@ class _ShowRow extends StatelessWidget {
     final len = switch (c['type']) {
       'fade' || 'wait' => '${t(c['time'])} s',
       'scene' => '${t(c['fade'])} s',
-      'audio' => switch (playTime(l, c)) {
+      'audio' || 'video' => switch (playTime(l, c)) {
           null => '',
           < 0 => '∞',
           final x => fmtLen(x)

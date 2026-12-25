@@ -256,11 +256,11 @@ impl MediaFiles {
         let it = self.known(name)?;
         let p = it.pic.as_ref()?;
         let Some(t) = t.filter(|_| !p.still) else {
-            return fs::read(self.dir.join(format!(".fertig/{name}.{}.jpg", it.stamp))).ok();
+            return fs::read(self.dir.join(format!(".fertig/{name}.{}.bild", it.stamp))).ok();
         };
         let t = t.clamp(0.0, (it.seconds - 0.05).max(0.0));
         let mut c = low_prio(tool("ffmpeg"));
-        c.args(["-v", "error", "-nostdin", "-ss", &format!("{t:.3}"), "-i"]).arg(self.dir.join(name)).args(THUMB).arg("-");
+        c.args(["-v", "error", "-nostdin", "-ss", &format!("{t:.3}"), "-i"]).arg(self.dir.join(name)).args(thumb_args(p)).arg("-");
         c.stdin(Stdio::null()).output().ok().map(|o| o.stdout).filter(|d| !d.is_empty())
     }
 
@@ -351,7 +351,7 @@ impl Worker {
             fs::remove_file(self.dir.join(".fertig").join(&f)).ok();
             fs::remove_file(self.dir.join(format!(".fertig/{f}.peaks"))).ok();
             if let Some(base) = f.strip_suffix(".wav") {
-                fs::remove_file(self.dir.join(format!(".fertig/{base}.jpg"))).ok();
+                fs::remove_file(self.dir.join(format!(".fertig/{base}.bild"))).ok();
             }
         }
         self.changed();
@@ -362,8 +362,8 @@ impl Worker {
         let Some(it) = self.items.lock().unwrap().get(name).cloned() else { return };
         let r = probe(&src, name).and_then(|(n, pic, len)| {
             if let Some(p) = &pic {
-                let thumb = format!("{name}.{}.jpg", it.stamp);
-                self.thumb(&src, &thumb, if p.still { 0.0 } else { (len * 0.1).min(3.0) })?;
+                let thumb = format!("{name}.{}.bild", it.stamp);
+                self.thumb(&src, &thumb, p, if p.still { 0.0 } else { (len * 0.1).min(3.0) })?;
                 if n == 0 {
                     return Ok(Item { file: thumb, seconds: if p.still { 0.0 } else { len }, pic, ..it.clone() });
                 }
@@ -408,10 +408,10 @@ impl Worker {
         self.changed();
     }
 
-    fn thumb(&self, src: &Path, file: &str, t: f64) -> Result<(), String> {
+    fn thumb(&self, src: &Path, file: &str, p: &Pic, t: f64) -> Result<(), String> {
         let to = self.dir.join(".fertig").join(file);
         let mut c = low_prio(tool("ffmpeg"));
-        c.args(["-v", "error", "-nostdin", "-y", "-ss", &format!("{t:.3}"), "-i"]).arg(src).args(THUMB).arg(&to);
+        c.args(["-v", "error", "-nostdin", "-y", "-ss", &format!("{t:.3}"), "-i"]).arg(src).args(thumb_args(p)).arg(&to);
         let out = c.stdin(Stdio::null()).output().map_err(|_| "ffmpeg ist nicht installiert".to_string())?;
         if fs::metadata(&to).map_or(0, |m| m.len()) == 0 {
             fs::remove_file(&to).ok();
@@ -500,9 +500,15 @@ fn wav_data(f: &mut impl Read) -> Option<usize> {
     }
 }
 
-/// ffmpeg-Angaben für ein Vorschaubild
-const THUMB: [&str; 11] = ["-an", "-frames:v", "1", "-vf", "scale=w=480:h=480:force_original_aspect_ratio=decrease,format=yuvj420p", "-c:v",
-                           "mjpeg", "-q:v", "4", "-f", "image2pipe"];
+/// ffmpeg-Angaben für ein Vorschaubild; mit Durchsicht als PNG, damit freigestellte Bilder es bleiben
+fn thumb_args(p: &Pic) -> [&'static str; 11] {
+    let (vf, codec) = if p.alpha {
+        ("scale=w=480:h=480:force_original_aspect_ratio=decrease,format=rgba", "png")
+    } else {
+        ("scale=w=480:h=480:force_original_aspect_ratio=decrease,format=yuvj420p", "mjpeg")
+    };
+    ["-an", "-frames:v", "1", "-vf", vf, "-c:v", codec, "-q:v", "4", "-f", "image2pipe"]
+}
 
 /// (Kanäle der ersten Tonspur, Bild, Länge in s)
 fn probe(p: &Path, name: &str) -> Result<(usize, Option<Pic>, f64), String> {
@@ -668,7 +674,8 @@ mod tests {
         assert!(!it["kaputt.jpg"].err.is_empty());
         let f = m.files();
         for (n, t) in [("film.mp4", None), ("film.mp4", Some(1.5)), ("bild.png", Some(1.0)), ("stumm.mov", None)] {
-            assert!(f.thumb(n, t).unwrap().starts_with(&[0xFF, 0xD8]), "{n} {t:?}");
+            let head: &[u8] = if n == "bild.png" { b"\x89PNG" } else { &[0xFF, 0xD8] };
+            assert!(f.thumb(n, t).unwrap().starts_with(head), "{n} {t:?}");
         }
         assert_eq!(Media::open(&data).items().values().filter(|i| !i.file.is_empty()).count(), 3, "sofort wieder da");
         fs::remove_dir_all(&data).ok();

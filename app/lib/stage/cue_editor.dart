@@ -23,6 +23,7 @@ import 'wave_editor.dart';
 const _typeTips = [
   {
     'audio': 'Audio-Datei oder Klang aus der Bibliothek',
+    'video': 'Film, Standbild, Text, Kamera oder Farbe',
     'scene': 'Soundscape-Szene laden',
     'fade': 'Pegel eines Cues, einer Gruppe oder des Masters fahren',
   },
@@ -468,7 +469,7 @@ class _CuePaneState extends State<CuePane> {
     l.addCue(cue, after: _after);
   }
 
-  /// Dateien hochladen und je Datei einen Audio-Cue anlegen
+  /// Dateien hochladen und je Datei einen Cue anlegen
   Future<void> _addFiles(List<XFile> files) async {
     if (files.isEmpty || _locked) return;
     final cart = l.cart, after = _after;
@@ -723,7 +724,7 @@ class _CuePaneState extends State<CuePane> {
             const PopupMenuDivider(),
             if (tight)
               item('Wiederherstellen', _redo, on: !_locked && l.redo > 0),
-            item('Audio-Dateien …', () => showMedia(context, l),
+            item('Dateien …', () => showMedia(context, l),
                 key: const Key('media')),
           ],
         ),
@@ -812,7 +813,8 @@ class _CuePaneState extends State<CuePane> {
       _wavePanel = _wide &&
           box.maxHeight >= 460 &&
           one != null &&
-          '${one['src'] ?? ''}'.startsWith('file:');
+          '${one['src'] ?? ''}'.startsWith('file:') &&
+          l.mediaOf('${one['src']}')?.still != true;
       final width = _wide ? box.maxWidth - 380 : box.maxWidth;
       final list = Column(children: [
         ListBar(l, edit: true),
@@ -846,7 +848,7 @@ class _CuePaneState extends State<CuePane> {
                         borderRadius: BorderRadius.circular(8),
                         border:
                             Border.all(color: ScColors.textPrimary, width: 2)),
-                    child: const Text('Loslassen: je Datei ein Audio-Cue',
+                    child: const Text('Loslassen: je Datei ein Cue',
                         style: TextStyle(fontSize: 18)),
                   ),
                 ),

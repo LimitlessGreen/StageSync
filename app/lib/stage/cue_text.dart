@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'media.dart';
 import 'stage_link.dart';
+import 'video.dart';
 
 class CueType {
   final String name;
@@ -23,6 +24,7 @@ class CueIcon extends StatelessWidget {
 
 const cueTypes = <String, CueType>{
   'audio': CueType('Audio', Icons.music_note, Color(0xFF4F8FD8)),
+  'video': CueType('Bild', Icons.movie_outlined, Color(0xFFE8A37A)),
   'scene': CueType('Szene', Icons.blur_on, Color(0xFF3FB0A0)),
   'fade': CueType('Fade', Icons.trending_down, Color(0xFFB98CF0)),
   'stop': CueType('Stopp', Icons.stop, Color(0xFFE2574C)),
@@ -148,10 +150,10 @@ List<(double, double)> envOf(Map<String, dynamic> c) => [
         if (x is List && x.length >= 2) (num0(x[0]), num0(x[1]))
     ];
 
-/// Spieldauer eines Audio-Cues in Sekunden; null = unbekannt, −1 = endlos
+/// Spieldauer eines Cues mit Datei in Sekunden; null = unbekannt, −1 = endlos
 double? playTime(StageLink l, Map<String, dynamic> c) {
   final f = l.mediaOf(_s(c['src']));
-  if (f == null || f.sec <= 0) return null;
+  if (f == null || f.sec <= 0 || f.still) return null;
   var sum = 0.0;
   for (final (a, b, n) in segments(c, f.sec)) {
     if (n < 0) return -1;
@@ -163,11 +165,20 @@ double? playTime(StageLink l, Map<String, dynamic> c) {
   return sum * loops / (rate <= 0 ? 1 : rate);
 }
 
+String _picAlt(Map<String, dynamic> c) => switch (picKind(c['src'])) {
+      'file' => mediaTitle(_s(c['src'])),
+      'text' => _s(c['text']).trim().replaceAll(RegExp(r'\s+'), ' '),
+      'cam' => 'Kamera',
+      'url' => 'Netzstrom',
+      _ => 'Farbfläche'
+    };
+
 String cueName(Map<String, dynamic> c) {
   final n = _s(c['name']);
   if (n.isNotEmpty) return n;
   final alt = switch (c['type']) {
     'audio' => _src(_s(c['src'])),
+    'video' => _picAlt(c),
     'scene' => _s(c['scene']),
     'seq' => _s(c['seq']),
     'ma3' => _s(c['cmd']),
@@ -210,6 +221,20 @@ String cueInfo(StageLink l, Map<String, dynamic> c) {
         if (len != null) len < 0 ? 'endlos' : fmtLen(len),
         db(c['gain']),
       ].join(' · ');
+    case 'video':
+      final m = l.mediaOf(_s(c['src']));
+      final len = isMovie(m) ? playTime(l, c) : null;
+      final dur = num0(c['dur']);
+      return [
+        picName(l, c),
+        if (len != null)
+          len < 0 ? 'endlos' : fmtLen(len)
+        else if (!isMovie(m) && dur > 0)
+          secs(dur),
+        if (l.stages.length > 1) l.stageOf(c).name,
+        if (num0(c['layer']) != 0) 'Ebene ${num0(c['layer']).toInt()}',
+        if (c['hold'] == true) 'bleibt stehen',
+      ].join(' · ');
     case 'scene':
       return _s(c['scene']).isEmpty
           ? 'keine Szene gewählt'
@@ -219,6 +244,19 @@ String cueInfo(StageLink l, Map<String, dynamic> c) {
       final to = c['rel'] == true
           ? 'um ${n(c['gain']) > 0 ? '+' : ''}${db(c['gain'])}'
           : '→ ${db(c['gain'])}';
+      final p = [
+        for (final e in ((c['pic'] as Map?) ?? const {}).entries)
+          if (picKeys['${e.key}'] case (final n, _, final k, final u))
+            '$n ${numText(num0(e.value) * k)} $u'
+      ];
+      if (p.isNotEmpty || c['only'] == 'pic') {
+        final what = [
+          o.isNotEmpty ? o : ref(c['target']),
+          ...p,
+          if (c['only'] != 'pic') db(c['gain']),
+        ].join(' · ');
+        return '$what in ${secs(c['time'])}${c['stop'] == true ? ', dann Stopp' : ''}';
+      }
       return '${o.isNotEmpty ? o : ref(c['target'])} $to in ${secs(c['time'])}${c['stop'] == true ? ', dann Stopp' : ''}';
     case 'stop':
       return _s(c['target']).isNotEmpty

@@ -858,6 +858,12 @@ impl Host {
         r
     }
 
+    fn set_test(&mut self, t: Option<(u64, String)>) {
+        self.to_players("/video/test", vec![json!(t.is_some()), json!(t.as_ref().map(|t| t.1.as_str()).unwrap_or(""))]);
+        self.video.test = t;
+        self.t_check = 0.0;
+    }
+
     /// Aufbau der Bildausgabe geändert: sichern und allen sagen
     fn set_rig(&mut self, rig: Value) {
         self.video.rig = rig;
@@ -893,6 +899,7 @@ impl Host {
             }
             self.publish("/video/rig", msg("/video/rig", vec![json!(self.video.rig.to_string())]));
             self.publish("/video/players", msg("/video/players", vec![json!(self.video.players_json().to_string())]));
+            self.publish("/video/fonts", msg("/video/fonts", vec![json!(self.video.fonts_json().to_string())]));
         }
     }
 
@@ -1041,6 +1048,7 @@ impl Host {
                     self.net.send_to(id, msg("/video/rig", vec![json!(self.video_rig().to_string())]));
                     self.net.send_to(id, msg("/video/media", vec![json!(self.video_media())]));
                     self.video.last.clear();
+                    self.set_test(self.video.test.clone());
                 }
                 self.t_video = 0.0;
                 self.t_check = 0.0;
@@ -1064,7 +1072,7 @@ impl Host {
             "/video/test" => {
                 let on = matches!(args.first(), Some(Val::I(n)) if *n != 0);
                 let st = if let Some(Val::S(s)) = args.get(1) { s.clone() } else { String::new() };
-                self.to_players("/video/test", vec![json!(on), json!(st)]);
+                self.set_test(on.then_some((id, st)));
                 return;
             }
             "/video/set" => {
@@ -1473,8 +1481,12 @@ impl Host {
                 In::Msg(id, addr, args) => self.net_msg(id, addr, args, now),
                 In::Bye(id) => {
                     if let Some(p) = self.video.players.remove(&id) {
-                        self.show_log("err", &format!("Bildrechner „{}“ getrennt – er zeigt sein letztes Bild weiter", p["name"].as_str().unwrap_or("?")));
+                        self.show_log("err", &format!("Bildrechner „{}“ getrennt", p["name"].as_str().unwrap_or("?")));
                         self.t_check = 0.0;
+                    }
+                    // der Bedienplatz ist weg: sein Testbild soll nicht über der Show stehen bleiben
+                    if self.video.test.as_ref().is_some_and(|t| t.0 == id) {
+                        self.set_test(None);
                     }
                     if self.mirrors.remove(&id).is_some() {
                         self.show_log("warn", "Backup-Rechner getrennt");

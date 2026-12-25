@@ -149,6 +149,15 @@ impl Runner {
         l.cue = c;
     }
 
+    /// Einen Wert des laufenden Bildes sofort setzen; gilt, bis der Cue neu startet oder in der Liste geändert wird
+    pub(super) fn pic_now(&mut self, id: &str, k: &str, v: f64, now: f64) {
+        let Some(k) = PIC.iter().map(|p| p.0).find(|p| *p == k).filter(|_| v.is_finite()) else { return };
+        for l in self.layers.iter_mut().filter(|l| l.kill.is_none() && s(&l.cue, "id") == id) {
+            l.anims.retain(|a| a.0 != k);
+            l.anims.push((k, Anim { from: v, to: v, t0: now, sec: 0.0, curve: String::new() }));
+        }
+    }
+
     /// Bilder, die gerade stehen, mit ihren geblendeten Werten – für die Sicherung
     pub fn pics_saved(&self, now: f64) -> Value {
         self.layers

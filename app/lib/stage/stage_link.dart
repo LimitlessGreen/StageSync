@@ -12,6 +12,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'catalog.dart';
 import 'media.dart';
+import 'video.dart';
 import 'motion.dart';
 
 /// Ein Klangobjekt aus `/state/objs` (17 Felder je Objekt).
@@ -127,7 +128,7 @@ class ShowVersion {
 
 enum LinkStatus { idle, connecting, connected, lost }
 
-class StageLink extends ChangeNotifier with MediaLink {
+class StageLink extends ChangeNotifier with MediaLink, VideoLink {
   // ---------------------------------------------------------------- Verbindung
   @override
   String host = ''; // z. B. 192.168.1.20:8080
@@ -639,7 +640,7 @@ class StageLink extends ChangeNotifier with MediaLink {
         return n > m ? n : m;
       });
 
-  /// Je Audio-Datei einen Cue anlegen, hinter [after] bzw. im Cart ab Platz [cell]
+  /// Je Datei einen Cue anlegen (Ton oder Bild), hinter [after] bzw. im Cart ab Platz [cell]
   void addFileCues(List<String> srcs,
       {String after = '', String? cart, List<int> cells = const []}) {
     if (srcs.isEmpty) return;
@@ -653,7 +654,7 @@ class StageLink extends ChangeNotifier with MediaLink {
         for (final (i, s) in srcs.indexed)
           {
             'id': 'neu$i',
-            'type': 'audio',
+            'type': hasPicture(s) ? 'video' : 'audio',
             'src': s,
             'route': 'direct',
             'name': mediaTitle(s),
@@ -838,6 +839,7 @@ class StageLink extends ChangeNotifier with MediaLink {
   }
 
   /// Befehl an den Server
+  @override
   void send(String addr, [List<Object?> args = const []]) {
     final ch = _ch;
     if (ch == null || !connected) return;
@@ -876,6 +878,7 @@ class StageLink extends ChangeNotifier with MediaLink {
   /// Eine Meldung einarbeiten; true, wenn sich die Anzeige ändert. Öffentlich für Tests.
   @visibleForTesting
   bool handle(String addr, List a) {
+    if (videoMsg(addr, a) case final r?) return r;
     switch (addr) {
       case '/show/doc':
         doc = jsonDecode(a[0] as String) as Map<String, dynamic>;

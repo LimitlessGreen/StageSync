@@ -87,10 +87,22 @@ const clipParts = <String, (String, Map<String, Object>)>{
       'release': false
     }
   ),
+  'pic': (
+    'Lage und Aussehen des Bildes',
+    {
+      'stage': '',
+      'layer': 0,
+      'fit': '',
+      'pic': <String, Object>{},
+      'crop': <Object>[],
+      'blend': '',
+      'style': <String, Object>{}
+    }
+  ),
   'mark': ('Farbe und Merker', {'color': '', 'color2': '', 'flag': false}),
 };
 
-/// Nur Audio-Cues haben Pegel, Zeiten und Kurve. „rate“ heißt beim Fade etwas anderes.
+/// Nur Cues mit Ton haben Pegel, Zeiten und Kurve. „rate“ heißt beim Fade etwas anderes.
 const _audioParts = {'level', 'time', 'env'};
 
 Map<String, Object?> partPatch(Map<String, dynamic> from, Set<String> parts) =>
@@ -102,11 +114,14 @@ Map<String, Object?> partPatch(Map<String, dynamic> from, Set<String> parts) =>
 /// Fragt, welche Eigenschaften des kopierten Cues auf [ids] übergehen sollen
 Future<void> askPasteParts(BuildContext context, StageLink l,
     Map<String, dynamic> from, List<String> ids) async {
-  final audio =
-      from['type'] == 'audio' && ids.every((i) => l.cue(i)?['type'] == 'audio');
+  bool file(Map<String, dynamic>? c) =>
+      c?['type'] == 'audio' || c?['type'] == 'video';
+  final audio = file(from) && ids.every((i) => file(l.cue(i)));
+  final pic =
+      from['type'] == 'video' && ids.every((i) => l.cue(i)?['type'] == 'video');
   final parts = [
     for (final k in clipParts.keys)
-      if (audio || !_audioParts.contains(k)) k
+      if ((audio || !_audioParts.contains(k)) && (pic || k != 'pic')) k
   ];
   final on = <String>{if (audio) 'level' else 'flow'};
   final ok = await showDialog<bool>(

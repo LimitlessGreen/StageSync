@@ -1,4 +1,4 @@
-// Audio-Dateien der Show: Liste vom Server (`/show/media`), Hochladen, Löschen, Wellenform.
+// Medien der Show (Ton, Filme, Bilder): Liste vom Server (`/show/media`), Hochladen, Löschen, Wellenform.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -10,10 +10,31 @@ import 'package:http/http.dart' as http;
 /// Dateiarten, die der Server annimmt (server/src/media.rs)
 const mediaTypes = [
   'wav', 'aif', 'aiff', 'flac', 'mp3', 'm4a', 'aac', 'ogg', 'opus', //
-  'oga', 'wma', 'caf', 'w64', 'mp4', 'mov', 'mkv', 'webm'
+  'oga', 'wma', 'caf', 'w64', ...movieTypes, ...stillTypes
+];
+const movieTypes = [
+  'mp4', 'mov', 'mkv', 'webm', 'm4v', 'avi', 'mpg', 'mpeg', 'ts', 'mts', //
+  'm2ts', 'mxf', 'ogv', 'wmv', 'gif'
+];
+const stillTypes = [
+  'png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff', 'tga' //
 ];
 
-/// Eine Audio-Datei auf dem Server
+/// Wird aus der Datei ein Bild-Cue (Film oder Standbild)?
+bool hasPicture(String name) {
+  final e = name.split('.').last.toLowerCase();
+  return movieTypes.contains(e) || stillTypes.contains(e);
+}
+
+/// Bild einer Datei: Größe in Bildpunkten, Bilder je Sekunde, Standbild?
+class MediaPic {
+  final double w, h, fps;
+  final bool still, alpha;
+  const MediaPic(this.w, this.h,
+      {this.fps = 25, this.still = false, this.alpha = false});
+}
+
+/// Eine Mediendatei auf dem Server
 class MediaFile {
   final String name, state, err, stamp;
   final double sec;
@@ -21,13 +42,17 @@ class MediaFile {
 
   /// Lautheit nach EBU R128; null = nicht gemessen (zu kurz oder still)
   final double? lufs;
+
+  /// null = nur Ton
+  final MediaPic? pic;
   const MediaFile(this.name,
       {this.state = 'ok',
       this.err = '',
       this.stamp = '',
       this.sec = 0,
       this.ch = 2,
-      this.lufs});
+      this.lufs,
+      this.pic});
 
   factory MediaFile.of(Map m) => MediaFile('${m['name']}',
       state: '${m['state'] ?? 'ok'}',
@@ -35,10 +60,20 @@ class MediaFile {
       stamp: '${m['stamp'] ?? ''}',
       sec: (m['sec'] as num?)?.toDouble() ?? 0,
       ch: (m['ch'] as num?)?.toInt() ?? 1,
-      lufs: (m['lufs'] as num?)?.toDouble());
+      lufs: (m['lufs'] as num?)?.toDouble(),
+      pic: switch (m['pic']) {
+        Map p => MediaPic(
+            (p['w'] as num).toDouble(), (p['h'] as num).toDouble(),
+            fps: (p['fps'] as num?)?.toDouble() ?? 25,
+            still: p['still'] == true,
+            alpha: p['alpha'] == true),
+        _ => null
+      });
 
-  /// Kennung im Audio-Cue
+  /// Kennung im Cue
   String get src => 'file:$name';
+  bool get still => pic?.still == true;
+  bool get sound => ch > 0;
   bool get failed => state == 'err';
 
   /// noch nicht spielbereit?
@@ -97,6 +132,14 @@ mixin MediaLink on ChangeNotifier {
       Uri.parse('http://$host$path')
           .replace(queryParameters: {...q, if (pin.isNotEmpty) 'pin': pin});
 
+  /// kleines Bild einer Datei, bei Filmen von der Stelle [t] (s)
+  Uri thumbUri(MediaFile f, [double? t]) => _uri('/media/thumb',
+      {'name': f.name, 'v': f.stamp, if (t != null) 't': t.toStringAsFixed(1)});
+
+  /// Kontrollbild eines Ausgangs; [n] zählt weiter, damit jedes Mal ein neues kommt
+  Uri previewUri(String id, int n) =>
+      _uri('/video/preview', {'id': id, 'n': '$n'});
+
   static String _why(int code, List<int> body) {
     try {
       return '${(jsonDecode(utf8.decode(body)) as Map)['error']}';
@@ -110,7 +153,7 @@ mixin MediaLink on ChangeNotifier {
   Future<String> uploadMedia(XFile f, {String? replace}) async {
     final ext = f.name.split('.').last.toLowerCase();
     if (!mediaTypes.contains(ext)) {
-      throw '„${f.name}“ ist keine Tondatei, die StageSync lesen kann.';
+      throw '„${f.name}“ ist keine Datei, die StageSync lesen kann.';
     }
     uploads[f.name] = 0;
     notifyListeners();
@@ -217,11 +260,15 @@ mixin MediaLink on ChangeNotifier {
 /// Dateien vom Gerät wählen; null, wenn abgebrochen
 Future<List<XFile>?> pickMedia() async {
   final f = await openFiles(acceptedTypeGroups: const [
-    XTypeGroup(
-        label: 'Tondateien',
-        extensions: mediaTypes,
-        mimeTypes: ['audio/*', 'video/*'],
-        uniformTypeIdentifiers: ['public.audio', 'public.movie'])
+    XTypeGroup(label: 'Ton, Filme, Bilder', extensions: mediaTypes, mimeTypes: [
+      'audio/*',
+      'video/*',
+      'image/*'
+    ], uniformTypeIdentifiers: [
+      'public.audio',
+      'public.movie',
+      'public.image'
+    ])
   ]);
   return f.isEmpty ? null : f;
 }

@@ -22,12 +22,15 @@ class StageHead extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: 12, bottom: 4),
         child: Row(children: [
-          Text(text.toUpperCase(), style: _style),
-          const Spacer(),
-          if (action != null)
+          if (action == null)
+            Expanded(child: Text(text.toUpperCase(), style: _style))
+          else ...[
+            Text(text.toUpperCase(), style: _style),
+            const Spacer(),
             Flexible(
                 flex: 1000,
                 child: Align(alignment: Alignment.centerRight, child: action!)),
+          ],
         ]),
       );
 }
@@ -424,4 +427,65 @@ class _DbBarState extends State<DbBar> {
       ),
     );
   }
+}
+
+/// Farbe als #rrggbb mit Feldern zum Antippen; leer = [none], wenn erlaubt
+class ColorField extends StatelessWidget {
+  final String value;
+  final String? none;
+  final ValueChanged<String> onCommit;
+  const ColorField(
+      {super.key, required this.value, required this.onCommit, this.none});
+
+  static const presets = [
+    '#ffffff', '#000000', '#ff3b30', '#ff9500', //
+    '#ffe08a', '#34c759', '#0a84ff', '#8e44ad'
+  ];
+
+  static Color? _parse(String v) {
+    final n = v.length >= 7 ? int.tryParse(v.substring(1, 7), radix: 16) : null;
+    return n == null ? null : Color(0xFF000000 | n);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            StageField(
+                value: value,
+                hint: none ?? '#rrggbb',
+                onCommit: (t) {
+                  var v = t.trim().toLowerCase();
+                  if (v.isEmpty && none != null) return onCommit('');
+                  if (!v.startsWith('#')) v = '#$v';
+                  if (RegExp(r'^#[0-9a-f]{6}([0-9a-f]{2})?$').hasMatch(v)) {
+                    onCommit(v);
+                  }
+                }),
+            const SizedBox(height: 5),
+            Wrap(spacing: 5, runSpacing: 5, children: [
+              for (final p in [if (none != null) '', ...presets])
+                InkWell(
+                    onTap: () => onCommit(p),
+                    child: Container(
+                        width: 22,
+                        height: 22,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                            color: _parse(p),
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(
+                                width: p == value ? 2 : 1,
+                                color: p == value
+                                    ? ScColors.textPrimary
+                                    : ScColors.divider)),
+                        child: p.isEmpty
+                            ? const Text('∅',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: ScColors.textSecondary))
+                            : null)),
+            ]),
+          ]);
 }

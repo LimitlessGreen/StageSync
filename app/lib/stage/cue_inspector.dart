@@ -6,8 +6,12 @@ import 'package:material_ui/material_ui.dart';
 import '../showcontrol/ui/design_system/sc_colors.dart';
 import 'cue_text.dart';
 import 'fields.dart';
+import 'pic_editor.dart';
+import 'pic_picker.dart';
+import 'media.dart';
 import 'sound_picker.dart';
 import 'stage_link.dart';
+import 'video.dart';
 import 'wave_editor.dart';
 
 /// Lautheit, auf die „Angleichen“ zielt, wenn die Show nichts anderes sagt (EBU R128)
@@ -180,10 +184,11 @@ class CueInspector extends StatefulWidget {
   State<CueInspector> createState() => _CueInspectorState();
 }
 
-enum _Tab { cue, trig, time, level }
+enum _Tab { cue, pic, trig, time, level }
 
 const _tabNames = {
   _Tab.cue: 'Cue',
+  _Tab.pic: 'Bild',
   _Tab.trig: 'Auslöser',
   _Tab.time: 'Zeit',
   _Tab.level: 'Pegel'
@@ -201,8 +206,20 @@ class _CueInspectorState extends State<CueInspector> {
   List<String> get ids => [for (final x in cs) '${x['id']}'];
   String get type => '${c['type']}';
   bool get oneType => cs.every((x) => x['type'] == c['type']);
+
+  /// lauter Cues mit einer Datei, die Zeit verbraucht (Ton oder Film)
   bool get isFile =>
-      type == 'audio' && cs.every((x) => '${x['src']}'.startsWith('file:'));
+      (type == 'audio' || type == 'video') &&
+      cs.every((x) => '${x['src']}'.startsWith('file:') && !_still(x));
+  bool _still(Map<String, dynamic> x) =>
+      l.mediaOf('${x['src']}')?.still ??
+      stillTypes.contains('${x['src']}'.split('.').last.toLowerCase());
+
+  /// hat etwas, das klingt?
+  bool get _sounds =>
+      isFile &&
+      (type == 'audio' ||
+          cs.any((x) => l.mediaOf('${x['src']}')?.sound ?? true));
 
   // -------------------------------------------------------------- Werte
   /// Wert als Text; [def] steht für ein fehlendes Zusatzfeld
@@ -387,6 +404,8 @@ class _CueInspectorState extends State<CueInspector> {
                 'Solange der Cue läuft, steht er auch auf der Bühne und lässt sich dort ziehen.'),
           ],
         ];
+      case 'video':
+        return _videoForm();
       case 'scene':
         return [
           _sel('scene', 'Szene',
@@ -399,7 +418,8 @@ class _CueInspectorState extends State<CueInspector> {
           _cue('target', 'Ziel-Cue',
               none: '–',
               must: false,
-              where: (x) => x['type'] == 'audio' || x['type'] == 'group'),
+              where: (x) =>
+                  const ['audio', 'video', 'group'].contains(x['type'])),
           _sel('obj', 'oder Objekt', [
             ('', '–'),
             ('master', 'Master (Gesamtpegel)'),
@@ -410,7 +430,8 @@ class _CueInspectorState extends State<CueInspector> {
                 !l.objs.any((o) => o.id == _s('obj')))
               (_s('obj'), '${_s('obj')} (gerade nicht in der Szene)')
           ]),
-          _num('gain', rel ? 'ändern um' : 'auf', unit: 'dB', def: -60),
+          if (c['only'] != 'pic')
+            _num('gain', rel ? 'ändern um' : 'auf', unit: 'dB', def: -60),
           _num('time', 'in', unit: 's', def: 5),
           _sel('curve', 'Verlauf', const [
             ('s', 'sanft an und ab (S)'),
@@ -421,7 +442,9 @@ class _CueInspectorState extends State<CueInspector> {
           ]),
           _chk('rel', 'Pegel ändern statt auf festen Wert'),
           _chk('stop', 'danach anhalten / entfernen', def: true),
-          _num('rate', 'Tempo auf', unit: '×, 0 = gleich'),
+          if (c['only'] != 'pic')
+            _num('rate', 'Tempo auf', unit: '×, 0 = gleich'),
+          ..._fadePic(),
           const StageNote('Eine Gruppe als Ziel blendet alle Klänge darin. '
               'Ein Objekt der Szene hat Vorrang vor dem Ziel-Cue. Das Tempo ändert sich nur bei Audio-Dateien.'),
         ];
@@ -562,6 +585,295 @@ class _CueInspectorState extends State<CueInspector> {
     return const [
       StageNote(
           'Dieser Cue hat keine Wirkung – er steht als Hinweis in der Liste.')
+    ];
+  }
+
+  // -------------------------------------------------------------- Bild
+  /// Wert in einem der Sammelfelder (`pic`, `style`); null oder Vorgabe nimmt ihn heraus
+  void _setIn(String field, String key, Object? v) {
+    Map<String, Object?> put(Map<String, dynamic> x) {
+      final m = <String, Object?>{
+        ...?(x[field] as Map?)?.cast<String, Object?>()
+      };
+      v == null ? m.remove(key) : m[key] = v;
+      return {field: m};
+    }
+
+    if (cs.length == 1) return l.setCue(id, put(c));
+    l.op({
+      'op': 'batch',
+      'ops': [
+        for (final x in cs) {'op': 'set', 'id': x['id'], 'patch': put(x)}
+      ]
+    });
+  }
+
+  Object? _in(Map<String, dynamic> x, String field, String key) =>
+      (x[field] as Map?)?[key];
+
+  /// Zahl in einem Sammelfeld, angezeigt mal [k]. [def] null = leer heißt „bleibt“
+  Widget _numIn(String field, String key, String label,
+      {double k = 1, double? def, String unit = '', double? min}) {
+    final v = _in(c, field, key) ?? def;
+    final mix = cs.any((x) => (_in(x, field, key) ?? def) != v);
+    return StageRow(
+        unit.isEmpty ? label : '$label ($unit)',
+        StageField(
+            key: Key('f:$field.$key'),
+            value: mix || v == null ? '' : numText(num0(v) * k),
+            hint: mix
+                ? _diff
+                : def == null
+                    ? 'bleibt'
+                    : null,
+            number: true,
+            onCommit: (t) {
+              if (t.trim().isEmpty) return _setIn(field, key, null);
+              final x = double.tryParse(
+                  t.trim().replaceAll(',', '.').replaceAll('−', '-'));
+              if (x == null) return;
+              var n = x / k;
+              if (min != null && n < min) n = min;
+              _setIn(field, key, n == def ? null : n);
+            }));
+  }
+
+  Widget _picNum(String k, {bool fade = false}) {
+    final (name, def, f, unit) = picKeys[k]!;
+    return _numIn('pic', k, name,
+        k: f,
+        def: fade ? null : def,
+        unit: unit,
+        min: const ['x', 'y', 'rot', 'hue'].contains(k) || c['rel'] == true
+            ? null
+            : 0);
+  }
+
+  Widget _onIn(String field, String key, String label) => _chk2(
+      'f:$field.$key',
+      label,
+      _in(c, field, key) == true,
+      (on) => _setIn(field, key, on ? true : null));
+
+  Widget _colorIn(String key, String label, {String none = 'keiner'}) =>
+      StageRow(
+          label,
+          ColorField(
+              key: Key('f:style.$key'),
+              value: '${_in(c, 'style', key) ?? ''}',
+              none: none,
+              onCommit: (v) => _setIn('style', key, v.isEmpty ? null : v)));
+
+  List<Widget> _videoForm() {
+    final kind = picKind(c['src']);
+    final one = cs.every((x) => picKind(x['src']) == kind);
+    final src = _s('src');
+    final rest = src.contains(':') ? src.substring(src.indexOf(':') + 1) : '';
+    final cams = [
+      for (final p in l.players)
+        for (final x in (p['cams'] as List?) ?? const [])
+          ('${x['id']}', '${x['name']} (${p['name']})')
+    ];
+    return [
+      if (!many) ...[
+        StageRow(
+            'Quelle',
+            StageSelect(
+                key: const Key('f:kind'),
+                value: kind,
+                options: picKinds,
+                onChanged: (k) => _set({
+                      'src': switch (k) {
+                        'file' => '',
+                        'text' => 'text',
+                        'cam' => 'cam:${cams.firstOrNull?.$1 ?? ''}',
+                        'url' => 'url:',
+                        _ => 'color:#000000'
+                      }
+                    }))),
+        switch (kind) {
+          'file' => StageRow(
+              'Datei',
+              _Pick(
+                  key: const Key('f:src'),
+                  icon: Icons.movie_outlined,
+                  text: rest.isEmpty
+                      ? 'wählen …'
+                      : l.mediaOf(src) == null
+                          ? '$rest (nicht da)'
+                          : rest,
+                  color: rest.isEmpty
+                      ? ScColors.textSecondary
+                      : l.mediaOf(src) == null
+                          ? ScColors.warn
+                          : null,
+                  onTap: () async {
+                    final s = await pickPicture(context, l, src);
+                    if (s != null && s != src) {
+                      _set(swapSound(l, src, s)..remove('route'));
+                    }
+                  })),
+          'text' =>
+            _txt('text', 'Text', hint: 'Übertitel, Ort, Pause …', lines: 3),
+          'cam' => StageRow(
+              'Kamera',
+              StageSelect(
+                  key: const Key('f:src'),
+                  value: rest.split('?').first,
+                  options: [('', '– wählen –'), ...cams],
+                  onChanged: (v) => _set({
+                        'src':
+                            'cam:$v${rest.contains('?') ? '?${rest.split('?').last}' : ''}'
+                      }))),
+          'url' => StageRow(
+              'Adresse',
+              StageField(
+                  key: const Key('f:src'),
+                  value: rest,
+                  hint: 'rtsp://… oder srt://…',
+                  onCommit: (v) => _set({'src': 'url:${v.trim()}'}))),
+          _ => StageRow(
+              'Farbe',
+              ColorField(
+                  key: const Key('f:src'),
+                  value: rest,
+                  onCommit: (v) => _set({'src': 'color:$v'}))),
+        },
+        if (kind == 'cam') ...[
+          StageRow(
+              'Bildgröße',
+              StageField(
+                  key: const Key('f:camsize'),
+                  value: rest.contains('?') ? rest.split('?').last : '',
+                  hint: 'von selbst, sonst 1280x720@30',
+                  onCommit: (v) => _set({
+                        'src':
+                            'cam:${rest.split('?').first}${v.trim().isEmpty ? '' : '?${v.trim()}'}'
+                      }))),
+          if (cams.isEmpty)
+            const StageNote(
+                'Es ist kein Bildrechner mit einer Kamera verbunden.'),
+        ],
+      ],
+      if (one && kind == 'text') ...[
+        _numIn('style', 'size', 'Schriftgröße',
+            k: 100, def: 0.1, unit: '%', min: 0.005),
+        StageRow(
+            'Schrift',
+            StageSelect(
+                key: const Key('f:style.font'),
+                value: '${_in(c, 'style', 'font') ?? ''}',
+                options: [('', 'Standard'), for (final f in l.fonts) (f, f)],
+                onChanged: (v) =>
+                    _setIn('style', 'font', v.isEmpty ? null : v))),
+        StageRow(
+            'Ausrichtung',
+            StageSelect(
+                key: const Key('f:style.align'),
+                value: '${_in(c, 'style', 'align') ?? ''}',
+                options: const [
+                  ('', 'mittig'),
+                  ('left', 'links'),
+                  ('right', 'rechts')
+                ],
+                onChanged: (v) =>
+                    _setIn('style', 'align', v.isEmpty ? null : v))),
+        Row(children: [
+          Expanded(child: _onIn('style', 'bold', 'fett')),
+          Expanded(child: _onIn('style', 'italic', 'kursiv')),
+        ]),
+        _colorIn('color', 'Schriftfarbe', none: 'weiß'),
+        _colorIn('back', 'Hintergrund'),
+        _numIn('style', 'outline', 'Umriss', k: 100, def: 0, unit: '%', min: 0),
+        if (num0(_in(c, 'style', 'outline')) > 0)
+          _colorIn('outlineColor', 'Umrissfarbe', none: 'schwarz'),
+        _numIn('style', 'shadow', 'Schatten',
+            k: 100, def: 0, unit: '%', min: 0),
+        _numIn('style', 'width', 'Spaltenbreite',
+            k: 100, def: 0.9, unit: '%', min: 0.02),
+        _numIn('style', 'line', 'Zeilenabstand', def: 1.2, min: 0.5),
+        const StageNote(
+            'Schriftgröße in Teilen der Leinwandhöhe, Spaltenbreite in Teilen der Breite.'),
+      ],
+      if (_sounds) _gain(),
+      _num('fadeIn', 'Einblenden', unit: 's'),
+      _num('fadeOut', 'Ausblenden am Ende', unit: 's'),
+      if (isFile)
+        _chk('hold', 'am Ende auf dem letzten Bild stehen bleiben')
+      else ...[
+        _time('dur', 'Standzeit', zero: 'bis zum Stopp'),
+      ],
+    ];
+  }
+
+  List<Widget> _picTab() {
+    final crop = cropOf(c);
+    final kinds = {for (final x in cs) picKind(x['src'])};
+    final fit = !kinds.contains('text') && !kinds.contains('color');
+    final stage = _s('stage');
+    return [
+      if (!many)
+        PicEditor(l, c)
+      else
+        const StageNote('Eingaben gelten für alle gewählten Cues.'),
+      if (l.stages.length > 1 || stage.isNotEmpty)
+        _sel('stage', 'Leinwand', [
+          ('', '${l.stages.first.name} (erste)'),
+          for (final s in l.stages.skip(stage == l.stages.first.id ? 0 : 1))
+            (s.id, s.name)
+        ]),
+      _num('layer', 'Ebene'),
+      if (fit) _sel('fit', 'Anpassen', picFits),
+      _sel('blend', 'Mischen', const [
+        ('', 'darüberlegen'),
+        ('add', 'addieren (Licht auf Licht)'),
+        ('screen', 'aufhellen'),
+        ('multiply', 'abdunkeln'),
+      ]),
+      const StageNote('Höhere Ebenen liegen vorn.'),
+      const StageHead('Lage'),
+      for (final k in const ['x', 'y', 'scale', 'rot']) _picNum(k),
+      const StageNote(
+          'In Teilen der Leinwand, ab Mitte; hoch zählt nach unten. Doppelklick auf das Bild setzt die Lage zurück.'),
+      const StageHead('Aussehen'),
+      for (final k in const ['opacity', 'bright', 'contrast', 'sat', 'hue'])
+        _picNum(k),
+      if (fit) ...[
+        const StageHead('Beschneiden'),
+        for (final (i, n) in const ['links', 'oben', 'rechts', 'unten'].indexed)
+          StageRow(
+              '$n (%)',
+              StageField(
+                  key: Key('f:crop:$i'),
+                  value: _mixed('crop') ? '' : numText(crop[i] * 100),
+                  hint: _mixed('crop') ? _diff : null,
+                  number: true,
+                  onCommit: (t) {
+                    final x = double.tryParse(t.trim().replaceAll(',', '.'));
+                    if (x == null) return;
+                    final v = [...crop];
+                    v[i] = (x / 100).clamp(0.0, 0.95).toDouble();
+                    _set({'crop': v.every((e) => e == 0) ? <Object>[] : v});
+                  })),
+      ],
+    ];
+  }
+
+  /// Bildwerte eines Fades; leer = bleibt, wie es ist
+  List<Widget> _fadePic() {
+    final t = l.cue(_s('target'));
+    final have = cs.any((x) => (x['pic'] as Map?)?.isNotEmpty == true);
+    if (!have &&
+        c['only'] != 'pic' &&
+        t?['type'] != 'video' &&
+        t?['type'] != 'group') {
+      return const [];
+    }
+    return [
+      const StageHead('Bild fährt'),
+      _chk2('f:only', 'nur das Bild, der Ton bleibt', c['only'] == 'pic',
+          (on) => _set({'only': on ? 'pic' : ''})),
+      for (final k in picKeys.keys) _picNum(k, fade: true),
     ];
   }
 
@@ -884,8 +1196,10 @@ class _CueInspectorState extends State<CueInspector> {
           ];
     final tabs = [
       _Tab.cue,
+      if (oneType && type == 'video') _Tab.pic,
       _Tab.trig,
-      if (oneType && isFile) ...[_Tab.time, _Tab.level],
+      if (oneType && isFile) _Tab.time,
+      if (oneType && _sounds) _Tab.level,
     ];
     final tab = tabs.contains(_last) ? _last : _Tab.cue;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -990,6 +1304,7 @@ class _CueInspectorState extends State<CueInspector> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: switch (tab) {
                     _Tab.cue => _cueTab(),
+                    _Tab.pic => _picTab(),
                     _Tab.trig => _trigTab(),
                     _Tab.time => _timeTab(),
                     _Tab.level => _levelTab(),

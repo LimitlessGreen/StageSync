@@ -19,6 +19,8 @@ pub struct Video {
     /// zuletzt verschickte Dateiliste
     pub media: String,
     pub soon: Value,
+    /// Testbild: Bedienplatz, der es eingeschaltet hat, und Leinwand („“ = alle)
+    pub test: Option<(u64, String)>,
     child: Option<Child>,
     /// frühester Zeitpunkt für den nächsten Start
     retry: f64,
@@ -126,7 +128,7 @@ impl Video {
     pub fn new(data: &Path) -> Video {
         let rig = std::fs::read_to_string(data.join("video.json")).ok().and_then(|t| serde_json::from_str(&t).ok())
             .and_then(|v: Value| clean_rig(&v).ok()).unwrap_or_else(default_rig);
-        Video { rig, players: HashMap::new(), last: String::new(), media: String::new(), soon: json!([]), child: None, retry: 0.0, fails: 0, since: 0.0 }
+        Video { rig, players: HashMap::new(), last: String::new(), media: String::new(), soon: json!([]), test: None, child: None, retry: 0.0, fails: 0, since: 0.0 }
     }
 
     /// eigenen Bildrechner starten, am Leben halten oder beenden; zurück kommt eine Meldung
@@ -191,9 +193,24 @@ impl Video {
 
     /// Bildrechner für die Bedienplätze
     pub fn players_json(&self) -> Value {
-        let mut v: Vec<&Value> = self.players.values().collect();
+        let mut v: Vec<Value> = self.players.values().cloned().collect();
         v.sort_by_key(|p| p["name"].as_str().unwrap_or("").to_string());
+        for p in &mut v {
+            if let Some(o) = p.as_object_mut() {
+                o.remove("fonts");
+            }
+            // grob gerundet: kleines Schwanken soll nicht jede Sekunde alle Bedienplätze neu zeichnen lassen
+            if let Some(f) = p["status"]["fps"].as_f64() {
+                p["status"]["fps"] = json!((f / 5.0).round() as i64 * 5);
+            }
+        }
         json!(v)
+    }
+
+    /// Schriften, die mindestens ein Bildrechner hat
+    pub fn fonts_json(&self) -> Value {
+        let all: std::collections::BTreeSet<&str> = self.players.values().flat_map(|p| p["fonts"].as_array().into_iter().flatten()).filter_map(Value::as_str).collect();
+        json!(all)
     }
 
     /// Was an der Bildausgabe nicht stimmt, für die Prüfung vor der Vorstellung
@@ -201,6 +218,9 @@ impl Video {
         let mut out = Vec::new();
         let mut say = |id: &Value, level: &str, t: String| out.push(json!({"id": id, "level": level, "text": t}));
         let none = json!("");
+        if self.test.is_some() {
+            say(&none, "warn", "Testbild ist an und verdeckt die Show".into());
+        }
         let mut any = false;
         for c in cues.as_array().into_iter().flatten().filter(|c| c["type"] == "video") {
             any = true;

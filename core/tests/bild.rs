@@ -123,6 +123,21 @@ fn stehen_bleiben_am_ende_und_folgen() {
 }
 
 #[test]
+fn ziehen_wirkt_sofort_und_aendert_die_show_erst_beim_loslassen() {
+    let mut x = T::new(json!([v("a", "file:bild.png", json!({"pic": {"x": 0.1}}))]));
+    x.fire("a");
+    x.to(1.0);
+    x.cmd("/show/pic", &["a".into(), "x".into(), Val::F(0.3), "scale".into(), Val::F(2.0), "quatsch".into(), Val::F(1.0)]);
+    let l = x.layers()[0].clone();
+    assert_eq!((value(&l, "x", 1.0), value(&l, "scale", 1.0)), (0.3, 2.0));
+    assert_eq!(x.r.doc["cues"][0]["pic"], json!({"x": 0.1}));
+    x.r.op(&json!({"op": "set", "id": "a", "patch": {"pic": {"x": 0.35, "scale": 2.0}}}), 1.5).unwrap();
+    let l = x.layers()[0].clone();
+    assert_eq!((value(&l, "x", 2.0), value(&l, "scale", 2.0)), (0.35, 2.0));
+    x.cmd("/show/pic", &["a".into()]);
+}
+
+#[test]
 fn blenden_lage_und_nur_bild() {
     let mut x = T::new(json!([
         v("a", "file:film.mp4", json!({"pic": {"x": 0.25, "scale": 0.5}})),

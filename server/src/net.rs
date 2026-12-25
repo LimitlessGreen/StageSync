@@ -468,7 +468,10 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
         // Vorschaubild eines Films oder Bildes, mit `t` das an dieser Stelle
         "/media/thumb" => {
             return match cfg.media.thumb(q.get("name").map(String::as_str).unwrap_or(""), q.get("t").and_then(|t| t.parse().ok())) {
-                Some(d) => reply(req, 200, d, "image/jpeg"),
+                Some(d) => {
+                    let kind = if d.starts_with(b"\x89PNG") { "image/png" } else { "image/jpeg" };
+                    reply(req, 200, d, kind)
+                }
                 None => reply_json(req, 404, json!({"error": "kein Bild"})),
             };
         }

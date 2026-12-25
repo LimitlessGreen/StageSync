@@ -449,9 +449,9 @@ impl Runner {
     pub fn command(&mut self, addr: &str, args: &[Val], mirrored: bool, now: f64) {
         self.tick(now);
         self.clock = now;
-        const TRANSPORT: [&str; 16] = [
+        const TRANSPORT: [&str; 17] = [
             "/show/go", "/show/fire", "/show/stop", "/show/panic", "/show/playhead", "/show/next", "/show/prev", "/show/pause",
-            "/show/lock", "/show/golist", "/show/cuelist", "/show/load", "/show/seek", "/show/devamp", "/show/track", "/show/reset",
+            "/show/lock", "/show/golist", "/show/cuelist", "/show/load", "/show/seek", "/show/devamp", "/show/track", "/show/reset", "/show/pic",
         ];
         if addr == "/show/key" {
             let key = match args.first() {
@@ -529,6 +529,14 @@ impl Runner {
                 }
                 "/show/track" => self.skip_track(&a0, num(args.get(1)).unwrap_or(1.0) as i64, now),
                 "/show/reset" => self.reset(&a0, now),
+                // Bild sofort verstellen, ohne die Show zu ändern: Cue, dann Wert für Wert „x“ 0.2 …
+                "/show/pic" => {
+                    for kv in args.get(1..).unwrap_or_default().chunks(2) {
+                        if let (Some(Val::S(k)), Some(v)) = (kv.first(), num(kv.get(1))) {
+                            self.pic_now(&a0, k, v, now);
+                        }
+                    }
+                }
                 "/show/lock" => {
                     let on = num(args.first()).map(|v| v > 0.0).unwrap_or(!self.locked);
                     if on != self.locked {

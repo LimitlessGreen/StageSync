@@ -47,6 +47,7 @@ pub struct Player {
     /// vorgeladen, nach Cue
     soon: HashMap<String, Clip>,
     tests: HashMap<String, Picture>,
+    test_sig: String,
     test: Option<String>,
     media: Value,
     hw: bool,
@@ -71,7 +72,7 @@ fn crop(l: &Value) -> [f64; 4] {
 
 impl Player {
     pub fn new(gpu: Gpu, link: Link, files: Files, name: String) -> Player {
-        Player { gpu, link, files, name, outs: vec![], stages: vec![], clips: HashMap::new(), soon: HashMap::new(), tests: HashMap::new(), test: None,
+        Player { gpu, link, files, name, outs: vec![], stages: vec![], clips: HashMap::new(), soon: HashMap::new(), tests: HashMap::new(), test: None, test_sig: String::new(),
                  media: Value::Null, hw: false, rig_rev: 0, state_rev: 0, media_rev: 0, outs_rev: 0, late: 0, said: HashMap::new(), clock: 0.0,
                  watch: false, lead: 0.0, delay: 0.0 }
     }
@@ -144,7 +145,12 @@ impl Player {
         self.lead = r["lead"].as_f64().unwrap_or(0.06);
         self.delay = r["delay"].as_f64().unwrap_or(0.0);
         self.hw = r["hw"] == true;
-        self.tests.clear();
+        // Testbild nur neu malen, wenn sich etwas geändert hat, das darauf zu sehen ist
+        let sig = r["stages"].to_string() + &r["outputs"].as_array().into_iter().flatten().map(|o| format!("{}{}{}{}{}", o["id"], o["name"], o["src"], o["stage"], o["on"])).collect::<String>();
+        if sig != self.test_sig {
+            self.test_sig = sig;
+            self.tests.clear();
+        }
         let all: Vec<&Value> = r["outputs"].as_array().into_iter().flatten().collect();
         let mine: Vec<Value> = all.into_iter().filter(|o| o["on"] != false && (o["host"] == self.name.as_str() || o["host"] == "")).cloned().collect();
         let mut stages = Vec::new();

@@ -1,11 +1,13 @@
-// Audio-Dateien auf dem Server: hinzufügen, ersetzen, löschen; wo sie verwendet werden.
+// Dateien auf dem Server (Ton, Filme, Bilder): hinzufügen, ersetzen, löschen; wo sie verwendet werden.
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
 import 'cue_text.dart';
 import 'media.dart';
+import 'pic_editor.dart';
 import 'stage_link.dart';
+import 'video.dart';
 
 Future<void> showMedia(BuildContext context, StageLink l) => showDialog<void>(
     context: context,
@@ -43,7 +45,7 @@ class _MediaDialogState extends State<MediaDialog> {
   Future<void> _replace(MediaFile m) async {
     try {
       final f = await openFile(acceptedTypeGroups: const [
-        XTypeGroup(label: 'Tondateien', extensions: mediaTypes)
+        XTypeGroup(label: 'Ton, Filme, Bilder', extensions: mediaTypes)
       ]);
       if (f == null) return;
       await l.uploadMedia(f, replace: m.name);
@@ -63,7 +65,7 @@ class _MediaDialogState extends State<MediaDialog> {
       builder: (d) => AlertDialog(
         title: Text('„${m.name}“ löschen?'),
         content: Text(n > 0
-            ? '${n == 1 ? 'Ein Cue dieser Show verwendet' : '$n Cues dieser Show verwenden'} die Datei und bleibt dann stumm.'
+            ? '${n == 1 ? 'Ein Cue dieser Show verwendet' : '$n Cues dieser Show verwenden'} die Datei; dort fehlt sie dann.'
             : 'Kein Cue dieser Show verwendet sie. Andere Shows auf diesem Rechner könnten sie brauchen.'),
         actions: [
           TextButton(
@@ -141,20 +143,29 @@ class _MediaDialogState extends State<MediaDialog> {
                       return ListTile(
                         key: Key('media:${m.name}'),
                         dense: true,
+                        leading: SizedBox(
+                            width: 56,
+                            height: 32,
+                            child: m.pic == null
+                                ? const Icon(Icons.music_note,
+                                    size: 18, color: ScColors.textDim)
+                                : MediaThumb(l, m, fit: BoxFit.contain)),
                         title: Text(m.name, overflow: TextOverflow.ellipsis),
                         subtitle: Text(
                             m.failed
                                 ? 'nicht lesbar: ${m.err}'
-                                : m.sec <= 0
+                                : m.busy && m.pic == null && m.sec <= 0
                                     ? 'wird vorbereitet …'
                                     : [
-                                        fmtLen(m.sec),
-                                        switch (m.ch) {
-                                          1 => 'mono',
-                                          2 => 'stereo',
-                                          _ =>
-                                            '${m.ch} Kanäle, auf Stereo gemischt'
-                                        },
+                                        if (m.pic != null) picSizeText(m.pic!),
+                                        if (!m.still) fmtLen(m.sec),
+                                        if (m.sound)
+                                          switch (m.ch) {
+                                            1 => 'mono',
+                                            2 => 'stereo',
+                                            _ =>
+                                              '${m.ch} Kanäle, auf Stereo gemischt'
+                                          },
                                         if (m.lufs != null)
                                           '${numText(m.lufs)} LUFS'
                                               .replaceFirst('-', '−'),
