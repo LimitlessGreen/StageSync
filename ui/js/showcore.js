@@ -5,12 +5,13 @@ import { S, on, emit, send, handle, srcName } from './core.js';
 export const Q = {
   doc: null,                                                        // {name, settings, cues}
   state: {playhead: '', active: [], standby: false, role: 'main', peers: [], tc: '', undo: 0, out: {}},
-  at: 0, shows: [],
+  at: 0, shows: [], media: [],
 };
 
 handle('/show/doc', a => { try { Q.doc = JSON.parse(a[0]); } catch (e) { return; } emit('qdoc'); });
 handle('/show/state', a => { try { Q.state = JSON.parse(a[0]); } catch (e) { return; } Q.at = performance.now(); emit('qstate'); });
 handle('/show/list', a => { Q.shows = a; emit('qlist'); });
+handle('/show/media', a => { try { Q.media = JSON.parse(a[0]); } catch (e) { return; } emit('qmedia'); });
 handle('/show/log', a => emit('qlog', {level: a[0], text: a[1]}));
 handle('/show/added', a => emit('qadded', {id: a[0], tag: a[1]}));
 
@@ -24,6 +25,7 @@ export const activeOf = id => Q.state.active.find(a => a.id === id);
 
 export const TYPES = {
   audio: {name: 'Audio', ico: '♪', col: '#4f8fd8', tip: 'Klang aus der Bibliothek als Objekt im Raum'},
+  video: {name: 'Bild', ico: '▣', col: '#e8a37a', tip: 'Film, Standbild, Text, Kamera oder Farbfläche auf einer Leinwand'},
   scene: {name: 'Szene', ico: '◎', col: '#3fb0a0', tip: 'Soundscape-Szene laden'},
   fade: {name: 'Fade', ico: '◢', col: '#b98cf0', tip: 'Pegel eines Cues, Objekts oder des Masters fahren'},
   stop: {name: 'Stopp', ico: '■', col: '#e2574c', tip: 'Cue anhalten (ohne Ziel: alle)'},
@@ -51,14 +53,29 @@ export const CONT = {none: '', continue: '↓', follow: '⤓'};
 export const CONT_NAME = {none: 'wartet auf GO', continue: 'nächster startet mit', follow: 'nächster folgt danach'};
 
 const ref = id => { const c = cue(id); return c ? `${c.number} ${c.name || TYPES[c.type].name}`.trim() : '–'; };
-export const cueName = c => c.name || ({audio: c.src ? srcName(c.src) : '', scene: c.scene, seq: c.seq, ma3: c.cmd, osc: c.addr, engine: c.addr}[c.type]) || TYPES[c.type].name;
+// Bild-Cues: Quelle und gefahrene Werte in Worten
+const picName = c => {
+  const src = c.src || '', rest = src.slice(src.indexOf(':') + 1);
+  if (src === 'text') return (c.text || '').trim() ? `„${c.text.trim().replace(/\s+/g, ' ')}“` : 'Text';
+  if (src.startsWith('cam:')) return 'Kamera ' + rest;
+  if (src.startsWith('color:')) return 'Farbe ' + rest;
+  return src ? rest : 'kein Bild gewählt';
+};
+const PIC = {x: ['quer', 100, ' %'], y: ['hoch', 100, ' %'], scale: ['Größe', 100, ' %'], rot: ['Drehung', 1, '°'], opacity: ['Deckkraft', 100, ' %'],
+  bright: ['Helligkeit', 100, ' %'], contrast: ['Kontrast', 100, ' %'], sat: ['Sättigung', 100, ' %'], hue: ['Farbton', 1, '°']};
+const picText = p => Object.entries(p || {}).filter(([k]) => PIC[k]).map(([k, v]) => `${PIC[k][0]} ${+(v * PIC[k][1]).toFixed(1)}${PIC[k][2]}`).join(' · ');
+export const cueName = c => c.name || ({audio: c.src ? srcName(c.src) : '', video: c.src ? picName(c) : '', scene: c.scene, seq: c.seq, ma3: c.cmd, osc: c.addr, engine: c.addr}[c.type]) || TYPES[c.type].name;
 // Kurzbeschreibung für die Liste: was der Cue tut
 export function cueInfo(c) {
   const patch = id => { const p = Q.doc.settings.patches.find(x => x.id === id); return p ? p.name : (id || 'kein Ziel'); };
   switch (c.type) {
     case 'audio': return c.src ? `${srcName(c.src)} · ${(+c.gain).toFixed(0)} dB` : 'kein Klang gewählt';
     case 'scene': return c.scene ? `${c.scene} · ${c.fade} s` : 'keine Szene gewählt';
-    case 'fade': return `${c.obj || ref(c.target)} ${c.rel ? 'um' : '→'} ${c.gain} dB in ${c.time} s${c.stop ? ', dann Stopp' : ''}`;
+    case 'video': return picName(c) + (c.layer ? ` · Ebene ${c.layer}` : '');
+    case 'fade': {
+      const to = [c.only === 'pic' ? '' : `${c.gain} dB`, picText(c.pic)].filter(Boolean).join(' · ');
+      return `${c.obj || ref(c.target)} ${c.rel ? 'um' : '→'} ${to} in ${c.time} s${c.stop ? ', dann Stopp' : ''}`;
+    }
     case 'stop': return c.target ? `${ref(c.target)} · ${c.time} s` : `alle Cues · ${c.time} s`;
     case 'engine': return `${c.addr} ${c.args}`;
     case 'seq': return c.seq || 'kein Ablauf gewählt';

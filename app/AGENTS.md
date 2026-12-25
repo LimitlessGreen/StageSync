@@ -7,10 +7,12 @@ Gesamtplan und Stand: `../PLAN_FUSION.md`. Der alte Go-Server liegt nur noch in 
 ## Verbindung
 
 - HTTP (8080): `/cfg`, `/layout`, `/catalog`, `/midiports`, `/upload` (Klangbibliothek), `/media`, `/mediadel`,
-  `/media/peaks` (Audio-Dateien der Show). WebSocket (8765): JSON `{"addr", "args"}`,
+  `/media/peaks`, `/media/thumb` (Dateien der Show), `/video/preview` (Kontrollbild eines Ausgangs). WebSocket (8765): JSON `{"addr", "args"}`,
   dasselbe Protokoll wie das Browser-Pult in `../ui/` – Änderungen müssen dort weiter funktionieren.
 - `lib/stage/stage_link.dart` hält den letzten Stand (`StageLink`, `ChangeNotifier`, Provider `stageLinkProvider`).
   Bildschirme lesen nur und rufen `send`/`op`/`go`/`pause` auf.
+- Bild: `/video/rig` (Aufbau), `/video/players` (Bildrechner), `/video/fonts` kommen vom Server; `/video/set` schickt den
+  ganzen Aufbau zurück, `/video/test` schaltet das Testbild, `/show/pic` verstellt ein laufendes Bild, ohne die Show zu ändern.
 - Der Server meldet sich 10-mal je Sekunde. 2,5 s Stille = Verbindung verloren. Gleiche Meldungen werden
   verworfen, Pegel laufen über `meterTick`: Mit NVIDIA-Treiber zeichnet die App auf dem Prozessor, den der Ton
   braucht. Also nichts dauernd neu zeichnen, was sich nicht sichtbar ändert.
@@ -27,6 +29,9 @@ Gesamtplan und Stand: `../PLAN_FUSION.md`. Der alte Go-Server liegt nur noch in 
 | `wave_editor.dart` | Wellenform: Ausschnitt, Abschnitte, Lautstärkekurve |
 | `cue_clip.dart` | Kopieren und Einfügen, Eigenschaften übertragen |
 | `media.dart`, `media_screen.dart`, `sound_picker.dart` | Audio-Dateien: Hochladen, Wellenform holen, verwalten; Klangwahl |
+| `video.dart` | Bild: Stand der Ausgabe (`VideoLink`), Lage und Größe auf der Leinwand, Quellen |
+| `pic_editor.dart`, `pic_picker.dart` | Bild auf der Leinwand ziehen, Film oder Bild wählen |
+| `video_screen.dart`, `warp_editor.dart` | Bildausgabe (Bildrechner, Leinwände, Ausgänge), Ausrichten (Ecken, Gitter, Masken, Überlappung) |
 | `mixer.dart`, `meters.dart` | Kanalzüge, Ausgangspegel |
 | `stage_map.dart`, `scene_panel.dart`, `prop_cards.dart`, `motion.dart` | Bühne, Szene/Raum/Effekte, Big Ben/Lok, Bewegungen |
 | `graph_editor.dart`, `timeline.dart` | Steuergraph und Timeline |

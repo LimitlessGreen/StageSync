@@ -1,6 +1,6 @@
 # StageSync als vollwertiger QLab-Ersatz
 
-Stand: 2026-12-24. Ziel des Nutzers: StageSync soll QLab vollständig ersetzen – nicht nur für die Soundscapes, sondern
+Stand: 2026-12-25. Ziel des Nutzers: StageSync soll QLab vollständig ersetzen – nicht nur für die Soundscapes, sondern
 für jede Show mit Ton, Bild, Licht und Steuerung – und dabei besser und moderner sein.
 Vergleichsgrundlage: QLab-Handbuch 5.6.6 (qlab.app/docs/v5, gelesen 2026-12-24). Fusionsplan und Vorgeschichte:
 `PLAN_FUSION.md`.
@@ -18,7 +18,7 @@ laufende Prüfung der Cue-Liste · frühere Stände · VST3 statt nur AudioUnits
 | **Q1 Cue-Maschine** | Gruppen: Playlist, Zufall, „nur erster“, verschachtelt · Nachlauf · zweites Auslösen · andere ausblenden · Ducking · Cues Pause, Laden (auf Zeit), Zurücksetzen, Devamp, Ziel, Scharf/Unscharf · Tasten- und Uhrzeit-Auslöser · mehrere Listen und Carts · Sammeländerung, Einfügen, Wiederholen | siehe „Stand“ |
 | **Q2 Audio-Dateien** | Datei unverändert abspielen (nicht normalisiert) · Anfang/Ende, Schleifen, Abschnitte mit Wiederholzahl · Tempo mit/ohne Tonhöhe · Lautstärkekurve · Pegelmatrix auf Lautsprecher · Kurvenformen, relative Blenden · Wellenform, Lautheit | siehe „Stand“ |
 | **Q3 Bedienung** | Inspektor mit Reitern, Wellenform-Editor, Listen und Carts, Mehrfachauswahl, Tastenauslöser, Eigenschaften einfügen | siehe „Stand“ |
-| **Q4 Video** | eigener Ausgabe-Prozess `stagevideo`: Video, Bild, Text, Kamera; Ebenen, Deckkraft, Lage, Überblenden, Bühnen auf mehrere Beamer, Masken, Verzerren, Soft-Edge, NDI | offen |
+| **Q4 Video** | eigener Ausgabe-Prozess `stagevideo`: Video, Bild, Text, Kamera; Ebenen, Deckkraft, Lage, Überblenden, Leinwände auf mehrere Beamer, Masken, Verzerren, Soft-Edge | siehe „Stand“, ohne NDI |
 | **Q5 Licht** | Art-Net/sACN: Patch, Geräte-Definitionen, Gruppen, Licht-Cues mit Blenden, Dashboard, Parken | offen |
 | **Q6 Rest** | MIDI-Datei, Timecode senden (MTC/LTC) und LTC lesen, Skript-Cue, Netzwerk-Blenden und Gerätevorlagen, Probehören auf anderem Ausgang, Rechte je Bedienplatz, Show als ein Paket, QLab-Import | offen |
 
@@ -45,7 +45,38 @@ Schleifen, Kurve. Die Klangdefinition `cue_file` springt am Ende des Abschnitts 
 nächsten; der Kern merkt nach jedem Sprung den übernächsten vor (`/cue/seg`) und gleicht seine Uhr mit der Rückmeldung
 `/cueseg` ab (Rechneruhr und Soundkarte laufen auseinander).
 
+## Bild: so läuft es
+
+Vorgabe des Nutzers: unabhängig vom Betriebssystem und flexibel, weil jedes Haus anders aufgebaut ist.
+
+- **Kern**: `Runner::video_json` beschreibt den ganzen Bildzustand als Formeln über der Serverzeit (Lage, Deckkraft,
+  Abspielstelle, Blenden). Jeder Bildrechner kann damit jederzeit neu dazukommen und zeigt sofort das richtige Bild.
+- **`stagevideo`** (`video/`, wgpu): läuft auf beliebig vielen Rechnern (Linux, macOS, Windows), findet den Server im Netz,
+  holt sich die Dateien selbst und zeigt einen oder mehrere Ausgänge. Auf dem Showrechner startet der Server es auf Wunsch
+  selbst; anderswo `start-bild.sh` bzw. `start-bild.cmd`. Filme entpackt `ffmpeg` als eigener Prozess.
+- **Lage** steht in Teilen der Leinwand, nicht in Bildpunkten: Dieselbe Show passt auf jede Beamergröße. Der Aufbau des
+  Hauses (Leinwände, Ausgänge, Entzerrung, Überlappung, Masken) steht in `<data>/video.json`, nicht in der Show.
+- **Ton des Films** spielt die Klang-Engine wie jede Audio-Datei. Das Bild folgt der Uhr der Soundkarte (`/cuepos`).
+- **Ziehen in der App** wirkt sofort (`/show/pic`), die Show ändert sich erst beim Loslassen.
+- **Testbild** gehört dem Bedienplatz, der es eingeschaltet hat: Bricht seine Verbindung ab, geht es aus.
+- **Backup**: Bildrechner wechseln mit zum Backup-Rechner.
+
 ## Stand
+
+**Q4 Bild fertig (2026-12-25, Zweig `qlab-ersatz`).** Geprüft mit Testfilmen, die ihre Bildnummer als Muster zeigen, ohne
+echten Beamer:
+
+- Film ab GO: 45 von 45 Bildern richtig, ebenso Pause, Weiter und Schleife; Farben, Transparenz, Blenden und Lage stimmen.
+- Bildrechner abgestürzt: nach dem Neuverbinden in etwa 0,25 s wieder das richtige Bild. Hauptrechner abgestürzt, Backup
+  übernimmt: Der Film läuft weiter, Abweichung höchstens 1 Bild.
+- Überlappung zweier Ausgänge: Summe der Helligkeit 0,99 bis 1,01. Trapez und Maske liegen richtig.
+- App unter Linux am Testserver bedient (Ziehen, Ausrichten, Testbild, Handybreite), Browser-Pult kennt Bild-Cues.
+
+Noch nicht geprüft: echte Beamer und mehrere Bildschirme, echter Lauf unter macOS und Windows (nur `cargo check`), Kamera,
+Netzströme, HDR, der Release-Ablauf auf GitHub.
+
+Grenzen: kein NDI · kalt gestartete Filme (Zeiger stand nicht vorher darauf) erscheinen bis 0,25 s später · HEIC geht nicht ·
+`ffmpeg` nötig (im Windows-Paket enthalten).
 
 **Q1–Q3 fertig (2026-12-24, Zweig `qlab-ersatz`).** Nur mit stummem Testserver geprüft, noch nicht an einer echten PA.
 

@@ -24,10 +24,10 @@ view.innerHTML = `
   </div>`;
 const list = $('.qlist', view);
 const selId = () => (S.sel && S.sel.kind === 'cue' ? S.sel.id : null);
-const NEW = {audio: {}, scene: {}, fade: {}, stop: {}, ma3: {}, osc: {}, midi: {}, msc: {}, wait: {}, group: {}, memo: {}, engine: {}, seq: {}, start: {}, goto: {}, pause: {}, load: {}, devamp: {}, reset: {}, arm: {}, disarm: {}, target: {}};
+const NEW = {audio: {}, video: {}, scene: {}, fade: {}, stop: {}, ma3: {}, osc: {}, midi: {}, msc: {}, wait: {}, group: {}, memo: {}, engine: {}, seq: {}, start: {}, goto: {}, pause: {}, load: {}, devamp: {}, reset: {}, arm: {}, disarm: {}, target: {}};
 
 // ---------- Leiste unten: neue Cues, Show-Menü
-$('.qadd', view).innerHTML = Object.keys(NEW).slice(0, 9).map(t => `<button data-t="${t}" title="${TYPES[t].tip}"><i style="color:${TYPES[t].col}">${TYPES[t].ico}</i> ${TYPES[t].name}</button>`).join('') + '<button class="more" title="Weitere Cue-Arten">＋ …</button>';
+$('.qadd', view).innerHTML = Object.keys(NEW).slice(0, 10).map(t => `<button data-t="${t}" title="${TYPES[t].tip}"><i style="color:${TYPES[t].col}">${TYPES[t].ico}</i> ${TYPES[t].name}</button>`).join('') + '<button class="more" title="Weitere Cue-Arten">＋ …</button>';
 function addCue(type) {
   const c = {type}, s = cue(selId());
   if (s && ['fade', 'stop', 'start', 'goto'].includes(type)) c.target = s.id;        // zielt auf den gewählten Cue
@@ -40,7 +40,7 @@ on('qadded', ({id, tag}) => { if (tag === me) setTimeout(() => { select({kind: '
 $$('.qadd [data-t]', view).forEach(b => b.onclick = () => addCue(b.dataset.t));
 $('.qadd .more', view).onclick = e => popover(e.currentTarget, (p, close) => {
   p.innerHTML = '<h4>Weitere Cue-Arten</h4>';
-  for (const t of Object.keys(NEW).slice(9)) { const b = h(`<button class="item"><i style="color:${TYPES[t].col}">${TYPES[t].ico}</i> ${TYPES[t].name}<small>${TYPES[t].tip}</small></button>`); b.onclick = () => { addCue(t); close(); }; p.appendChild(b); }
+  for (const t of Object.keys(NEW).slice(10)) { const b = h(`<button class="item"><i style="color:${TYPES[t].col}">${TYPES[t].ico}</i> ${TYPES[t].name}<small>${TYPES[t].tip}</small></button>`); b.onclick = () => { addCue(t); close(); }; p.appendChild(b); }
 });
 $('.qundo', view).onclick = () => send('/show/undo');
 $('.qcfg', view).onclick = () => select(S.sel && S.sel.kind === 'showcfg' ? null : {kind: 'showcfg', id: 0});
@@ -178,11 +178,19 @@ function typeForm(c) {
       + `<div class="row wide" title="Ort im Raum in Metern: x quer (0 = Mitte), y Tiefe (0 = Bühnenkante, Publikum positiv)"><span>Ort x / y</span><span class="un"><input class="num" type="number" step="0.5" data-k="x"> <input class="num" type="number" step="0.5" data-k="y"> <span class="dim">m</span></span></div>`
       + num('width', 'Breite', 0.5, 'm', '0 = Punktquelle, groß = umhüllend')
       + `<div class="note">Läuft der Cue, erscheint er als Objekt <code>cue_${c.id}</code> auf der Bühne und lässt sich dort wie jedes Objekt verschieben.</div>`;
+    case 'video': {
+      const src = c.src || '', files = Q.media.filter(m => m.pic).map(m => 'file:' + m.name);
+      const kinds = [['', '– wählen –'], ['text', 'Text'], ...files.map(f => [f, f.slice(5)]), ...(!src || src === 'text' || files.includes(src) ? [] : [[src, src.replace(/^file:/, '') + (src.startsWith('file:') ? ' (nicht da)' : '')]])];
+      return sel('src', 'Quelle', kinds) + (src === 'text' ? `<div class="row wide" style="align-items:start"><span>Text</span><textarea data-k="text" rows="2"></textarea></div>` : '')
+        + (src.startsWith('file:') ? num('gain', 'Pegel', 0.5, 'dB') : '') + num('layer', 'Ebene', 1, '', 'Höhere Ebenen liegen vorn')
+        + num('fadeIn', 'Einblenden', 0.1, 's') + num('fadeOut', 'Ausblenden', 0.1, 's', 'am Ende')
+        + `<div class="note">Lage, Aussehen, Kameras und die Bildausgabe stellt man in der App ein.</div>`;
+    }
     case 'scene': return sel('scene', 'Szene', [['', '– wählen –'], ...S.scenes.map(s => [s, s])]) + num('fade', 'Überblenden', 0.5, 's')
       + `<div class="note">Szenen baut man in der Ansicht <b>Bühne</b> und speichert sie oben links.</div>`;
-    case 'fade': return sel('target', 'Ziel-Cue', cueOpts(c.id, x => x.type === 'audio' || x.type === 'group'), 'Audio-Cue, dessen Pegel gefahren wird')
+    case 'fade': return sel('target', 'Ziel-Cue', cueOpts(c.id, x => ['audio', 'video', 'group'].includes(x.type)), 'Audio- oder Bild-Cue, der gefahren wird')
       + sel('obj', 'oder Objekt', [['', '–'], ['master', 'Master (Gesamtpegel)'], ...[...S.objs.keys()].filter(i => !i.startsWith('cue_')).map(i => [i, i]), ...(c.obj && c.obj !== 'master' && !S.objs.has(c.obj) ? [[c.obj, c.obj + ' (gerade nicht in der Szene)']] : [])], 'Objekt der Szene – hat Vorrang vor dem Ziel-Cue')
-      + num('gain', 'auf', 0.5, 'dB') + num('time', 'in', 0.1, 's') + chk('stop', 'danach anhalten / entfernen');
+      + (c.only === 'pic' ? '' : num('gain', 'auf', 0.5, 'dB')) + num('time', 'in', 0.1, 's') + chk('stop', 'danach anhalten / entfernen');
     case 'stop': return sel('target', 'Ziel-Cue', [['', 'alle laufenden Cues'], ...cueOpts(c.id).slice(1)]) + num('time', 'Ausblenden', 0.1, 's');
     case 'engine': return txt('addr', 'Adresse', '/obj/moewen1/gain') + txt('args', 'Werte', '-12 5', 'Mit Leerzeichen getrennt; Text mit Leerzeichen in \'…\'')
       + `<div class="note">Alle Befehle der Engine, z. B. <code>/obj/ID/move x y sek</code>, <code>/obj/ID/gain dB sek</code>, <code>/obj/ID/trigger</code>, <code>/room/preset salon</code>, <code>/obj/ID/bigben play voll</code>.</div>`;
@@ -209,9 +217,9 @@ function drawInsp() {
   if (S.sel.kind !== 'cue') { formKey = ''; return; }
   const c = cue(S.sel.id); if (!c) { formKey = ''; return select(null); }
   const T = TYPES[c.type];
-  const key = [c.id, c.type, cues().length, cues().map(x => x.number + x.name).join(), S.sources.length, S.scenes.join(), S.seqs.join(), JSON.stringify(Q.doc.settings.patches), [...S.objs.keys()].join()].join('|');
+  const key = [c.id, c.type, c.type === 'video' ? c.src + Q.media.length : c.only || '', cues().length, cues().map(x => x.number + x.name).join(), S.sources.length, S.scenes.join(), S.seqs.join(), JSON.stringify(Q.doc.settings.patches), [...S.objs.keys()].join()].join('|');
   if (key !== formKey) {
-    if (insp.contains(document.activeElement) && formKey.startsWith(c.id + '|' + c.type)) return fill(c);    // beim Tippen nicht neu aufbauen
+    if (insp.contains(document.activeElement) && formKey.startsWith(c.id + '|' + c.type + (c.type === 'video' ? '|' + c.src : ''))) return fill(c);    // beim Tippen nicht neu aufbauen
     formKey = key;
     insp.innerHTML = `<div class="phead"><h2><i style="color:${T.col}">${T.ico}</i> ${T.name}-Cue</h2><button class="sm fire" title="Diesen Cue jetzt starten (Doppelklick in der Liste)">▶</button><button class="sm halt" title="Anhalten">■</button></div>
       <div class="qf">
@@ -243,11 +251,11 @@ function fill(c) {
   $$('.qf [data-k]', insp).forEach(el => {
     if (el === document.activeElement) return;
     const v = c[el.dataset.k];
-    if (el.type === 'checkbox') el.checked = !!v; else if (v !== undefined) el.value = v;
+    if (el.type === 'checkbox') el.checked = !!v; else if (v !== undefined) el.value = v; else if (el.type === 'number') el.value = 0;
   });
   $$('[data-col]', insp).forEach(b => b.classList.toggle('on', b.dataset.col === (c.color || '')));
 }
-on('sel qdoc setup objs show', drawInsp);
+on('sel qdoc qmedia setup objs show', drawInsp);
 
 // ---------- Show-Einstellungen (Inspektor)
 let ports = null;
