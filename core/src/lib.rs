@@ -12,6 +12,7 @@ pub mod props;
 pub mod seq;
 pub mod show;
 pub mod stage;
+pub mod video;
 
 /// scsynth-Befehl mit Zeitpunkt (Sekunden auf der Uhr des Wirts)
 pub struct Event {

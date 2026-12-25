@@ -22,6 +22,9 @@ fn defaults(t: &str) -> Option<Vec<(&'static str, Value)>> {
     Some(match t {
         "audio" => vec![("src", json!("")), ("x", json!(0.0)), ("y", json!(-4.0)), ("gain", json!(0.0)),
                         ("fadeIn", json!(0.05)), ("width", json!(0.0))],
+        // Film, Standbild, Text, Kamera, Farbfläche – je nach `src`: file:… text cam:… url:… color:#rrggbb
+        "video" => vec![("src", json!("")), ("x", json!(0.0)), ("y", json!(-4.0)), ("gain", json!(0.0)),
+                        ("fadeIn", json!(0.0)), ("width", json!(0.0)), ("stage", json!(""))],
         "scene" => vec![("scene", json!("")), ("fade", json!(3.0))],
         "fade" => vec![("target", json!("")), ("obj", json!("")), ("gain", json!(-60.0)), ("time", json!(5.0)),
                        ("stop", json!(true))],
@@ -66,15 +69,33 @@ pub(super) fn extras(t: &str) -> Vec<(&'static str, Value)> {
         ("inlist", json!("")),     // Cue-Liste oder Cart, leer = Hauptliste
         ("cell", json!(0)),        // Platz im Cart
     ];
+    if t == "video" {
+        v.extend([
+            ("layer", json!(0)),       // höhere liegen vorn; bei Gleichstand der später gestartete
+            ("fit", json!("")),        // "" = ganz zu sehen | cover = füllt | stretch = verzerrt | orig = Bildpunkt für Bildpunkt
+            ("pic", json!({})),        // Lage und Farbe, siehe `PIC`
+            ("crop", json!([])),       // beschneiden: links, oben, rechts, unten (Teile des Bildes)
+            ("blend", json!("")),      // "" = darüber | add | screen | multiply
+            ("dur", json!(0.0)),       // Standzeit ohne Film, 0 = bis zum Stopp
+            ("fadeOut", json!(0.0)),   // Ausblenden vor dem Ende
+            ("hold", json!(false)),    // am Ende auf dem letzten Bild stehen bleiben
+            ("text", json!("")),
+            ("style", json!({})),      // Schrift: font size color align bold italic back shadow outline
+        ]);
+    }
     match t {
-        "audio" => v.extend([
+        "audio" | "video" => v.extend([
             ("start", json!(0.0)), ("end", json!(0.0)), ("loops", json!(1)), ("rate", json!(1.0)), ("keep", json!(false)),
             ("env", json!([])),    // Lautstärkekurve [[Stelle s, dB], …]
             ("slices", json!([])), // Abschnitte [[Anfang s, Anzahl], …], 0 = überspringen, -1 = endlos
             ("route", json!("")),  // "" = Ort im Raum, "direct" = Pegel je Lautsprecher
             ("levels", json!({})), // {Lautsprecher: [dB Kanal 1, dB Kanal 2]}
         ]),
-        "fade" => v.extend([("rel", json!(false)), ("curve", json!("")), ("rate", json!(0.0))]),
+        "fade" => v.extend([
+            ("rel", json!(false)), ("curve", json!("")), ("rate", json!(0.0)),
+            ("pic", json!({})),        // nur was hier steht, wird am Bild geblendet
+            ("only", json!("")),       // "pic" = den Ton in Ruhe lassen
+        ]),
         "group" => v.extend([("xfade", json!(0.0)), ("loop", json!(false)), ("shuffle", json!(false))]),
         _ => {}
     }

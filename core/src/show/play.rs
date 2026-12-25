@@ -91,7 +91,7 @@ impl Runner {
     }
     /// Wen „weiter“/„folgt“ startet: das nächste Geschwister. Am Ende einer „der Reihe nach“-Gruppe geht es hinter ihr
     /// weiter; in den anderen Gruppen und in Carts gibt es keine Ketten nach außen.
-    fn chain_next(&self, c: &Cue) -> Option<String> {
+    pub(super) fn chain_next(&self, c: &Cue) -> Option<String> {
         let (id, gid) = (s(c, "id"), s(c, "group"));
         if self.is_cart(&self.list_of(c)) {
             return None;
@@ -257,13 +257,14 @@ impl Runner {
         Active {
             id: s(&cue, "id").to_string(), serial: self.serial, cue, chain, state: "run", t0: now, pre: 0.0, dur: 0.0,
             started: false, due: None, hold: None, after: After::Nothing, off: 0.0, fade_in: None, player: None, scale: 1.0,
-            live: false, list: None,
+            live: false, list: None, frozen: false,
         }
     }
 
     // ------------------------------------------------------------ Uhrwerk
     /// Alles ausführen, was bis `now` fällig ist – in zeitlicher Reihenfolge.
     pub fn tick(&mut self, now: f64) {
+        self.sweep(now);
         let (mut last, mut same) = (f64::NEG_INFINITY, 0u32);
         loop {
             // früheste fällige Aufgabe; bei Gleichstand die ältere, Aufräumen zuletzt
@@ -465,6 +466,7 @@ impl Runner {
         }
         let Some(i) = self.active.iter().position(|a| a.serial == serial) else { return };
         let a = self.active.remove(i);
+        self.drop_pic(&a, 0.0, t);
         self.rates.retain(|r| r.id != a.id);
         self.settle = Some(t);
         self.state_dirty = true;
@@ -474,7 +476,7 @@ impl Runner {
     }
 
     /// Nachfolger starten, wenn der Nachlauf um ist; `over`: so viel davon ist schon vorbei
-    fn chain_later(&mut self, c: &Cue, t: f64, over: f64) {
+    pub(super) fn chain_later(&mut self, c: &Cue, t: f64, over: f64) {
         let post = x(c, "post");
         if post > over {
             self.pend.push(Pending { at: t + post - over, from: t - over, cue: c.clone(), hold: None });
@@ -650,7 +652,9 @@ impl Runner {
         match s(c, "type") {
             "wait" | "fade" => Some(f(c, "time")),
             "scene" => Some(f(c, "fade")),
-            "audio" if s(c, "src").starts_with("file:") => match self.file_player(c, 0.0, 0.0) {
+            "video" if !self.plays(c) => Some(f(c, "dur")).filter(|d| *d > 0.0),
+            "video" if b(c, "hold") => None,
+            "audio" | "video" if s(c, "src").starts_with("file:") => match self.file_player(c, 0.0, 0.0) {
                 Ok((Some(p), _, _)) => p.remaining(0.0),
                 _ => Some(0.0),
             },
@@ -732,7 +736,7 @@ impl Runner {
         }
         let mut now: HashMap<String, f64> = HashMap::new();
         let mut say = Vec::new();
-        for a in self.active.iter().filter(|a| a.started && s(&a.cue, "type") == "audio") {
+        for a in self.active.iter().filter(|a| a.started && !a.frozen && self.sounds(&a.cue)) {
             let list = self.list_of(&a.cue);
             let db: f64 = by
                 .iter()
@@ -778,8 +782,14 @@ impl Runner {
         self.rates.retain(|r| r.id != id);
         self.hand.retain(|h| h.target != id);
         self.pend.retain(|p| s(&p.cue, "id") != id);
+        if let Some(a) = &was {
+            self.drop_pic(a, fade, now);
+        }
         let Some(c) = self.cue(id).cloned().or(was.as_ref().map(|a| a.cue.clone())) else { return };
         match (s(&c, "type"), was.is_some()) {
+            (_, true) if was.as_ref().is_some_and(|a| a.started && !a.frozen && s(&a.cue, "type") == "video" && self.sounds(&a.cue)) => {
+                self.eng(format!("/obj/{}/remove", Self::obj_of(id)), vec![Val::F(fade.max(0.02))])
+            }
             ("audio", true) => self.eng(format!("/obj/{}/remove", Self::obj_of(id)), vec![Val::F(fade.max(0.02))]),
             ("seq", true) => self.eng("/seq/stop", vec![Val::S(s(&c, "seq").into())]),
             ("group", _) => {
@@ -825,6 +835,7 @@ impl Runner {
             }
         }
         let mut objs = Vec::new();
+        let loud: Vec<u64> = self.active.iter().filter(|a| a.started && !a.frozen && self.sounds(&a.cue)).map(|a| a.serial).collect();
         for a in self.active.iter_mut().filter(|a| hit.contains(&a.serial) && a.hold.is_some() != hold) {
             if hold {
                 a.hold = Some((now, a.due.map(|d| d - now)));
@@ -834,11 +845,12 @@ impl Runner {
                 a.due = rest.map(|r| now + r);
                 if let Some(p) = &mut a.player {
                     // die Quelle steht erst, wenn sie ausgeblendet ist
-                    p.shift((now - since - HOLD_FADE).max(0.0));
-                    a.due = Some(p.due());
+                    let fade = if loud.contains(&a.serial) { HOLD_FADE } else { 0.0 };
+                    p.shift((now - since - fade).max(0.0));
+                    a.due = (!a.frozen).then(|| p.due());
                 }
             }
-            if a.started && s(&a.cue, "type") == "audio" {
+            if loud.contains(&a.serial) {
                 objs.push(Self::obj_of(&a.id));
             }
         }
@@ -890,10 +902,11 @@ impl Runner {
         let id = self.target(c);
         match self.cue(id).map(|t| s(t, "type")) {
             Some("audio") => vec![Self::obj_of(id)],
+            Some("video") if self.active.iter().any(|a| a.id == id && a.started && !a.frozen && self.sounds(&a.cue)) => vec![Self::obj_of(id)],
             Some("group") => self
                 .active
                 .iter()
-                .filter(|a| a.started && s(&a.cue, "type") == "audio" && self.inside(&a.id, id))
+                .filter(|a| a.started && !a.frozen && self.sounds(&a.cue) && self.inside(&a.id, id))
                 .map(|a| Self::obj_of(&a.id))
                 .collect(),
             _ => vec![],
@@ -922,7 +935,22 @@ impl Runner {
         let kind = s(c, "type");
         let tgt = self.target(c).to_string();
         match kind {
-            "audio" if s(c, "src").starts_with("file:") => {
+            "video" if !self.plays(c) => {
+                if s(c, "src").is_empty() {
+                    return Err("kein Bild gewählt".into());
+                }
+                if let Some(n) = s(c, "src").strip_prefix("file:").filter(|n| !self.kinds.contains_key(*n)) {
+                    return Err(format!("Datei „{n}“ fehlt"));
+                }
+                let dur = f(c, "dur");
+                if dur > 0.0 && off >= dur {
+                    return Ok((Run::For(dur), After::Nothing));
+                }
+                let fade_in = self.active.iter().find(|a| a.serial == serial).and_then(|a| a.fade_in);
+                self.show_pic(c, serial, fade_in, t, off);
+                Ok((if dur > 0.0 { Run::For(dur) } else { Run::Open }, After::Nothing))
+            }
+            "audio" | "video" if s(c, "src").starts_with("file:") => {
                 let a = self.active.iter().find(|a| a.serial == serial);
                 let fade_in = a.and_then(|a| a.fade_in);
                 let (p, src, scale) = self.file_player(c, off, t)?;
@@ -932,7 +960,10 @@ impl Runner {
                     a.player = Some(p);
                     a.scale = scale;
                 }
-                Ok((Run::File, After::Remove(Self::obj_of(&id))))
+                if kind == "video" {
+                    self.show_pic(c, serial, fade_in, t, off);
+                }
+                Ok((Run::File, if self.sounds(c) { After::Remove(Self::obj_of(&id)) } else { After::Nothing }))
             }
             "audio" => {
                 let src = s(c, "src");
@@ -974,9 +1005,18 @@ impl Runner {
                     self.aux.push(MasterFade { cue: id, from: self.master, to, t0: t, sec: rest, steps, sent: 0 });
                     return Ok((Run::For(time), After::Nothing));
                 }
-                let objs = self.target_objs(c);
+                let only = s(c, "only") == "pic";
+                let objs = if only { vec![] } else { self.target_objs(c) };
+                let pics: Vec<String> = self
+                    .active
+                    .iter()
+                    .filter(|a| s(c, "obj").is_empty() && s(&a.cue, "type") == "video" && (a.id == tgt || self.inside(&a.id, &tgt)))
+                    .map(|a| a.id.clone())
+                    .collect();
+                self.fade_pics(c, &pics, rest, t);
+                let video = self.cue(&tgt).is_some_and(|c| s(c, "type") == "video");
                 let group = self.cue(&tgt).is_some_and(|c| s(c, "type") == "group") && s(c, "obj").is_empty();
-                if objs.is_empty() && !group {
+                if objs.is_empty() && !group && !video {
                     return Err("Fade ohne Ziel".into());
                 }
                 for obj in &objs {

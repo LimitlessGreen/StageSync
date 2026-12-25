@@ -31,12 +31,16 @@ impl Runner {
                 "audio" if s(c, "src").is_empty() => Some("kein Klang gewählt".into()),
                 "audio" if s(c, "src").starts_with("file:") => self.file_player(c, 0.0, 0.0).err(),
                 "audio" => self.sound(s(c, "src")).err(),
+                "video" if s(c, "src").is_empty() => Some("kein Bild gewählt".into()),
+                "video" if s(c, "src") == "text" => s(c, "text").trim().is_empty().then(|| "Text ist leer".into()),
+                "video" if self.plays(c) => self.file_player(c, 0.0, 0.0).err(),
+                "video" => s(c, "src").strip_prefix("file:").filter(|n| !self.kinds.contains_key(*n)).map(|n| format!("Datei „{n}“ fehlt")),
                 "scene" if s(c, "scene").is_empty() => Some("keine Szene gewählt".into()),
                 "scene" if !scenes.iter().any(|x| x == s(c, "scene")) => Some(format!("Szene „{}“ fehlt", s(c, "scene"))),
                 "fade" if !s(c, "obj").is_empty() => None,
                 "fade" => target("Blende").or_else(|| {
-                    let ok = self.cue(self.target(c)).is_some_and(|t| matches!(s(t, "type"), "audio" | "group"));
-                    (!ok).then(|| "Blende geht nur auf Audio-Cues, Gruppen, Objekte oder Master".into())
+                    let ok = self.cue(self.target(c)).is_some_and(|t| matches!(s(t, "type"), "audio" | "video" | "group"));
+                    (!ok).then(|| "Blende geht nur auf Audio- und Bild-Cues, Gruppen, Objekte oder Master".into())
                 }),
                 "stop" if s(c, "target").is_empty() => None,
                 "stop" => target("Stopp"),
@@ -48,8 +52,8 @@ impl Runner {
                 "reset" => target("Zurücksetzen"),
                 "load" => target("Laden"),
                 "devamp" => target("Devamp").or_else(|| {
-                    let ok = self.cue(self.target(c)).is_some_and(|t| s(t, "src").starts_with("file:"));
-                    (!ok).then(|| "Devamp geht nur auf Cues mit einer Audio-Datei".into())
+                    let ok = self.cue(self.target(c)).is_some_and(|t| self.plays(t));
+                    (!ok).then(|| "Devamp geht nur auf Cues mit einer Audio- oder Film-Datei".into())
                 }),
                 "arm" | "disarm" => target(if s(c, "type") == "arm" { "Scharfschalten" } else { "Entschärfen" }),
                 "target" => target("Zielwechsel").or_else(|| self.cue(s(c, "to")).is_none().then(|| "neues Ziel fehlt".into())),

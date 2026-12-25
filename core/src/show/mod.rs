@@ -9,10 +9,12 @@ mod check;
 mod cue;
 mod edit;
 mod file;
+mod pic;
 mod play;
 
 pub use cue::{clean_cue, day_time, default_settings, msc_bytes, normalize, parse_args, tc_frames, Cue};
 pub use file::{variant, Saved};
+pub use pic::{shape, Kind, PIC};
 
 use crate::player::{segments, Player, Step, SILENT};
 use cue::{b, s};
@@ -75,6 +77,8 @@ struct Active {
     /// Gruppe: läuft, bis in ihr nichts mehr läuft
     live: bool,
     list: Option<Playlist>,
+    /// Film steht am Ende auf dem letzten Bild
+    frozen: bool,
 }
 
 /// laufende Playlist-Gruppe
@@ -148,6 +152,9 @@ pub struct Runner {
     rates: Vec<RateFade>,
     /// Audio-Dateien der Show: Name → Länge in s
     media: HashMap<String, f64>,
+    /// Filme und Bilder unter ihnen
+    kinds: HashMap<String, Kind>,
+    layers: Vec<pic::Layer>,
     /// geladen mit Einstieg (Cue → s, negativ = vom Ende)
     loaded: HashMap<String, f64>,
     /// nur für diesen Lauf: scharf/unscharf und Ziele, von Cues geändert; nie in der Show-Datei
@@ -204,6 +211,8 @@ impl Runner {
             hand: Vec::new(),
             rates: Vec::new(),
             media: HashMap::new(),
+            kinds: HashMap::new(),
+            layers: Vec::new(),
             loaded: HashMap::new(),
             arm: HashMap::new(),
             retarget: HashMap::new(),

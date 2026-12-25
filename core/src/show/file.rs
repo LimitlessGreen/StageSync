@@ -38,7 +38,7 @@ impl Runner {
     /// Abschnitte, Kurve, Tempo, Quelle und Maßstab eines Datei-Cues
     fn file_parts(&self, c: &Cue) -> Result<(Vec<crate::player::Seg>, Vec<(f64, f64)>, f64, String, f64), String> {
         let name = s(c, "src").strip_prefix("file:").unwrap_or("");
-        let dur = *self.media.get(name).ok_or_else(|| format!("Audio-Datei „{name}“ fehlt"))?;
+        let dur = *self.media.get(name).ok_or_else(|| format!("Datei „{name}“ fehlt"))?;
         let rate = x(c, "rate").clamp(0.03, 33.0);
         let marks: Vec<(f64, i64)> = pairs(c.get("slices")).into_iter().map(|(a, n)| (a, n as i64)).collect();
         let mut segs = segments(dur, f(c, "start"), f(c, "end"), &marks);
@@ -68,6 +68,9 @@ impl Runner {
     }
 
     pub(super) fn emit_play(&mut self, c: &Cue, p: &Player, src: &str, fade_in: Option<f64>, t: f64) {
+        if !self.sounds(c) {
+            return;
+        }
         let obj = Self::obj_of(s(c, "id"));
         let (db, to, sec) = p.env_now(t);
         let mut j = json!({"src": src, "x": f(c, "x"), "y": f(c, "y"), "width": f(c, "width"), "gain": f(c, "gain"),
@@ -84,6 +87,8 @@ impl Runner {
 
     /// nächster Schritt einer laufenden Datei
     pub(super) fn play_step(&mut self, i: usize, t: f64) {
+        let loud = self.sounds(&self.active[i].cue);
+        let stay = b(&self.active[i].cue, "hold") && !self.in_playlist(&self.active[i].cue);
         let a = &mut self.active[i];
         let (id, serial) = (a.id.clone(), a.serial);
         let p = a.player.as_mut().expect("Abspielstelle");
@@ -93,6 +98,7 @@ impl Runner {
         let mut bends = 0;
         for st in steps {
             match st {
+                Step::Next(_) | Step::Env(..) if !loud => {}
                 Step::Next(n) => {
                     let (at, len) = n.unwrap_or((0.0, -1.0));
                     self.eng("/cue/seg", vec![Val::S(obj.clone()), Val::F(at), Val::F(len)]);
@@ -108,9 +114,33 @@ impl Runner {
                 Step::Passed => self.hand_over(&id, t),
                 Step::End => {
                     self.hand_over(&id, t);
-                    self.finish(serial, t, true, 0.0);
+                    if stay {
+                        self.freeze(serial, t);
+                    } else {
+                        self.finish(serial, t, true, 0.0);
+                    }
                 }
             }
+        }
+    }
+
+    fn in_playlist(&self, c: &Cue) -> bool {
+        self.cue(s(c, "group")).is_some_and(|g| s(g, "mode") == "playlist")
+    }
+
+    /// Film ist zu Ende und bleibt auf dem letzten Bild stehen; „folgt“ geht trotzdem weiter
+    fn freeze(&mut self, serial: u64, t: f64) {
+        let Some(a) = self.active.iter_mut().find(|a| a.serial == serial) else { return };
+        a.due = None;
+        a.dur = -1.0;
+        let (first, chain, c) = (!a.frozen, a.chain, a.cue.clone());
+        a.frozen = true;
+        self.state_dirty = true;
+        if first && self.sounds(&c) {
+            self.eng(format!("/obj/{}/remove", Self::obj_of(s(&c, "id"))), vec![Val::F(0.05)]);
+        }
+        if first && chain && s(&c, "cont") == "follow" {
+            self.chain_later(&c, t, 0.0);
         }
     }
 
@@ -156,8 +186,18 @@ impl Runner {
             let diff = |keys: &[&str]| keys.iter().any(|k| old.get(*k) != new.get(*k));
             let a = self.active.iter_mut().find(|a| a.id == id).unwrap();
             a.cue = new.clone();
-            if !a.started || s(&new, "type") != "audio" || diff(&["src"]) {
+            if !a.started || !matches!(s(&new, "type"), "audio" | "video") {
+                continue;
+            }
+            self.live_pic(&id, &old, &new);
+            if diff(&["src"]) {
                 continue; // anderer Klang: gilt ab dem nächsten Auslösen
+            }
+            if diff(&["start", "end", "slices", "loops", "rate", "keep", "env"]) {
+                self.recut(&id, &new, now);
+            }
+            if !self.sounds(&new) {
+                continue;
             }
             let obj = Self::obj_of(&id);
             if diff(&["gain"]) {
@@ -173,9 +213,6 @@ impl Runner {
                 let direct = s(&new, "route") == "direct";
                 let l = if direct { new.get("levels").cloned().unwrap_or(json!({})) } else { Value::Null };
                 self.eng(format!("/obj/{obj}/levels"), vec![Val::S(l.to_string())]);
-            }
-            if diff(&["start", "end", "slices", "loops", "rate", "keep", "env"]) {
-                self.recut(&id, &new, now);
             }
         }
     }
@@ -201,7 +238,8 @@ impl Runner {
         a.due = a.hold.is_none().then(|| p.due());
         a.player = Some(p);
         a.scale = scale;
-        if a.hold.is_some() {
+        a.frozen = false;
+        if a.hold.is_some() && self.sounds(c) {
             self.eng(format!("/obj/{}/pause", Self::obj_of(id)), vec![Val::I(1)]);
         }
         self.state_dirty = true;
@@ -212,7 +250,7 @@ impl Runner {
         let Some(a) = self.active.iter().find(|a| a.id == id) else { return };
         let (chain, c, held) = (a.chain, a.cue.clone(), a.hold.is_some());
         let off = self.entry(id, at);
-        if a.player.is_none() || held {
+        if a.player.is_none() || held || a.frozen {
             // auch aus der Pause: von dort weiter
             self.stop(id, 0.03, now);
             return self.fire_with(id, chain, now, off, None);
@@ -254,14 +292,20 @@ impl Runner {
         let Ok((segs, env, rate, src, scale)) = self.file_parts(&c) else { return false };
         let Some(p) = Player::resume(segs, rate, env, (saved.1, saved.2, saved.3, saved.4), gap, now) else { return false };
         self.emit_play(&c, &p, &src, Some(0.3), now);
-        let mut a = self.new_active(c, false, now);
+        let mut a = self.new_active(c.clone(), false, now);
         a.started = true;
         a.dur = p.remaining(now).unwrap_or(-1.0);
         a.due = Some(p.due());
-        a.after = After::Remove(Self::obj_of(&saved.0));
+        if self.sounds(&c) {
+            a.after = After::Remove(Self::obj_of(&saved.0));
+        }
         a.player = Some(p);
         a.scale = scale;
+        let serial = a.serial;
         self.active.push(a);
+        if s(&c, "type") == "video" {
+            self.show_pic(&c, serial, Some(0.3), now, 0.0);
+        }
         self.state_dirty = true;
         true
     }
@@ -272,7 +316,7 @@ impl Runner {
         let run: Vec<(Cue, f64)> = self
             .active
             .iter()
-            .filter(|a| a.player.is_some())
+            .filter(|a| a.player.is_some() && !a.frozen && self.sounds(&a.cue))
             .map(|a| (a.cue.clone(), a.hold.map(|h| h.0).unwrap_or(now)))
             .collect();
         for (c, at) in run {

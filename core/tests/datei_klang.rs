@@ -63,7 +63,8 @@ fn render(name: &str, cues: Value, media: &[(&str, Vec<Vec<f32>>)], steps: &[(f6
     let files: Vec<Media> = media.iter().map(|(n, c)| {
         let p = dir.join(n);
         wav(&p, c);
-        Media { name: n.to_string(), path: p.to_string_lossy().into(), stereo: c.len() > 1, seconds: c[0].len() as f64 / SR as f64 }
+        Media { name: n.to_string(), path: p.to_string_lossy().into(), stereo: c.len() > 1, seconds: c[0].len() as f64 / SR as f64,
+                kind: stagecore::show::Kind { sound: true, ..Default::default() } }
     }).collect();
     d.set_media(&files, 0.0);
     d.open_show(&json!({"cues": cues}).to_string(), "t", 0.0).unwrap();

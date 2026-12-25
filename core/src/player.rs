@@ -140,6 +140,16 @@ impl Player {
         self.t0
     }
 
+    /// Stelle, an der der laufende Abschnitt endet
+    pub fn seg_stop(&self) -> f64 {
+        self.segs[self.i].1
+    }
+
+    /// Stelle, an der es danach weitergeht; None = zu Ende
+    pub fn next_start(&self) -> Option<f64> {
+        self.peek().map(|(i, _, _)| self.segs[i].0)
+    }
+
     /// Restlänge des laufenden Abschnitts in Sekunden der Datei
     pub fn seg_rest(&self, t: f64) -> f64 {
         self.segs[self.i].1 - self.pos(t)

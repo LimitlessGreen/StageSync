@@ -5,7 +5,7 @@
 //! bei Änderung, Wiederherstellen, MIDI-Fader, `/engine/restart`. Dateien und Neustart erledigt der Wirt: `take_host`.
 
 use crate::seq::{self, Seqs};
-use crate::show::{variant, Out, Runner, Val};
+use crate::show::{variant, Kind, Out, Runner, Val};
 use crate::stage::{Config, Layout, Load, Stage};
 use crate::Event;
 use serde_json::Value;
@@ -29,6 +29,8 @@ pub struct Media {
     pub path: String,
     pub stereo: bool,
     pub seconds: f64,
+    /// Bild und Ton darin; Standbilder haben keine Länge
+    pub kind: Kind,
 }
 
 pub struct Desk {
@@ -59,8 +61,9 @@ impl Desk {
 
     /// Audio-Dateien der Shows, siehe `Media`
     pub fn set_media(&mut self, media: &[Media], now: f64) {
-        self.runner.set_media(media.iter().map(|m| (m.name.clone(), m.seconds)).collect());
-        let files: Vec<(String, String, bool)> = media.iter().map(|m| (m.name.clone(), m.path.clone(), m.stereo)).collect();
+        self.runner.set_media(media.iter().filter(|m| !m.kind.still).map(|m| (m.name.clone(), m.seconds)).collect());
+        self.runner.set_kinds(media.iter().map(|m| (m.name.clone(), m.kind)).collect());
+        let files: Vec<(String, String, bool)> = media.iter().filter(|m| m.kind.sound).map(|m| (m.name.clone(), m.path.clone(), m.stereo)).collect();
         self.stage.set_media(&files, now);
     }
 
