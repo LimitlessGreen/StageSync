@@ -2755,6 +2755,11 @@ impl Stage {
         Value::Object(all)
     }
 
+    /// stumm? None = gibt es nicht
+    pub fn muted(&self, id: &str) -> Option<bool> {
+        self.idx(id).map(|i| self.objects[i].mute)
+    }
+
     pub fn has_obj(&self, id: &str) -> bool {
         self.idx(id).is_some()
     }

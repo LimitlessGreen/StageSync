@@ -30,8 +30,10 @@ mod net;
 mod psn;
 mod record;
 mod showio;
+mod soundcheck;
 mod ui;
 mod video;
+mod wing;
 mod wire;
 
 use chrono::{Datelike, Local, Timelike};
@@ -464,6 +466,9 @@ struct Host {
     video: video::Video,
     previews: Arc<video::Previews>,
     t_video: f64,
+    check: soundcheck::Soundcheck,
+    web: Arc<soundcheck::Web>,
+    t_live: f64,
 }
 
 enum Next {
@@ -540,7 +545,8 @@ impl Host {
         let media = Media::open(&opt.data);
         let start = Instant::now();
         let previews = Arc::new(video::Previews::default());
-        let net = Net::start(NetCfg { media: media.files(), start, previews: previews.clone(), root: opt.root.clone(), host: opt.host.clone(), http_port: opt.http_port,
+        let web = Arc::new(soundcheck::Web::default());
+        let net = Net::start(NetCfg { check: web.clone(), media: media.files(), start, previews: previews.clone(), root: opt.root.clone(), host: opt.host.clone(), http_port: opt.http_port,
                                       ws_port: opt.ws_port, pin: opt.pin.clone() })?;
         if opt.host != "127.0.0.1" && env::var("SC80_MDNS").map(|v| v != "0").unwrap_or(true) {
             match find::announce(opt.http_port, opt.ws_port, !opt.pin.is_empty(), opt.backup) {
@@ -600,7 +606,8 @@ impl Host {
             format!("http://{host}:{}", env::var("SHOW_PRIMARY_HTTP").ok().and_then(|p| p.parse().ok()).unwrap_or(opt.http_port))
         };
         let video = video::Video::new(&opt.data);
-        let mut h = Host { video, previews, t_video: 0.0, opt, desk, engine, start, ntp0, cmd, defs, plugin_file, has_vst,
+        let check = soundcheck::Soundcheck::new(&opt.data);
+        let mut h = Host { check, web, t_live: 0.0, video, previews, t_video: 0.0, opt, desk, engine, start, ntp0, cmd, defs, plugin_file, has_vst,
                               debug: env::var("SC80_DEBUG").is_ok(), net, sent: Vec::new(), cpu: 0.0,
                               t_state: 0.0, t_slow: 0.0, t_show: 0.0, io, io_cfg: String::new(), t_scan: 0.0,
                               mirrors: HashMap::new(), t_hb: 0.0, standby, mirror_tx, mirror_rx, primary_url,
@@ -739,6 +746,7 @@ impl Host {
         if let (Some(s), false) = (self.opt.scene.clone(), restore_full) {
             self.desk.command("/scene/load", &[Val::S(s), Val::F(2.0)], now);
         }
+        self.check.engine_ready();
         Ok(())
     }
 
@@ -858,6 +866,35 @@ impl Host {
         r
     }
 
+    /// Soundcheck einen Takt weiter, und was er will, ausführen
+    fn run_check(&mut self, now: f64) {
+        let standby = self.standby.load(Ordering::Relaxed);
+        let stage = &self.desk.stage;
+        for d in self.check.tick(now, self.desk.runner.locked, standby, &self.web, &|m| stage.muted(&format!("mic{m}"))) {
+            match d {
+                soundcheck::Do::Cmd(addr, args) => {
+                    self.desk.command(&addr, &args, now);
+                    if !addr.ends_with("/strip") {
+                        self.to_mirrors("/mirror/eng", vec![json!(addr), json!(mirror::val_json(&args))]);
+                    }
+                }
+                soundcheck::Do::Osc(after, m) => self.engine.send(&osc::bundle(self.ntp0 + now + LEAD + after, &[&m])),
+                soundcheck::Do::Log(level, text) => self.show_log(level, &text),
+                soundcheck::Do::Save => {
+                    let j = self.check.conf_json();
+                    self.write("soundcheck.json", &j);
+                    self.to_mirrors("/mirror/check", vec![json!(j)]);
+                }
+            }
+        }
+        if now >= self.t_live {
+            self.t_live = now + 0.2;
+            let (conf, live) = (self.check.app_json(now).to_string(), self.check.live_json().to_string());
+            self.publish("/soundcheck/conf", msg("/soundcheck/conf", vec![json!(conf)]));
+            self.publish("/soundcheck/live", msg("/soundcheck/live", vec![json!(live)]));
+        }
+    }
+
     fn set_test(&mut self, t: Option<(u64, String)>) {
         self.to_players("/video/test", vec![json!(t.is_some()), json!(t.as_ref().map(|t| t.1.as_str()).unwrap_or(""))]);
         self.video.test = t;
@@ -953,6 +990,7 @@ impl Host {
                             }
                         }
                     }
+                    "/mirror/check" => self.check.mirror(&text(&a, 0)),
                     "/mirror/pics" => {
                         let v: Value = serde_json::from_str(&text(&a, 0)).unwrap_or(Value::Null);
                         self.desk.with_runner(now, |r| r.resume_pics(&v, 0.0, now));
@@ -1029,6 +1067,7 @@ impl Host {
                 self.net.send_to(id, msg("/mirror/state", vec![json!(state)]));
                 self.net.send_to(id, msg("/mirror/media", vec![json!(self.media_sizes()), json!(self.opt.http_port)]));
                 self.net.send_to(id, msg("/mirror/rig", vec![json!(self.video.rig.to_string())]));
+                self.net.send_to(id, msg("/mirror/check", vec![json!(self.check.conf_json())]));
                 self.net.send_to(id, msg("/mirror/pics", vec![json!(self.desk.runner.pics_saved(now).to_string())]));
                 self.net.send_to(id, msg("/mirror/play", vec![json!(json!(self.desk.runner.playing(now)).to_string())]));
                 let lock = mirror::val_json(&[Val::I(self.desk.runner.locked as i64)]);
@@ -1087,6 +1126,13 @@ impl Host {
                     Ok(r) => self.set_rig(r),
                     Err(e) => self.show_log("err", &format!("Bild-Ausgänge: {e}")),
                 }
+                return;
+            }
+            a if a.starts_with("/soundcheck/") => {
+                if standby {
+                    return self.show_log("warn", "Backup im Mitlauf: Änderungen bitte am Hauptrechner");
+                }
+                self.check.command(&a[12..], &args);
                 return;
             }
             "/show/versions" => {
@@ -1185,6 +1231,7 @@ impl Host {
             all.push(json!({"id": "", "level": "err", "text": format!("MIDI-Eingang „{}“ nicht gefunden", want("midiIn"))}));
         }
         all.extend(self.video.check(&self.desk.runner.doc["cues"]));
+        all.extend(self.check.check(self.now()));
         self.publish("/show/check", msg("/show/check", vec![json!(Value::Array(all).to_string())]));
     }
 
@@ -1533,7 +1580,7 @@ impl Host {
         self.join_files(now);
         // Antworten der Engine
         for (addr, args) in self.engine.replies() {
-            if self.debug && !addr.starts_with("/n_") && addr != "/meters" {
+            if self.debug && !addr.starts_with("/n_") && addr != "/meters" && addr != "/inmeters" {
                 log("engine→", &format!("{addr} {args:?}"));
             }
             match addr.as_str() {
@@ -1552,6 +1599,10 @@ impl Host {
                     }).collect();
                     self.net.broadcast(&msg("/meters", peaks));
                 }
+                "/inmeters" => {
+                    let v: Vec<f64> = args.iter().skip(2).map(|v| if let Val::F(x) = v { *x } else { 0.0 }).collect();
+                    self.check.levels(&v, now);
+                }
                 "/status.reply" => {
                     if let Some(Val::F(c)) = args.get(5) {
                         self.cpu = *c;
@@ -1566,6 +1617,7 @@ impl Host {
                 _ => self.desk.engine_reply(&addr, &args, now),
             }
         }
+        self.run_check(now);
         let ev = self.desk.advance(now);
         self.send_loads();
         // Warten nur, wenn ein Einsatz einen Klang braucht, der noch nicht geladen ist – sonst spielte er einen leeren Puffer

@@ -5,6 +5,7 @@
 //! Alles hier läuft in eigenen Threads und fasst den Kern nicht an: Befehle gehen als `In` an den Takt des Wirts.
 
 use crate::media::MediaFiles;
+use crate::soundcheck::Web;
 use crate::video::Previews;
 use crate::wire;
 use serde_json::{json, Value};
@@ -60,6 +61,8 @@ pub struct NetCfg {
     /// Nullpunkt der Uhr des Wirts; die Bildrechner gleichen sich danach ab
     pub start: Instant,
     pub previews: Arc<Previews>,
+    /// Soundcheck der Darsteller: eigener Schlüssel statt PIN, kein Zugriff auf die Show
+    pub check: Arc<Web>,
 }
 
 pub fn msg(addr: &str, args: Vec<Value>) -> String {
@@ -428,6 +431,18 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
     let path = pct_decode(&path.replace('+', "%2B"));
     let q = query(q);
     let root = &cfg.root;
+    let arg = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
+    if let Some(what) = path.strip_prefix("/soundcheck/") {
+        let v = match (req.method(), what) {
+            (Method::Get, "state") => cfg.check.view(arg("k"), arg("me")),
+            (Method::Post, "do") => cfg.check.act(arg("k"), arg("me"), arg("do"), arg("id")).then(|| json!({"ok": true})),
+            _ => None,
+        };
+        return match v {
+            Some(v) => reply_json(req, 200, v),
+            None => reply_json(req, 403, json!({"error": "Der QR-Code gilt nicht mehr"})),
+        };
+    }
     if *req.method() == Method::Post {
         if !cfg.pin.is_empty() && q.get("pin") != Some(&cfg.pin) {
             return reply_json(req, 403, json!({"error": "PIN fehlt oder falsch"}));
@@ -499,7 +514,11 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
         Some(r) => (root.join("samples/lib"), r.to_string()),
         None => (root.join("ui"), path.trim_start_matches('/').to_string()),
     };
-    let rel = if rel.is_empty() { "index.html".to_string() } else { rel };
+    let rel = match rel.as_str() {
+        "" => "index.html".to_string(),
+        "soundcheck" => "soundcheck.html".to_string(),
+        _ => rel,
+    };
     if rel.split('/').any(|p| p == ".." || p.starts_with('.')) || rel.contains('\\') {
         return reply(req, 404, b"nicht gefunden".to_vec(), "text/plain; charset=utf-8");
     }
