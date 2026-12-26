@@ -1,6 +1,7 @@
 // Anzeige-Texte für Cues, wie im Browser-Pult (ui/js/showcore.js).
 import 'package:material_ui/material_ui.dart';
 
+import '../showcontrol/ui/design_system/sc_colors.dart';
 import 'media.dart';
 import 'stage_link.dart';
 import 'video.dart';
@@ -19,33 +20,42 @@ class CueIcon extends StatelessWidget {
   const CueIcon(this.type, {super.key, this.size = 18});
   @override
   Widget build(BuildContext context) => Tooltip(
-      message: type.name, child: Icon(type.icon, size: size, color: type.col));
+      message: type.name,
+      child: Icon(type.icon, size: size, color: ScColors.textSecondary));
 }
 
+/// Farben der Zeitbalken. Sie meiden die Zustandsfarben (grün, blau, gelb, rot), damit ein Balken nie wie „läuft“ aussieht.
+const _ton = Color(0xFFB39CFF),
+    _licht = Color(0xFFFFAD6B),
+    _szene = Color(0xFFD3C4A2),
+    _bild = Color(0xFFF29BD0),
+    _netz = Color(0xFF9CC9CF),
+    _grau = Color(0xFFA3A3A1);
+
 const cueTypes = <String, CueType>{
-  'audio': CueType('Audio', Icons.music_note, Color(0xFF4F8FD8)),
-  'video': CueType('Bild', Icons.movie_outlined, Color(0xFFE8A37A)),
-  'scene': CueType('Szene', Icons.blur_on, Color(0xFF3FB0A0)),
-  'fade': CueType('Fade', Icons.trending_down, Color(0xFFB98CF0)),
-  'stop': CueType('Stopp', Icons.stop, Color(0xFFE2574C)),
-  'engine': CueType('Engine', Icons.memory, Color(0xFFC9733B)),
-  'seq': CueType('Ablauf', Icons.timeline, Color(0xFFC9733B)),
-  'ma3': CueType('MA3', Icons.lightbulb_outline, Color(0xFFE0C03A)),
-  'osc': CueType('OSC', Icons.cell_tower, Color(0xFF5CC46A)),
-  'midi': CueType('MIDI', Icons.piano, Color(0xFFD85A9A)),
-  'msc': CueType('MSC', Icons.sync_alt, Color(0xFFD85A9A)),
-  'wait': CueType('Warten', Icons.hourglass_empty, Color(0xFF8A93A2)),
-  'memo': CueType('Notiz', Icons.sticky_note_2_outlined, Color(0xFF8A93A2)),
-  'group': CueType('Gruppe', Icons.folder_outlined, Color(0xFF8FA3C8)),
-  'start': CueType('Start', Icons.play_circle_outline, Color(0xFF5CC46A)),
-  'goto': CueType('Gehe zu', Icons.subdirectory_arrow_right, Color(0xFF8FA3C8)),
-  'pause': CueType('Anhalten', Icons.pause, Color(0xFFE0A63A)),
-  'load': CueType('Laden', Icons.start, Color(0xFF8FA3C8)),
-  'devamp': CueType('Schleife verlassen', Icons.redo, Color(0xFF4F8FD8)),
-  'reset': CueType('Zurücksetzen', Icons.restart_alt, Color(0xFF8FA3C8)),
-  'arm': CueType('Scharf', Icons.toggle_on_outlined, Color(0xFF8FA3C8)),
-  'disarm': CueType('Unscharf', Icons.toggle_off_outlined, Color(0xFF8FA3C8)),
-  'target': CueType('Zielwechsel', Icons.ads_click, Color(0xFF8FA3C8)),
+  'audio': CueType('Audio', Icons.volume_up_outlined, _ton),
+  'video': CueType('Bild', Icons.videocam_outlined, _bild),
+  'scene': CueType('Szene', Icons.landscape_outlined, _szene),
+  'fade': CueType('Fade', Icons.trending_down, _ton),
+  'stop': CueType('Stopp', Icons.stop, _grau),
+  'engine': CueType('Engine', Icons.memory, _netz),
+  'seq': CueType('Ablauf', Icons.timeline, _szene),
+  'ma3': CueType('MA3', Icons.lightbulb_outline, _licht),
+  'osc': CueType('OSC', Icons.cell_tower, _netz),
+  'midi': CueType('MIDI', Icons.piano, _netz),
+  'msc': CueType('MSC', Icons.sync_alt, _netz),
+  'wait': CueType('Warten', Icons.hourglass_empty, _grau),
+  'memo': CueType('Notiz', Icons.description_outlined, _grau),
+  'group': CueType('Gruppe', Icons.folder_outlined, _grau),
+  'start': CueType('Start', Icons.play_circle_outline, _grau),
+  'goto': CueType('Gehe zu', Icons.subdirectory_arrow_right, _grau),
+  'pause': CueType('Anhalten', Icons.pause, _grau),
+  'load': CueType('Laden', Icons.start, _grau),
+  'devamp': CueType('Schleife verlassen', Icons.redo, _grau),
+  'reset': CueType('Zurücksetzen', Icons.restart_alt, _grau),
+  'arm': CueType('Scharf', Icons.toggle_on_outlined, _grau),
+  'disarm': CueType('Unscharf', Icons.toggle_off_outlined, _grau),
+  'target': CueType('Zielwechsel', Icons.ads_click, _grau),
 };
 
 CueType typeOf(Map<String, dynamic> c) =>
@@ -315,6 +325,16 @@ String cueInfo(StageLink l, Map<String, dynamic> c) {
   return '';
 }
 
+/// Wirkung in Kurzform für Listen, in denen Name und Länge schon stehen: bei Ton der Pegel, sonst wie [cueInfo]
+String cueShort(StageLink l, Map<String, dynamic> c) => switch (c['type']) {
+      'audio' => db(c['gain']),
+      'scene' =>
+        _s(c['scene']).isEmpty ? 'keine Szene gewählt' : _s(c['scene']),
+      'ma3' => _s(c['cmd']).isEmpty ? 'kein Befehl' : _s(c['cmd']),
+      'wait' => '',
+      _ => cueInfo(l, c)
+    };
+
 /// Länge: 3:25 · unter zehn Sekunden mit Zehntel (0:03,6)
 String fmtLen(double s) {
   if (s < 9.95) return fmtT(s).replaceFirst(',0', '');
@@ -426,6 +446,85 @@ Map<String, dynamic>? cueAfter(StageLink l, Map<String, dynamic> c) {
     chain = contOf(x) != null;
   }
   return null;
+}
+
+/// Wie lange ein Cue läuft: −1 = endlos, 0 = löst nur etwas aus, null = unbekannt oder ohne Dauer
+double? cueLen(StageLink l, Map<String, dynamic> c) {
+  switch (c['type']) {
+    case 'wait' || 'fade' || 'stop':
+      return num0(c['time']);
+    case 'scene':
+      return num0(c['fade']);
+    case 'audio':
+      if (_s(c['src']).startsWith('file:')) return playTime(l, c);
+      final mode = l.sources
+          .where((x) => x.$1 == _s(c['src']))
+          .map((x) => x.$3)
+          .firstOrNull;
+      return mode == null || mode == 'oneshot' ? null : -1;
+    case 'video':
+      if (isMovie(l.mediaOf(_s(c['src'])))) {
+        return c['hold'] == true ? -1 : playTime(l, c);
+      }
+      final d = num0(c['dur']);
+      return d > 0 ? d : -1;
+    case 'memo' || 'group':
+      return null;
+  }
+  return 0;
+}
+
+/// Balken in der Zeitspalte: wann der Cue nach dem GO losgeht und wie lange er läuft (wie [cueLen])
+typedef CueBar = ({double at, double len});
+
+/// Balken aller Cues der gezeigten Liste, ab dem GO, das sie auslöst. Ketten rechnen wie der Server:
+/// „startet mit“ ab dem Lauf, „folgt“ ab dem Ende, jeweils plus Nachlauf.
+Map<String, CueBar> cueBars(StageLink l) {
+  const never = double.infinity; // Vorgänger endet nie von selbst
+  final out = <String, CueBar>{};
+  final run = <String, double>{}, next = <String, double>{};
+  for (final c in l.listCues) {
+    final id = _s(c['id']), up = _s(c['group']);
+    final base = run[up] ?? 0;
+    final at = (next[up] ?? base) + num0(c['pre']);
+    run[id] = at;
+    final len = cueLen(l, c);
+    if (len != null && at.isFinite) out[id] = (at: at, len: len);
+    final end = len == null || len < 0 ? never : at + len;
+    final g = up.isEmpty ? null : l.cue(up);
+    final double? then = switch (g?['mode']) {
+      null || 'first' => switch (c['cont']) {
+          'continue' => at + num0(c['post']),
+          'follow' => end + num0(c['post']),
+          _ => null
+        },
+      'playlist' => end -
+          (end.isFinite
+              ? num0(g?['xfade']).clamp(0.0, (len ?? 0) / 2).toDouble()
+              : 0),
+      _ => null
+    };
+    then == null ? next.remove(up) : next[up] = then;
+  }
+  return out;
+}
+
+/// Zeiten, die schon vorher feststehen: geladene Stelle, Vorlauf, Blendzeit, Länge der Datei
+String plannedText(StageLink l, Map<String, dynamic> c) {
+  final at = l.loaded[c['id']];
+  if (at != null) return 'ab ${fmtLen(at < 0 ? -at : at)}';
+  final pre = num0(c['pre']) > 0 ? '+${numText(c['pre'])} s' : '';
+  final len = switch (c['type']) {
+    'fade' || 'wait' => '${numText(c['time'])} s',
+    'scene' => '${numText(c['fade'])} s',
+    'audio' || 'video' => switch (playTime(l, c)) {
+        null => '',
+        < 0 => 'endlos',
+        final x => fmtLen(x)
+      },
+    _ => ''
+  };
+  return [pre, len].where((x) => x.isNotEmpty).join(' · ');
 }
 
 /// Farbe eines Cues; ist er schon gelaufen und hat eine zweite Farbe, dann diese

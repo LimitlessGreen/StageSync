@@ -1,6 +1,8 @@
-// Cue-Liste bearbeiten: Listen und Carts, Auswahl, Kopieren, Ziehen; rechts der Inspektor, darunter die Wellenform.
-// Breit: alles nebeneinander. Schmal (Handy): der Inspektor öffnet als eigene Seite.
+// Cue-Liste bearbeiten: Auswahl, Kopieren, Ziehen. Breit: links der Inspektor, in der Mitte die Liste mit
+// Zeitbalken ab GO, rechts die Palette für neue Cues, darunter die Wellenform. Schmal (Handy): der Inspektor
+// kommt als Blatt von unten, Liste und GO bleiben zu sehen.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
@@ -17,6 +19,7 @@ import 'fields.dart';
 import 'media.dart';
 import 'media_screen.dart';
 import 'stage_link.dart';
+import 'transport.dart' show runText;
 import 'wave_editor.dart';
 
 /// Cue-Arten im Menü „Neuer Cue“, in Gruppen
@@ -60,6 +63,16 @@ const _aims = {
   'disarm', 'target', 'reset'
 };
 
+/// Die häufigsten Arten stehen direkt in der Palette, der Rest unter „Mehr“
+const _palette = {
+  'audio': 'Ton',
+  'video': 'Bild',
+  'ma3': 'Licht',
+  'scene': 'Szene',
+  'group': 'Gruppe',
+  'memo': 'Notiz'
+};
+
 class CuePane extends StatefulWidget {
   final StageLink l;
   const CuePane(this.l, {super.key});
@@ -75,7 +88,11 @@ class _CuePaneState extends State<CuePane> {
   /// am Handy: Antippen fügt zur Auswahl hinzu (nach langem Druck)
   bool _collect = false;
   bool _wide = false;
-  bool _pageOpen = false;
+
+  /// Handy: Blatt mit dem Inspektor offen, und wie viel der Höhe es nimmt (1 = alles)
+  bool _sheet = false;
+  double _part = _half;
+  static const _half = 0.6;
   bool _dropping = false;
 
   /// Platz im Cart, auf den der nächste neue Cue kommt
@@ -129,11 +146,18 @@ class _CuePaneState extends State<CuePane> {
     _select(id);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
-      final p = _scroll.position;
-      final i = _shown.indexWhere((c) => c['id'] == id);
-      _scroll.jumpTo(
-          (i * 45.0 - p.viewportDimension / 3).clamp(0.0, p.maxScrollExtent));
+      _scrollTo(id);
     });
+  }
+
+  double get _rowH => _wide ? 42 : 56;
+
+  void _scrollTo(String id) {
+    if (!mounted || !_scroll.hasClients) return;
+    final p = _scroll.position;
+    final i = _shown.indexWhere((c) => c['id'] == id);
+    _scroll.jumpTo(
+        (i * _rowH - p.viewportDimension / 3).clamp(0.0, p.maxScrollExtent));
   }
 
   @override
@@ -232,7 +256,7 @@ class _CuePaneState extends State<CuePane> {
       _collect = false;
     });
     if (_wide || id.isEmpty) return;
-    _openPage();
+    _openSheet();
   }
 
   void _toggle(String id) => setState(() {
@@ -277,6 +301,7 @@ class _CuePaneState extends State<CuePane> {
     return CueInspector(l, cs,
         key: ValueKey('insp:${_ids.join(',')}'),
         wave: page || !_wavePanel,
+        strip: !page,
         onDelete: _delete,
         onDuplicate: _duplicate);
   }
@@ -284,26 +309,24 @@ class _CuePaneState extends State<CuePane> {
   /// steht die Wellenform unter der Liste?
   bool _wavePanel = false;
 
-  void _openPage() {
-    if (_pageOpen) return;
-    _pageOpen = true;
-    Navigator.of(context)
-        .push(MaterialPageRoute<void>(
-            builder: (_) => ListenableBuilder(
-                listenable: l,
-                builder: (context, _) {
-                  final cs = _chosen;
-                  return Scaffold(
-                    appBar: AppBar(
-                        title: Text(cs.length == 1
-                            ? cueTitle(cs.first)
-                            : cs.isEmpty
-                                ? 'Cue'
-                                : '${cs.length} Cues')),
-                    body: _inspector(page: true),
-                  );
-                })))
-        .then((_) => _pageOpen = false);
+  void _openSheet() {
+    if (_sheet) return;
+    setState(() {
+      _sheet = true;
+      _part = _half;
+    });
+    // die Liste ist jetzt niedriger: der gewählte Cue soll zu sehen bleiben
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollTo(_sel));
+  }
+
+  void _closeSheet() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _sheet = false;
+      _set = {};
+      _sel = '';
+      _collect = false;
+    });
   }
 
   // -------------------------------------------------------------- Befehle
@@ -425,11 +448,12 @@ class _CuePaneState extends State<CuePane> {
       }
     }
     l.op({'op': 'del', 'ids': ids});
-    // nur die Auswahl weiterrücken, keine Inspektor-Seite öffnen
+    // nur die Auswahl weiterrücken, am Handy das Blatt schließen
     setState(() {
       _sel = next;
       _set = {if (next.isNotEmpty) next};
       _collect = false;
+      _sheet = false;
     });
   }
 
@@ -583,6 +607,84 @@ class _CuePaneState extends State<CuePane> {
   }
 
   // -------------------------------------------------------------- Ansicht
+  /// Menü mit allen Cue-Arten
+  Widget _addMenu(Widget child) => PopupMenuButton<String>(
+        key: const Key('addCue'),
+        enabled: !_locked,
+        tooltip: 'Neuen Cue hinter dem gewählten anlegen',
+        constraints: BoxConstraints(
+            minWidth: 280,
+            maxWidth:
+                (MediaQuery.sizeOf(context).width - 24).clamp(280.0, 560.0)),
+        onSelected: _add,
+        itemBuilder: (_) => [
+          for (final (i, part) in _typeTips.indexed) ...[
+            if (i > 0) const PopupMenuDivider(),
+            for (final t in part.keys)
+              PopupMenuItem(
+                key: Key('new:$t'),
+                height: 40,
+                value: t,
+                child: Row(children: [
+                  CueIcon(cueTypes[t]!),
+                  const SizedBox(width: 12),
+                  SizedBox(
+                      width: 136,
+                      child: Text(cueTypes[t]!.name,
+                          overflow: TextOverflow.ellipsis)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                      child: Text(part[t]!,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: ScColors.textSecondary, fontSize: 12))),
+                ]),
+              ),
+          ]
+        ],
+        child: child,
+      );
+
+  static const _gutter = 88.0;
+
+  /// Palette rechts über der Liste: ein Druck legt den Cue hinter dem gewählten an
+  Widget _tools() {
+    Widget face(IconData icon, String text) => SizedBox(
+          width: 64,
+          height: 50,
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 19, color: ScColors.textPrimary),
+            const SizedBox(height: 3),
+            Text(text, style: const TextStyle(fontSize: 11.5)),
+          ]),
+        );
+    return Material(
+      color: ScColors.surface2,
+      elevation: 8,
+      shadowColor: Colors.black,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final e in _palette.entries)
+            Tooltip(
+              message: _typeTips
+                  .expand((m) => m.entries)
+                  .firstWhere((x) => x.key == e.key)
+                  .value,
+              child: InkWell(
+                  key: Key('add:${e.key}'),
+                  canRequestFocus: false,
+                  onTap: () => _add(e.key),
+                  child: face(cueTypes[e.key]!.icon, e.value)),
+            ),
+          _addMenu(face(Icons.more_horiz, 'Mehr')),
+        ]),
+      ),
+    );
+  }
+
   Widget _toolbar(double width) {
     final tight = width < 560;
     final some = _set.isNotEmpty;
@@ -601,61 +703,25 @@ class _CuePaneState extends State<CuePane> {
                         const TextStyle(color: ScColors.textDim, fontSize: 12)),
             ]));
     return Container(
-      decoration: const BoxDecoration(
-          color: ScColors.surface,
-          border: Border(bottom: BorderSide(color: ScColors.divider))),
-      padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+      height: 48,
+      color: _wide ? null : ScColors.bar,
+      padding: const EdgeInsets.only(left: 12, right: 6),
       child: Row(children: [
-        PopupMenuButton<String>(
-          key: const Key('addCue'),
-          enabled: !_locked,
-          tooltip: 'Neuen Cue hinter dem gewählten anlegen',
-          constraints: BoxConstraints(
-              minWidth: 280,
-              maxWidth:
-                  (MediaQuery.sizeOf(context).width - 24).clamp(280.0, 560.0)),
-          onSelected: _add,
-          itemBuilder: (_) => [
-            for (final (i, part) in _typeTips.indexed) ...[
-              if (i > 0) const PopupMenuDivider(),
-              for (final t in part.keys)
-                PopupMenuItem(
-                  key: Key('new:$t'),
-                  height: 40,
-                  value: t,
-                  child: Row(children: [
-                    CueIcon(cueTypes[t]!),
-                    const SizedBox(width: 12),
-                    SizedBox(
-                        width: 136,
-                        child: Text(cueTypes[t]!.name,
-                            overflow: TextOverflow.ellipsis)),
-                    const SizedBox(width: 10),
-                    Expanded(
-                        child: Text(part[t]!,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: ScColors.textSecondary, fontSize: 12))),
-                  ]),
-                ),
-            ]
-          ],
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            decoration: BoxDecoration(
-                color: ScColors.surface2,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: ScColors.divider)),
+        if (!_wide)
+          _addMenu(Container(
+            height: 38,
+            padding: const EdgeInsets.only(left: 10, right: 16),
+            decoration: const ShapeDecoration(
+                color: ScColors.surface2, shape: StadiumBorder()),
             child: Opacity(
               opacity: _locked ? 0.4 : 1,
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                const Icon(Icons.add, size: 18),
-                const SizedBox(width: 6),
-                Text(tight ? 'Cue' : 'Neuer Cue'),
+              child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.add, size: 20),
+                SizedBox(width: 6),
+                Text('Cue'),
               ]),
             ),
-          ),
-        ),
+          )),
         IconButton(
             key: const Key('addFiles'),
             tooltip: 'Tondateien hinzufügen, je Datei ein Cue',
@@ -665,23 +731,32 @@ class _CuePaneState extends State<CuePane> {
           child: Align(
             alignment: Alignment.centerLeft,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 340),
-              child: TextField(
-                key: const Key('cueQuery'),
-                controller: _q,
-                focusNode: _qFocus,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                    isDense: true,
-                    hintText: 'Suchen',
-                    prefixIcon: const Icon(Icons.search, size: 18),
-                    suffixIcon: _q.text.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Alle Cues zeigen',
-                            icon: const Icon(Icons.close, size: 18),
-                            onPressed: () => setState(_q.clear))),
-              ),
+              constraints: const BoxConstraints(maxWidth: 300),
+              child: SizedBox(
+                  height: 38,
+                  child: TextField(
+                    key: const Key('cueQuery'),
+                    controller: _q,
+                    focusNode: _qFocus,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
+                        hintText: _wide ? 'Cue suchen' : 'Suchen',
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(19),
+                            borderSide: BorderSide.none),
+                        enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(19),
+                            borderSide: BorderSide.none),
+                        prefixIcon: const Icon(Icons.search, size: 18),
+                        suffixIcon: _q.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Alle Cues zeigen',
+                                icon: const Icon(Icons.close, size: 18),
+                                onPressed: () => setState(_q.clear))),
+                  )),
             ),
           ),
         ),
@@ -750,7 +825,7 @@ class _CuePaneState extends State<CuePane> {
             IconButton(
                 tooltip: 'Bearbeiten',
                 icon: const Icon(Icons.edit_outlined),
-                onPressed: _openPage),
+                onPressed: _openSheet),
           IconButton(
               tooltip: 'Auswahl aufheben',
               icon: const Icon(Icons.close),
@@ -766,22 +841,26 @@ class _CuePaneState extends State<CuePane> {
     final shown = _shown;
     final all = _q.text.trim().isEmpty;
     if (l.listCues.isEmpty) {
-      return const Padding(
-          padding: EdgeInsets.all(24),
+      return Padding(
+          padding: const EdgeInsets.all(24),
           child: Text(
-              'Noch keine Cues.\n\nTondateien hierher ziehen oder oben mit „Neuer Cue“ eine Art wählen – z. B. Szene '
+              'Noch keine Cues.\n\nTondateien hierher ziehen oder ${_wide ? 'rechts in der Palette' : 'oben mit „Cue“'} eine Art wählen – z. B. Szene '
               'für eine Soundscape, Audio für einen Einzelklang, MA3 für einen Befehl ans Lichtpult.',
-              style: TextStyle(color: ScColors.textSecondary)));
+              style: const TextStyle(color: ScColors.textSecondary)));
     }
     if (shown.isEmpty) {
       return const Center(
           child: Text('Kein Cue passt zur Suche.',
               style: TextStyle(color: ScColors.textSecondary)));
     }
-    return ReorderableListView.builder(
+    final bars = _wide && width >= 620 ? cueBars(l) : null;
+    final span = bars == null ? 0.0 : _span(bars.values);
+    final right = _wide && !_locked ? _gutter : 12.0;
+    final list = ReorderableListView.builder(
       scrollController: _scroll,
       buildDefaultDragHandles: false,
       itemCount: shown.length,
+      itemExtent: _rowH,
       onReorder: _locked || !all ? (_, __) {} : _reorder,
       itemBuilder: (_, i) {
         final id = '${shown[i]['id']}';
@@ -792,8 +871,12 @@ class _CuePaneState extends State<CuePane> {
           index: i,
           selected: _set.contains(id),
           canPoint: _canPoint,
-          canDrag: !_locked && all,
-          info: width >= 600,
+          // am Handy erst beim Sammeln, sonst zieht der Daumen beim Rollen
+          canDrag: !_locked && all && (_wide || _collect),
+          wide: _wide,
+          bar: bars?[id],
+          span: span,
+          right: right,
           onTap: () => _tap(id),
           onLongPress: () {
             if (!_collect) setState(() => _collect = true);
@@ -802,92 +885,335 @@ class _CuePaneState extends State<CuePane> {
         );
       },
     );
+    if (!_wide) return list;
+    return Column(children: [
+      _Ruler(span: span, right: right),
+      Expanded(child: list),
+    ]);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final cart = l.shown.cart;
-    return LayoutBuilder(builder: (context, box) {
-      _wide = box.maxWidth >= 820;
-      final one = _set.length == 1 ? l.cue(_sel) : null;
-      _wavePanel = _wide &&
-          box.maxHeight >= 460 &&
-          one != null &&
-          '${one['src'] ?? ''}'.startsWith('file:') &&
-          l.mediaOf('${one['src']}')?.still != true;
-      final width = _wide ? box.maxWidth - 380 : box.maxWidth;
-      final list = Column(children: [
-        ListBar(l, edit: true),
-        _toolbar(width),
-        UploadBar(l),
-        if (_collect) _collectBar(),
-        Expanded(
-          child: DropTarget(
-            enable: !_locked && (ModalRoute.of(context)?.isCurrent ?? true),
-            onDragEntered: (_) => setState(() => _dropping = true),
-            onDragExited: (_) => setState(() => _dropping = false),
-            onDragDone: (d) {
-              setState(() => _dropping = false);
-              _addFiles(d.files);
-            },
-            child: Stack(fit: StackFit.expand, children: [
-              cart
-                  ? CartGrid(l, l.shown, selected: _sel, onSelect: _tap,
+  /// Länge der Zeitspalte: so, dass die meisten Balken ganz hineinpassen, höchstens eine Minute
+  static double _span(Iterable<CueBar> bars) {
+    var end = 0.0;
+    for (final b in bars) {
+      if (b.len >= 0 && b.at + b.len > end) end = b.at + b.len;
+    }
+    return end <= 0
+        ? 30
+        : const [10.0, 20.0, 30.0, 60.0]
+            .firstWhere((x) => x >= end, orElse: () => 60);
+  }
+
+  /// Liste oder Cart, nimmt gezogene Dateien an
+  Widget _field(double width) => DropTarget(
+        enable: !_locked && (ModalRoute.of(context)?.isCurrent ?? true),
+        onDragEntered: (_) => setState(() => _dropping = true),
+        onDragExited: (_) => setState(() => _dropping = false),
+        onDragDone: (d) {
+          setState(() => _dropping = false);
+          _addFiles(d.files);
+        },
+        child: Stack(fit: StackFit.expand, children: [
+          l.shown.cart
+              ? Padding(
+                  padding:
+                      EdgeInsets.only(right: _wide && !_locked ? _gutter : 0),
+                  child: CartGrid(l, l.shown, selected: _sel, onSelect: _tap,
                       onEmpty: (i) {
-                      _cell = i;
-                      _pickFiles();
-                    })
-                  : _rows(width),
-              if (_dropping)
-                IgnorePointer(
-                  child: Container(
-                    margin: const EdgeInsets.all(6),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                        color: ScColors.bg.withValues(alpha: 0.75),
-                        borderRadius: BorderRadius.circular(8),
-                        border:
-                            Border.all(color: ScColors.textPrimary, width: 2)),
-                    child: const Text('Loslassen: je Datei ein Cue',
-                        style: TextStyle(fontSize: 18)),
+                    _cell = i;
+                    _pickFiles();
+                  }),
+                )
+              : _rows(width),
+          if (_wide && !_locked)
+            Positioned(
+                right: 12,
+                top: 36,
+                bottom: 8,
+                child: Align(alignment: Alignment.topRight, child: _tools())),
+          if (_dropping)
+            IgnorePointer(
+              child: Container(
+                margin: const EdgeInsets.all(6),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                    color: ScColors.bg.withValues(alpha: 0.75),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: ScColors.textPrimary, width: 2)),
+                child: const Text('Loslassen: je Datei ein Cue',
+                    style: TextStyle(fontSize: 18)),
+              ),
+            ),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        _wide = box.maxWidth >= 820;
+        return _wide ? _desk(box) : _phone(box);
+      });
+
+  Widget _desk(BoxConstraints box) {
+    final one = _set.length == 1 ? l.cue(_sel) : null;
+    _wavePanel = box.maxHeight >= 460 &&
+        one != null &&
+        '${one['src'] ?? ''}'.startsWith('file:') &&
+        l.mediaOf('${one['src']}')?.still != true;
+    const side = 330.0;
+    final width = box.maxWidth - side;
+    return Row(children: [
+      SizedBox(
+        width: side,
+        child: Material(
+            color: ScColors.surface,
+            child: SizedBox.expand(child: _inspector())),
+      ),
+      Expanded(
+        child: Column(children: [
+          _toolbar(width),
+          UploadBar(l),
+          if (_collect) _collectBar(),
+          Expanded(child: _field(width)),
+          if (_wavePanel)
+            Container(
+              height: (box.maxHeight * 0.36).clamp(190.0, 300.0),
+              color: ScColors.surface,
+              child: WaveEditor(l, one!, key: ValueKey('wave:$_sel')),
+            ),
+        ]),
+      ),
+    ]);
+  }
+
+  Widget _phone(BoxConstraints box) {
+    _wavePanel = false;
+    final open = _sheet && _chosen.isNotEmpty;
+    // beim Tippen oder quer gehört dem Blatt die ganze Höhe
+    final typing = View.of(context).viewInsets.bottom > 0;
+    final full = open && (typing || box.maxHeight < 420 || _part > 0.85);
+    return PopScope(
+      canPop: !open,
+      onPopInvokedWithResult: (done, _) {
+        if (!done) _closeSheet();
+      },
+      child: Column(children: [
+        if (!full) ...[
+          ListBar(l, edit: true),
+          _toolbar(box.maxWidth),
+          UploadBar(l),
+          if (_collect) _collectBar(),
+          Expanded(child: _field(box.maxWidth)),
+        ],
+        if (open)
+          full
+              ? Expanded(child: _sheetBox(box.maxHeight))
+              : SizedBox(
+                  height: box.maxHeight * _part,
+                  child: _sheetBox(box.maxHeight)),
+      ]),
+    );
+  }
+
+  /// Blatt von unten: am Griff ziehen ändert die Höhe, Antippen wechselt zwischen halb und ganz
+  Widget _sheetBox(double height) => Material(
+        color: ScColors.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: [
+          SizedBox(
+            height: 40,
+            child: Row(children: [
+              const SizedBox(width: 48),
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  label: 'Blatt größer oder kleiner',
+                  child: GestureDetector(
+                    key: const Key('grip'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () =>
+                        setState(() => _part = _part > 0.85 ? _half : 1),
+                    onVerticalDragUpdate: (d) => setState(() =>
+                        _part = (_part - d.delta.dy / height).clamp(0.15, 1.0)),
+                    onVerticalDragEnd: (_) {
+                      if (_part < 0.35) return _closeSheet();
+                      setState(() => _part = _part > 0.8 ? 1 : _half);
+                    },
+                    child: Center(
+                      child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: const ShapeDecoration(
+                              color: ScColors.past, shape: StadiumBorder())),
+                    ),
                   ),
                 ),
+              ),
+              IconButton(
+                  key: const Key('sheetClose'),
+                  tooltip: 'Schließen',
+                  icon: const Icon(Icons.close, size: 20),
+                  onPressed: _closeSheet),
             ]),
           ),
-        ),
-        if (_wavePanel)
-          Container(
-            height: (box.maxHeight * 0.36).clamp(190.0, 300.0),
-            decoration: const BoxDecoration(
-                color: ScColors.surface,
-                border: Border(top: BorderSide(color: ScColors.divider))),
-            child: WaveEditor(l, one!, key: ValueKey('wave:$_sel')),
-          ),
-      ]);
-      if (!_wide) return list;
-      return Row(children: [
-        Expanded(child: list),
-        Container(
-          width: 380,
-          decoration: const BoxDecoration(
-              border: Border(left: BorderSide(color: ScColors.divider))),
-          child: Material(
-              color: ScColors.surface,
-              child: SizedBox.expand(child: _inspector())),
-        ),
-      ]);
-    });
+          Expanded(child: _inspector(page: true)),
+        ]),
+      );
+}
+
+const _wNr = 46.0, _wInfo = 128.0, _wMarks = 40.0, _wDrag = 28.0;
+
+/// Kopf der Liste mit der Zeitleiste ab GO
+class _Ruler extends StatelessWidget {
+  final double span, right;
+  const _Ruler({required this.span, required this.right});
+  @override
+  Widget build(BuildContext context) {
+    const st = TextStyle(color: ScColors.textDim, fontSize: 11.5);
+    return Container(
+      height: 28,
+      decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: ScColors.line))),
+      child: Row(children: [
+        const SizedBox(width: _wNr),
+        const Expanded(
+            flex: 5,
+            child: Padding(
+                padding: EdgeInsets.only(left: 62),
+                child: Text('Cue', style: st))),
+        const SizedBox(width: _wInfo, child: Text('Wirkung', style: st)),
+        if (span > 0)
+          Expanded(
+              flex: 6,
+              child: CustomPaint(
+                  painter: _TicksPainter(span), child: const SizedBox.expand()))
+        else
+          const SizedBox(width: 70),
+        SizedBox(width: _wMarks + _wDrag + right),
+      ]),
+    );
   }
 }
 
+class _TicksPainter extends CustomPainter {
+  final double span;
+  _TicksPainter(this.span);
+  @override
+  void paint(Canvas c, Size s) {
+    final step = span <= 10
+        ? 2
+        : span <= 30
+            ? 5
+            : 10;
+    final line = Paint()..color = ScColors.past;
+    var free = 0.0;
+    for (var t = 0; t < span; t += step) {
+      final x = t / span * s.width;
+      if (x < free) continue;
+      c.drawLine(Offset(x, 10), Offset(x, s.height), line);
+      final p = TextPainter(
+          text: TextSpan(
+              text: t == 0 ? 'GO' : '$t s',
+              style: const TextStyle(
+                  fontFamily: ScText.font,
+                  color: ScColors.textDim,
+                  fontSize: 11.5)),
+          textDirection: TextDirection.ltr)
+        ..layout();
+      p.paint(c, Offset(x + 5, 8));
+      free = x + p.width + 12;
+      p.dispose();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TicksPainter o) => o.span != span;
+}
+
+/// Ein Balken: ab wann nach dem GO und wie lange. Was über den Rand läuft, endet dort offen (ohne Rundung).
+class _BarPainter extends CustomPainter {
+  final CueBar bar;
+  final double span;
+  final Color color;
+
+  /// so weit ist der laufende Cue (s ab seinem Lauf); null = läuft nicht
+  final double? el;
+  _BarPainter(this.bar, this.span, this.color, this.el);
+
+  @override
+  void paint(Canvas c, Size s) {
+    double x(double t) => t / span * s.width;
+    void text(String t, double at, Color col) {
+      final p = TextPainter(
+          text: TextSpan(
+              text: t,
+              style: TextStyle(
+                  fontFamily: ScText.font,
+                  fontSize: 11.5,
+                  color: col,
+                  fontFeatures: const [FontFeature.tabularFigures()])),
+          textDirection: TextDirection.ltr)
+        ..layout();
+      if (at + p.width <= s.width) {
+        p.paint(c, Offset(at, (s.height - p.height) / 2));
+      }
+      p.dispose();
+    }
+
+    const h = 24.0;
+    final y = (s.height - h) / 2, a = x(bar.at);
+    // beginnt erst hinter dem Rand
+    if (a >= s.width - 4) {
+      return text('ab ${fmtLen(bar.at)}', s.width - 52, ScColors.textDim);
+    }
+    final open = bar.len < 0;
+    final end = open ? double.infinity : x(bar.at + bar.len);
+    final over = end > s.width;
+    final b = over ? s.width : math.max(end, a + 5);
+    const r = Radius.circular(6);
+    final box = RRect.fromLTRBAndCorners(a, y, b, y + h,
+        topLeft: r,
+        bottomLeft: r,
+        topRight: over ? Radius.zero : r,
+        bottomRight: over ? Radius.zero : r);
+    c.drawRRect(box, Paint()..color = color);
+    final t = el;
+    if (t != null) {
+      final now = x(bar.at + t).clamp(a, b).toDouble();
+      c.save();
+      c.clipRRect(box);
+      c.drawRect(
+          Rect.fromLTRB(a, y, now, y + h), Paint()..color = Colors.black26);
+      c.restore();
+      c.drawRect(Rect.fromLTWH(now - 1, y - 3, 2, h + 6),
+          Paint()..color = ScColors.active);
+    }
+    final label = open
+        ? 'endlos'
+        : bar.len == 0
+            ? ''
+            : fmtLen(bar.len);
+    if (label.isEmpty) return;
+    b - a > 48
+        ? text(label, a + 8, const Color(0xFF161617))
+        : text(label, b + 6, ScColors.textDim);
+  }
+
+  @override
+  bool shouldRepaint(_BarPainter o) =>
+      o.bar != bar || o.span != span || o.color != color || o.el != el;
+}
+
+/// Eine Zeile der Liste. Breit in einer Zeile mit Wirkung und Zeitbalken; am Handy höher, mit Notiz darunter und Zeit.
 class _CueRow extends StatelessWidget {
   final StageLink l;
   final Map<String, dynamic> c;
   final int index;
-  final bool selected, canPoint, canDrag;
+  final bool selected, canPoint, canDrag, wide;
+  final CueBar? bar;
 
-  /// Spalte „Wirkung“ zeigen (am Handy fehlt der Platz)
-  final bool info;
+  /// Länge der Zeitspalte in Sekunden (0 = keine) und Platz für die Palette
+  final double span, right;
   final VoidCallback onTap, onLongPress;
   const _CueRow(
       {super.key,
@@ -897,7 +1223,10 @@ class _CueRow extends StatelessWidget {
       required this.selected,
       required this.canPoint,
       required this.canDrag,
-      required this.info,
+      required this.wide,
+      required this.bar,
+      required this.span,
+      required this.right,
       required this.onTap,
       required this.onLongPress});
 
@@ -906,22 +1235,33 @@ class _CueRow extends StatelessWidget {
     final id = c['id'] as String;
     final a = l.activeOf(id);
     final play = id == l.playhead;
-    final ty = typeOf(c);
     final notes = '${c['notes'] ?? ''}';
     final key = '${c['key'] ?? ''}';
     final trig = [c['trig'], c['tc'], c['wall']]
         .where((x) => x != null && '$x'.isNotEmpty)
         .join(' · ');
-    final pre = (c['pre'] as num?)?.toDouble() ?? 0;
     final wait = a != null && (a.hold || a.state == 'pre');
     final cont = contOf(c);
     final bad = l.problemOf(id);
-    final at = l.loaded[id];
+    final state = a != null
+        ? (wait ? ScColors.warn : ScColors.active)
+        : play
+            ? ScColors.next
+            : null;
     final bg = selected
         ? ScColors.selected
         : a != null
             ? (wait ? ScColors.warnBg : ScColors.activeBg)
-            : Colors.transparent;
+            : play
+                ? ScColors.nextBg
+                : Colors.transparent;
+    final mark = cueColor(l, c);
+    final p = a == null ? null : progress(l, a);
+    final strong = TextStyle(
+        fontSize: wide ? 14.5 : 17,
+        height: 1.2,
+        fontWeight: c['type'] == 'group' ? FontWeight.w600 : FontWeight.w500);
+    const soft = TextStyle(color: ScColors.textDim, fontSize: 13);
     return Opacity(
       opacity: l.armed(c) ? 1 : 0.45,
       child: Material(
@@ -930,107 +1270,151 @@ class _CueRow extends StatelessWidget {
           onTap: onTap,
           onLongPress: onLongPress,
           child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            decoration: BoxDecoration(
-              border: Border(
-                left: BorderSide(
-                    color: cueColor(l, c) ?? Colors.transparent, width: 4),
-                bottom: const BorderSide(color: ScColors.line),
-              ),
-            ),
+            decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: ScColors.line))),
             child: Row(children: [
-              // Zeiger: Tipp setzt ihn auf diesen Cue
-              InkResponse(
-                key: Key('ph:$id'),
-                radius: 20,
-                onTap: canPoint ? () => l.send('/show/playhead', [id]) : null,
-                child: SizedBox(
-                  width: 34,
-                  height: 44,
-                  child: Icon(Icons.play_arrow,
-                      size: 20,
-                      color: play ? ScColors.next : ScColors.textDisabled),
-                ),
-              ),
-              SizedBox(
-                width: 40,
-                child: Text('${c['number']}',
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                        color: play ? ScColors.next : ScColors.textSecondary,
-                        fontFeatures: const [FontFeature.tabularFigures()])),
-              ),
-              SizedBox(width: 6.0 + l.parents(c).length.clamp(0, 5) * 16),
-              FoldMark(l, c),
-              CueIcon(ty),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 5,
-                child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(cueName(c),
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontWeight: c['type'] == 'group'
-                                  ? FontWeight.bold
-                                  : FontWeight.w500)),
-                      if (notes.isNotEmpty || !info)
-                        Text(notes.isNotEmpty ? notes : cueInfo(l, c),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: ScColors.textSecondary, fontSize: 12)),
-                    ]),
-              ),
-              if (c['flag'] == true)
-                const Tooltip(
-                    message: 'Merker',
-                    child: Icon(Icons.flag,
-                        size: 16, color: ScColors.textPrimary)),
-              if (key.isNotEmpty)
-                Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: Tooltip(message: 'Taste $key', child: KeyCap(key))),
-              if (bad != null)
-                Tooltip(
-                    message: bad.text,
-                    child: Icon(Icons.warning_amber_rounded,
-                        size: 18,
-                        color: bad.isErr ? ScColors.error : ScColors.warn)),
-              if (info)
-                Expanded(
-                  flex: 4,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: Text(cueInfo(l, c),
+              // läuft grün, wartet gelb, als Nächstes blau
+              Container(
+                  width: wide ? 4 : 6,
+                  height: wide ? 28 : double.infinity,
+                  margin: EdgeInsets.only(left: wide ? 6 : 0),
+                  decoration: BoxDecoration(
+                      color: state,
+                      borderRadius: BorderRadius.circular(wide ? 2 : 0))),
+              // Nummer antippen setzt den Zeiger auf diesen Cue
+              Tooltip(
+                message: canPoint && !play ? 'Zeiger hierher' : '',
+                child: InkResponse(
+                  key: Key('ph:$id'),
+                  radius: 22,
+                  onTap: canPoint ? () => l.send('/show/playhead', [id]) : null,
+                  child: Container(
+                    width: wide ? _wNr - 10 : 40,
+                    height: double.infinity,
+                    alignment: Alignment.centerRight,
+                    child: Text('${c['number']}',
                         maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            color: ScColors.textSecondary, fontSize: 12)),
+                        style: ScText.number.copyWith(
+                            fontSize: wide ? 13.5 : 18,
+                            fontWeight:
+                                wide ? FontWeight.w400 : FontWeight.w600,
+                            color: play
+                                ? ScColors.nextText
+                                : wide
+                                    ? ScColors.textDim
+                                    : ScColors.textPrimary)),
                   ),
                 ),
-              SizedBox(
-                width: 54,
-                child: Text(
-                    a != null
-                        ? timeText(l, a)
-                        : at != null
-                            ? '▸${fmtT(at < 0 ? -at : at)}'
-                            : pre > 0
-                                ? '+${pre.toStringAsFixed(1)}'
-                                : '',
-                    textAlign: TextAlign.right,
-                    style: ScText.numberSmall.copyWith(
-                        color: a == null
-                            ? ScColors.textDim
-                            : wait
-                                ? ScColors.warn
-                                : ScColors.active)),
               ),
+              Expanded(
+                flex: 5,
+                child: Row(children: [
+                  SizedBox(width: 12.0 + l.parents(c).length.clamp(0, 5) * 16),
+                  FoldMark(l, c),
+                  if (mark != null)
+                    Container(
+                        width: 4,
+                        height: 20,
+                        margin: const EdgeInsets.only(right: 8),
+                        decoration: BoxDecoration(
+                            color: mark,
+                            borderRadius: BorderRadius.circular(2))),
+                  if (wide) ...[
+                    CueIcon(typeOf(c)),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: wide
+                        ? Text.rich(
+                            TextSpan(children: [
+                              TextSpan(text: cueName(c), style: strong),
+                              if (notes.isNotEmpty)
+                                TextSpan(
+                                    text: '    ${notes.replaceAll('\n', ' ')}',
+                                    style: soft),
+                            ]),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis)
+                        : Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                                Text(cueName(c),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: strong),
+                                if (notes.isNotEmpty)
+                                  Text(notes,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: soft),
+                              ]),
+                  ),
+                  if (c['flag'] == true)
+                    const Tooltip(
+                        message: 'Merker',
+                        child: Icon(Icons.flag,
+                            size: 16, color: ScColors.textPrimary)),
+                  if (key.isNotEmpty)
+                    Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child:
+                            Tooltip(message: 'Taste $key', child: KeyCap(key))),
+                  if (bad != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Tooltip(
+                          message: bad.text,
+                          child: Icon(Icons.warning_amber_rounded,
+                              size: 18,
+                              color:
+                                  bad.isErr ? ScColors.error : ScColors.warn)),
+                    ),
+                ]),
+              ),
+              if (wide)
+                SizedBox(
+                  width: _wInfo,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 10),
+                    child: Text(bad?.text ?? cueShort(l, c),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: bad == null
+                                ? ScColors.textSecondary
+                                : bad.isErr
+                                    ? ScColors.error
+                                    : ScColors.warn,
+                            fontSize: 13)),
+                  ),
+                ),
+              if (wide && span > 0)
+                Expanded(
+                  flex: 6,
+                  child: bar == null
+                      ? const SizedBox()
+                      : CustomPaint(
+                          painter: _BarPainter(bar!, span, typeOf(c).col,
+                              p == null || p.pre ? null : p.el),
+                          child: const SizedBox.expand()),
+                )
+              else
+                SizedBox(
+                  width: wide ? 70 : 88,
+                  child: Text(a != null ? runText(l, a) : plannedText(l, c),
+                      maxLines: 1,
+                      textAlign: TextAlign.right,
+                      style: ScText.numberSmall.copyWith(
+                          fontSize: wide ? 13 : 15,
+                          color: a == null
+                              ? ScColors.textDim
+                              : wait
+                                  ? ScColors.warn
+                                  : ScColors.activeText)),
+                ),
               SizedBox(
-                width: 40,
+                width: _wMarks,
                 child:
                     Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                   if (cont != null)
@@ -1048,14 +1432,16 @@ class _CueRow extends StatelessWidget {
               if (canDrag)
                 ReorderableDragStartListener(
                   index: index,
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8),
-                    child: Icon(Icons.drag_handle,
+                  child: SizedBox(
+                    width: wide ? _wDrag : 44,
+                    height: double.infinity,
+                    child: const Icon(Icons.drag_handle,
                         size: 18, color: ScColors.textDim),
                   ),
                 )
-              else
-                const SizedBox(width: 34),
+              else if (wide)
+                const SizedBox(width: _wDrag),
+              if (wide) SizedBox(width: right),
             ]),
           ),
         ),

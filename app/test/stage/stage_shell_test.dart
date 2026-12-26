@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:theatre_companion_app/showcontrol/ui/design_system/sc_theme.dart';
+import 'package:theatre_companion_app/stage/mixer.dart';
+import 'package:theatre_companion_app/stage/pills.dart';
 import 'package:theatre_companion_app/stage/stage_link.dart';
 import 'package:theatre_companion_app/stage/stage_map.dart';
 import 'package:theatre_companion_app/stage/stage_shell.dart';
@@ -104,14 +108,36 @@ FakeLink fed({bool backup = false, bool standby = false}) {
   return l;
 }
 
+bool _font = false;
+
+/// Die echte Schrift laden: Mit der Ersatzschrift ist jedes Zeichen so breit wie hoch, und Zeilen liefen über, die
+/// in der App passen.
+Future<void> loadFont(WidgetTester t) async {
+  if (_font) return;
+  _font = true;
+  await t.runAsync(() async {
+    final f = FontLoader('Geist');
+    for (final w in const ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      f.addFont(File('assets/fonts/Geist-$w.ttf')
+          .readAsBytes()
+          .then(ByteData.sublistView));
+    }
+    await f.load();
+  });
+}
+
 Future<void> pump(WidgetTester t, StageLink l,
     {Size size = const Size(420, 860)}) async {
   SharedPreferences.setMockInitialValues({});
+  Pins.reset();
+  await loadFont(t);
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
   await t.pumpWidget(ProviderScope(
     overrides: [stageLinkProvider.overrideWith((ref) => l)],
-    child: const MaterialApp(home: StageShell()),
+    child: Builder(
+        builder: (c) =>
+            MaterialApp(theme: ScTheme.build(c), home: const StageShell())),
   ));
   await t.pump(const Duration(milliseconds: 300));
 }
@@ -139,11 +165,19 @@ void main() {
     expect(find.text('Hafen'), findsOneWidget); // läuft
     await t.tap(find.byKey(const Key('go')));
     await t.tap(find.byKey(const Key('next')));
-    await t.tap(find.byIcon(Icons.close));
+    await t.tap(find.byKey(const Key('out:c1')));
+    // „Alles aus“ braucht zwei Drücke; ein Doppeltipp aus Versehen zählt nur einmal
     await t.tap(find.text('Alles aus'));
-    await t.pump(const Duration(milliseconds: 500));
-    await t.tap(find.widgetWithText(FilledButton, 'Alles aus'));
+    await t.pump(const Duration(milliseconds: 50));
+    await t.tap(find.text('Nochmal'));
+    expect(l.sent.length, 3);
     await t.pump(const Duration(milliseconds: 300));
+    await t.tap(find.text('Nochmal'));
+    await t.pump(const Duration(milliseconds: 300));
+    // allein der erste Druck läuft ab
+    await t.tap(find.text('Alles aus'));
+    await t.pump(const Duration(seconds: 3));
+    expect(find.text('Nochmal'), findsNothing);
     expect(l.sent, [
       '/show/go ["c2"]',
       '/show/next []',
@@ -305,13 +339,18 @@ void main() {
     await t.pumpWidget(const SizedBox());
     final m = fed();
     await pump(t, m);
-    await t.tap(find.text('Alles aus'));
+    await t.tap(find.byKey(const Key('menu')));
+    await settle(t);
+    await t.tap(find.text('Shows …'));
     await settle(t);
     await t.sendKeyEvent(LogicalKeyboardKey.space);
     await t.sendKeyEvent(LogicalKeyboardKey.digit3);
     await settle(t);
     expect(m.sent, isEmpty);
-    expect(find.textContaining('Alles aus?'), findsOneWidget);
+    expect(
+        find.text('geöffnet').evaluate().isNotEmpty ||
+            find.text('Shows').evaluate().isNotEmpty,
+        isTrue);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -492,8 +531,7 @@ void main() {
     expect(add['op'], 'add');
     expect(add['after'], 'c2');
     expect(add['tag'], l.tag);
-    expect(add['cue'],
-        {
+    expect(add['cue'], {
       'type': 'fade',
       'target': 'c2',
       'curve': 's',
@@ -993,20 +1031,37 @@ void main() {
   testWidgets('Inspizienz und Mischer', (t) async {
     final l = fed();
     await pump(t, l);
+    // am Handy unter „Mehr“
+    await t.tap(find.byKey(const Key('menu')));
+    await settle(t);
     await t.tap(find.text('Inspizienz'));
-    await t.pump(const Duration(milliseconds: 500));
-    expect(find.textContaining('Go+ Sequence 1'), findsOneWidget);
+    await settle(t);
+    // in der Liste und in der GO-Leiste darunter
+    expect(find.textContaining('Go+ Sequence 1'), findsNWidgets(2));
     expect(find.textContaining('Pause'), findsOneWidget);
     await t.tap(find.text('Mischer'));
     await t.pump(const Duration(milliseconds: 300));
-    expect(find.text('-3.0 dB'), findsOneWidget);
-    expect(find.text('-4.0 dB'), findsOneWidget);
-    await t.tap(find.text('M'));
+    // griffbereit ist ohne eigene Wahl die Summe; die Möwen stehen in der Szene
+    expect(find.text('−3,0'), findsOneWidget);
+    expect(find.text('−4,0'), findsNothing);
+    await t.tap(find.byKey(const Key('mix:Szene')));
+    await settle(t);
+    expect(find.text('−4,0'), findsOneWidget);
+    await t.tap(find.text('Stumm'));
+    await t.tap(find.byKey(const Key('pin:obj:moewen')));
+    await t.tap(find.byKey(const Key('mix:')));
+    await settle(t);
+    expect(find.text('−4,0'), findsOneWidget); // jetzt griffbereit
     final s = find.descendant(
-        of: find.byKey(const Key('master')), matching: find.byType(Slider));
-    await t.drag(s, const Offset(-60, 0));
+        of: find.byKey(const Key('master')), matching: find.byType(VFader));
+    // Antippen verstellt nichts, Ziehen schon – von dort aus, wo der Fader steht
+    await t.tapAt(t.getRect(s).bottomCenter - const Offset(0, 20));
+    await settle(t);
+    expect(l.sent.length, 1);
+    await t.drag(s, const Offset(0, 60));
     expect(l.sent.first, '/obj/moewen/mute [1]');
     expect(l.sent.skip(1).every((m) => m.startsWith('/master/gain')), isTrue);
+    expect(jsonDecode(l.sent.last.substring(13))[0], inInclusiveRange(-15, -4));
     expect(l.sent.length, greaterThan(1));
     await t.pumpWidget(const SizedBox());
   });

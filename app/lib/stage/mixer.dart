@@ -1,5 +1,7 @@
-// Mischer: breit als Kanalzüge mit senkrechten Fadern, schmal (Handy) als Liste mit waagerechten.
+// Mischer: Kanalzüge mit senkrechten Fadern, am Handy vier nebeneinander. „Griffbereit“ sind die Kanäle, die man
+// sich angeheftet hat; sie stehen auch in der Show-Ansicht.
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
 import '../showcontrol/ui/design_system/sc_typography.dart';
@@ -7,13 +9,15 @@ import 'cue_text.dart';
 import 'fields.dart';
 import 'meters.dart';
 import 'motion.dart';
+import 'pills.dart';
 import 'stage_link.dart';
 
 /// Ein Kanal: Name, Pegel und was man damit tun kann – die Darstellung entscheidet der Mischer
 class _Ch {
+  /// Kennung zum Anheften: master, obj:…, grp:…
+  final String id;
   final Key key;
   final String name, sub;
-  final Color color;
   final double value, max;
   final bool? muted;
   final ValueChanged<double> onChanged;
@@ -25,10 +29,10 @@ class _Ch {
   /// umbenennen
   final void Function(BuildContext)? onRename;
   const _Ch(
-      {required this.key,
+      {required this.id,
+      required this.key,
       required this.name,
       this.sub = '',
-      this.color = ScColors.next,
       required this.value,
       required this.max,
       this.muted,
@@ -39,72 +43,176 @@ class _Ch {
   double get min => -60;
 }
 
-class MixPane extends StatelessWidget {
+/// Angeheftete Kanäle, je Show auf diesem Gerät gemerkt
+class Pins {
+  static final change = ValueNotifier(0);
+  static final _of = <String, List<String>?>{};
+  static String _show(StageLink l) => '${l.doc?['name'] ?? ''}';
+
+  /// null = noch nichts angeheftet, dann gilt die Vorgabe
+  static List<String>? of(StageLink l) {
+    final show = _show(l);
+    if (!_of.containsKey(show)) {
+      _of[show] = null;
+      SharedPreferences.getInstance().then((p) {
+        final v = p.getStringList('pins:$show');
+        if (v == null) return;
+        _of[show] ??= v;
+        change.value++;
+      });
+    }
+    return _of[show];
+  }
+
+  static void set(StageLink l, List<String> ids) {
+    final show = _show(l);
+    _of[show] = ids;
+    change.value++;
+    SharedPreferences.getInstance()
+        .then((p) => p.setStringList('pins:$show', ids));
+  }
+
+  @visibleForTesting
+  static void reset() => _of.clear();
+}
+
+_Ch _master(StageLink l) => _Ch(
+    id: 'master',
+    key: const Key('master'),
+    name: 'Gesamt',
+    sub: l.scene.isEmpty || l.scene == 'none' ? '' : 'Szene ${l.scene}',
+    value: l.master,
+    max: 6,
+    onChanged: (v) => l.send('/master/gain', [v]));
+
+_Ch _obj(StageLink l, StageObj o) => _Ch(
+      id: 'obj:${o.id}',
+      key: Key('obj-${o.id}'),
+      name: objName(l, o.id),
+      // Pegel aus dem Graphen: der Fader ist dann der Trim dazu
+      sub: (o.isMic ? 'Mikroport' : l.soundName(o.src)) +
+          (l.graph.linkInto('obj:${o.id}', 'gain') != null
+              ? ' · Trim zum Graphen'
+              : ''),
+      value: o.gain,
+      max: 24,
+      muted: o.mute,
+      onChanged: (v) => l.send('${o.path}/gain', [v, 0.1]),
+      onMute: () => l.send('${o.path}/mute', [o.mute ? 0 : 1]),
+    );
+
+/// Alle Kanäle in Abteilungen
+List<(String, List<_Ch>)> _parts(StageLink l) => [
+      // Festes zuerst, Cues zuletzt: startet ein Cue, rutscht kein anderer Fader unter dem Finger weg
+      (
+        'Mikros',
+        [
+          for (final o in l.objs)
+            if (o.isMic) _obj(l, o)
+        ]
+      ),
+      ('Gruppen', [for (final n in l.graph.groups) _group(l, n)]),
+      (
+        'Szene',
+        [
+          for (final o in l.objs)
+            if (!o.isMic && !o.id.startsWith('cue_')) _obj(l, o)
+        ]
+      ),
+      (
+        'Cues',
+        [
+          for (final o in l.objs)
+            if (!o.isMic && o.id.startsWith('cue_')) _obj(l, o)
+        ]
+      ),
+    ].where((p) => p.$2.isNotEmpty).toList();
+
+/// Griffbereit: was angeheftet ist und gerade da ist; ohne Wahl Gesamt, Gruppen und Mikros
+List<_Ch> _handy(StageLink l) {
+  final all = [_master(l), for (final p in _parts(l)) ...p.$2];
+  final pins = Pins.of(l);
+  if (pins == null) {
+    final base = [
+      for (final c in all)
+        if (c.id == 'master' ||
+            c.id.startsWith('grp:') ||
+            c.sub.startsWith('Mikroport'))
+          c
+    ];
+    return base.take(4).toList();
+  }
+  return [
+    for (final id in pins)
+      for (final c in all)
+        if (c.id == id) c
+  ];
+}
+
+void _togglePin(StageLink l, String id) {
+  final now = [...?Pins.of(l)];
+  if (Pins.of(l) == null) now.addAll([for (final c in _handy(l)) c.id]);
+  now.contains(id) ? now.remove(id) : now.add(id);
+  Pins.set(l, now);
+}
+
+/// Die griffbereiten Fader nebeneinander, für die Show-Ansicht
+class HandyFaders extends StatelessWidget {
+  final StageLink l;
+  const HandyFaders(this.l, {super.key});
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+      valueListenable: Pins.change,
+      builder: (_, __, ___) => _Strips(l, _handy(l), compact: true));
+}
+
+class MixPane extends StatefulWidget {
   final StageLink l;
   const MixPane(this.l, {super.key});
+  @override
+  State<MixPane> createState() => _MixPaneState();
+}
 
-  _Ch get _master => _Ch(
-      key: const Key('master'),
-      name: 'Master',
-      sub: l.scene.isEmpty || l.scene == 'none' ? '' : 'Szene ${l.scene}',
-      color: ScColors.textPrimary,
-      value: l.master,
-      max: 6,
-      onChanged: (v) => l.send('/master/gain', [v]));
+class _MixPaneState extends State<MixPane> {
+  /// am Handy gezeigte Abteilung, '' = griffbereit
+  String _part = '';
 
-  _Ch _obj(StageObj o) => _Ch(
-        key: Key('obj-${o.id}'),
-        name: objName(l, o.id),
-        // Pegel aus dem Graphen: der Fader ist dann der Trim dazu
-        sub: (o.isMic ? 'Mikroport' : l.soundName(o.src)) +
-            (l.graph.linkInto('obj:${o.id}', 'gain') != null
-                ? ' · Trim zum Graphen'
-                : ''),
-        color: o.isMic
-            ? ScColors.active
-            : o.id.startsWith('cue_')
-                ? cueTypes['audio']!.col
-                : cueTypes['scene']!.col,
-        value: o.gain,
-        max: 24,
-        muted: o.mute,
-        onChanged: (v) => l.send('${o.path}/gain', [v, 0.1]),
-        onMute: () => l.send('${o.path}/mute', [o.mute ? 0 : 1]),
-      );
+  StageLink get l => widget.l;
 
   @override
-  Widget build(BuildContext context) {
-    final mics = [
-      for (final o in l.objs)
-        if (o.isMic) _obj(o)
-    ];
-    final cues = [
-      for (final o in l.objs)
-        if (!o.isMic && o.id.startsWith('cue_')) _obj(o)
-    ];
-    final scene = [
-      for (final o in l.objs)
-        if (!o.isMic && !o.id.startsWith('cue_')) _obj(o)
-    ];
-    final parts = [
-      // Festes zuerst, Cues zuletzt: startet ein Cue, rutscht kein anderer Fader unter dem Finger weg
-      ('Mikros', mics),
-      ('Gruppen', [for (final n in l.graph.groups) _group(l, n)]),
-      ('Szene', scene),
-      ('Cues', cues)
-    ].where((p) => p.$2.isNotEmpty).toList();
+  Widget build(BuildContext context) => ValueListenableBuilder(
+      valueListenable: Pins.change, builder: (_, __, ___) => _body());
+
+  Widget _body() {
+    final parts = _parts(l);
     return LayoutBuilder(builder: (context, box) {
-      if (box.maxWidth < 700 || box.maxHeight < 340) {
-        return ListView(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          children: [
-            _Row(_master, key: _master.key),
-            for (final (head, chs) in parts) ...[
-              StageHead(head),
-              for (final c in chs) _Row(c, key: c.key),
-            ],
-            if (parts.isEmpty) const StageNote('Es läuft gerade kein Klang.'),
-          ],
+      if (box.maxWidth < 700) {
+        final part = parts.any((p) => p.$1 == _part) ? _part : '';
+        final chs =
+            part.isEmpty ? _handy(l) : parts.firstWhere((p) => p.$1 == part).$2;
+        return Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(children: [
+            Segments<String>(
+                expand: parts.length < 4,
+                height: 44,
+                items: [
+                  const Seg('', 'Griffbereit', key: Key('mix:')),
+                  for (final p in parts)
+                    Seg(p.$1, p.$1, key: Key('mix:${p.$1}'))
+                ],
+                value: part,
+                onChanged: (v) => setState(() => _part = v)),
+            const SizedBox(height: 12),
+            Expanded(child: _Strips(l, chs, part: part)),
+            if (part.isEmpty && chs.length == 1 && parts.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 10),
+                child: Text(
+                    'Weitere Regler: bei „Szene“ oder „Cues“ die Nadel antippen.',
+                    style: TextStyle(color: ScColors.textSecondary)),
+              ),
+          ]),
         );
       }
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -128,7 +236,8 @@ class MixPane extends StatelessWidget {
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    for (final c in chs) _Strip(c, key: c.key),
+                                    for (final c in chs)
+                                      _Strip(l, c, key: c.key),
                                     const SizedBox(width: 18),
                                   ]),
                             ),
@@ -137,15 +246,13 @@ class MixPane extends StatelessWidget {
                 ),
         ),
         Container(
-          width: 400,
+          width: 380,
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-          decoration: const BoxDecoration(
-              color: ScColors.surface,
-              border: Border(left: BorderSide(color: ScColors.divider))),
+          color: ScColors.surface,
           child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               StageHead.plain('Summe'),
-              Expanded(child: _Strip(_master, key: _master.key)),
+              Expanded(child: _Strip(l, _master(l), key: const Key('master'))),
             ]),
             const SizedBox(width: 12),
             Expanded(
@@ -159,6 +266,39 @@ class MixPane extends StatelessWidget {
           ]),
         ),
       ]);
+    });
+  }
+}
+
+/// Kanalzüge in fester Breite: bis vier füllen den Platz, mehr lassen sich seitlich schieben
+class _Strips extends StatelessWidget {
+  final StageLink l;
+  final List<_Ch> chs;
+  final String part;
+  final bool compact;
+  const _Strips(this.l, this.chs, {this.part = '', this.compact = false});
+  @override
+  Widget build(BuildContext context) {
+    if (chs.isEmpty) {
+      return const Center(
+          child: Text(
+              'Nichts angeheftet.\nIm Mischer die Nadel an einem Kanal antippen.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: ScColors.textSecondary)));
+    }
+    return LayoutBuilder(builder: (_, box) {
+      const gap = 8.0;
+      final n = chs.length.clamp(3, 4);
+      // ein angeschnittener fünfter Zug zeigt, dass es seitlich weitergeht
+      final w = (box.maxWidth - gap * (n - 1)) / (chs.length > 4 ? 4.35 : n);
+      return ListView.separated(
+        key: ValueKey('strips:$part'),
+        scrollDirection: Axis.horizontal,
+        itemCount: chs.length,
+        separatorBuilder: (_, __) => const SizedBox(width: gap),
+        itemBuilder: (_, i) => _Strip(l, chs[i],
+            key: chs[i].key, width: w, margin: 0, compact: compact),
+      );
     });
   }
 }
@@ -215,13 +355,13 @@ _Ch _group(StageLink l, GNode n) {
   final members = l.graph.members(id);
   final muted = p['mute'] == true;
   return _Ch(
+    id: 'grp:$id',
     key: Key('grp-$id'),
     name: groupName(n),
     sub: (members.isEmpty
             ? 'leer'
             : members.map((m) => objName(l, m)).join(', ')) +
         (linked ? ' · Trim zum Graphen' : ''),
-    color: cueTypes['group']!.col,
     value: gnum(p[key], 0),
     max: 24,
     muted: muted,
@@ -276,218 +416,202 @@ Future<void> _askDb(BuildContext context, _Ch c) async {
   c.onChanged(v.clamp(c.min, c.max).toDouble());
 }
 
-/// Fader, der während des Ziehens den eigenen Wert hält und sonst dem Server folgt.
-class _Fader extends StatefulWidget {
+class _Mute extends StatelessWidget {
   final _Ch c;
-  final Widget Function(BuildContext, double value, Widget slider) builder;
-  const _Fader(this.c, this.builder);
-  @override
-  State<_Fader> createState() => _FaderState();
-}
-
-class _FaderState extends State<_Fader> {
-  double? _drag;
+  const _Mute(this.c);
   @override
   Widget build(BuildContext context) {
-    final c = widget.c;
-    final v = (_drag ?? c.value).clamp(c.min, c.max).toDouble();
-    return widget.builder(
-      context,
-      v,
-      Slider(
-        value: v,
-        min: c.min,
-        max: c.max,
-        divisions: ((c.max - c.min) * 2).round(),
-        activeColor: c.muted == true ? ScColors.past : c.color,
-        onChangeStart: (x) {
-          c.onStart?.call();
-          setState(() => _drag = x);
-        },
-        onChanged: (x) {
-          setState(() => _drag = x);
-          c.onChanged(x);
-        },
-        onChangeEnd: (_) => setState(() => _drag = null),
+    final on = c.muted!;
+    return Tooltip(
+      message: on ? 'Stumm – tippen für Ton' : 'Stumm schalten',
+      child: Material(
+        color: on ? ScColors.error : ScColors.surface2,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          canRequestFocus: false,
+          onTap: c.onMute,
+          child: SizedBox(
+            height: 44,
+            child: Center(
+              child: Text('Stumm',
+                  style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                      color: on ? Colors.black : ScColors.textPrimary)),
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-class _Mute extends StatelessWidget {
+/// Kanalzug: Name, Fader, Zahl zum Antippen, Stumm. [compact]: ohne Nadel und Stumm (Show-Ansicht)
+class _Strip extends StatefulWidget {
+  final StageLink l;
   final _Ch c;
-  const _Mute(this.c);
+  final double width, margin;
+  final bool compact;
+  const _Strip(this.l, this.c,
+      {super.key, this.width = 96, this.margin = 6, this.compact = false});
   @override
-  Widget build(BuildContext context) => Tooltip(
-        message: c.muted! ? 'Stumm – tippen für Ton' : 'Stumm schalten',
-        child: TextButton(
-          style: TextButton.styleFrom(
-            minimumSize: const Size(52, 40),
-            backgroundColor: c.muted! ? ScColors.warn : ScColors.surface2,
-            foregroundColor: c.muted! ? Colors.black : ScColors.textPrimary,
-          ),
-          onPressed: c.onMute,
-          child: const Text('M'),
-        ),
-      );
+  State<_Strip> createState() => _StripState();
 }
 
-class _DbText extends StatelessWidget {
-  final _Ch c;
-  final double v;
-  const _DbText(this.c, this.v);
-  @override
-  Widget build(BuildContext context) => InkWell(
-        onTap: () => _askDb(context, c),
-        borderRadius: BorderRadius.circular(4),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          child: Text('${v.toStringAsFixed(1)} dB',
-              style: ScText.numberSmall
-                  .copyWith(color: ScColors.textPrimary, fontSize: 13)),
-        ),
-      );
-}
+class _StripState extends State<_Strip> {
+  double? _drag;
 
-/// Kanalzug (breit)
-class _Strip extends StatelessWidget {
-  final _Ch c;
-  const _Strip(this.c, {super.key});
   @override
-  Widget build(BuildContext context) => Container(
-        width: 96,
-        margin: const EdgeInsets.only(right: 6),
-        decoration: BoxDecoration(
-            color: ScColors.surface,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: ScColors.divider)),
-        clipBehavior: Clip.antiAlias,
-        child: _Fader(
-          c,
-          (context, v, slider) => Column(children: [
-            Container(height: 4, color: c.color),
-            Tooltip(
-              message: [c.name, c.sub].where((x) => x.isNotEmpty).join('\n'),
-              child: InkWell(
-                onTap: c.onRename == null ? null : () => c.onRename!(context),
-                child: Container(
-                  height: 62,
-                  width: double.infinity,
-                  padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
-                  child: Column(children: [
-                    Text(c.name,
-                        maxLines: c.sub.isEmpty ? 3 : 2,
-                        textAlign: TextAlign.center,
+  Widget build(BuildContext context) {
+    final l = widget.l, c = widget.c;
+    final v = (_drag ?? c.value).clamp(c.min, c.max).toDouble();
+    final compact = widget.compact;
+    final pinned = _handy(l).any((x) => x.id == c.id);
+    return Container(
+      width: widget.width,
+      margin: EdgeInsets.only(right: widget.margin),
+      padding: const EdgeInsets.fromLTRB(6, 8, 6, 6),
+      decoration: BoxDecoration(
+          color: ScColors.card, borderRadius: BorderRadius.circular(14)),
+      child: Column(children: [
+        Tooltip(
+          message: [c.name, c.sub].where((x) => x.isNotEmpty).join('\n'),
+          child: InkWell(
+            onTap: c.onRename == null || compact
+                ? null
+                : () => c.onRename!(context),
+            child: SizedBox(
+              height: compact ? 20 : 46,
+              width: double.infinity,
+              child: Column(children: [
+                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Flexible(
+                    child: Text(c.name,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            fontSize: 12.5,
-                            height: 1.15,
-                            fontWeight: FontWeight.w600)),
-                    if (c.onRename != null)
-                      const Icon(Icons.edit_outlined,
+                            fontSize: 13.5, fontWeight: FontWeight.w500)),
+                  ),
+                  if (c.onRename != null && !compact)
+                    const Padding(
+                      padding: EdgeInsets.only(left: 3),
+                      child: Icon(Icons.edit_outlined,
                           size: 12, color: ScColors.textDim),
-                    if (c.sub.isNotEmpty)
-                      Text(c.sub,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontSize: 11, color: ScColors.textDim)),
-                  ]),
-                ),
-              ),
-            ),
-            Expanded(
-              child: Row(children: [
-                Expanded(
-                    child: CustomPaint(
-                        painter: _Scale(c.min, c.max),
-                        child: const SizedBox.expand())),
-                RotatedBox(quarterTurns: 3, child: slider),
-                const Expanded(child: SizedBox()),
+                    ),
+                ]),
+                if (c.sub.isNotEmpty && !compact)
+                  Text(c.sub,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 11, color: ScColors.textDim)),
               ]),
             ),
-            _DbText(c, v),
-            Padding(
-                padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
-                child: c.muted == null
-                    ? const SizedBox(height: 40)
-                    : SizedBox(width: double.infinity, child: _Mute(c))),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Expanded(
+          child: Row(children: [
+            SizedBox(
+                width: 24,
+                child: c.id == 'master'
+                    ? _MasterMeter(l)
+                    : CustomPaint(
+                        painter: FaderScale(c.max),
+                        child: const SizedBox.expand())),
+            const SizedBox(width: 4),
+            Expanded(
+              child: VFader(
+                value: c.value,
+                max: c.max,
+                dim: c.muted == true,
+                label: c.name,
+                onStart: c.onStart,
+                onChanged: c.onChanged,
+                onDrag: (x) => setState(() => _drag = x),
+              ),
+            ),
           ]),
+        ),
+        InkWell(
+          onTap: () => _askDb(context, c),
+          borderRadius: BorderRadius.circular(8),
+          child: SizedBox(
+            height: compact ? 32 : 36,
+            width: double.infinity,
+            child: Center(
+              child: Text(dbText(v),
+                  maxLines: 1,
+                  style: ScText.number
+                      .copyWith(fontSize: 14.5, fontWeight: FontWeight.w600)),
+            ),
+          ),
+        ),
+        if (!compact) ...[
+          SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: c.muted == null ? null : _Mute(c)),
+          SizedBox(
+            height: 36,
+            child: IconButton(
+                key: Key('pin:${c.id}'),
+                tooltip: pinned ? 'Nicht mehr griffbereit' : 'Griffbereit',
+                padding: EdgeInsets.zero,
+                icon: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                    size: 17,
+                    color: pinned ? ScColors.textPrimary : ScColors.textDim),
+                onPressed: () => _togglePin(l, c.id)),
+          ),
+        ],
+      ]),
+    );
+  }
+}
+
+/// Höchster Ausgangspegel neben dem Gesamt-Fader
+class _MasterMeter extends StatelessWidget {
+  final StageLink l;
+  const _MasterMeter(this.l);
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+        child: ValueListenableBuilder(
+          valueListenable: l.meterTick,
+          builder: (_, __, ___) {
+            var top = 0.0;
+            if (l.connected) {
+              for (final x in l.meters) {
+                if (x > top) top = x;
+              }
+            }
+            return CustomPaint(
+                size: Size.infinite, painter: _BarPainter(meterPos(top)));
+          },
         ),
       );
 }
 
-/// dB-Teilung neben dem Fader; der Schieber läuft zwischen den Rändern des Slider-Knopfs
-class _Scale extends CustomPainter {
-  final double min, max;
-  _Scale(this.min, this.max);
+class _BarPainter extends CustomPainter {
+  final double v;
+  _BarPainter(this.v);
   @override
   void paint(Canvas c, Size s) {
-    const pad = 24.0; // Rand, den der Slider auf beiden Seiten lässt
-    for (final db in const [20, 10, 0, -10, -20, -30, -40, -50, -60]) {
-      if (db < min || db > max) continue;
-      final y = pad + (s.height - 2 * pad) * (max - db) / (max - min);
-      final p = TextPainter(
-          text: TextSpan(
-              text: '${db.abs()}',
-              style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: db == 0 ? FontWeight.w800 : FontWeight.w400,
-                  color: db == 0 ? ScColors.textPrimary : ScColors.textDim)),
-          textDirection: TextDirection.ltr)
-        ..layout();
-      p.paint(c, Offset(s.width - p.width, y - p.height / 2));
-    }
+    final x = s.width - 10;
+    RRect bar(double from) =>
+        RRect.fromLTRBR(x, from, x + 6, s.height, const Radius.circular(3));
+    c.drawRRect(bar(0), Paint()..color = ScColors.surface2);
+    if (v <= 0) return;
+    c.drawRRect(
+        bar(s.height * (1 - v)),
+        Paint()
+          ..color = v > 0.95
+              ? ScColors.meterHigh
+              : v > 0.8
+                  ? ScColors.meterMid
+                  : ScColors.meterLow);
   }
 
   @override
-  bool shouldRepaint(_Scale old) => old.min != min || old.max != max;
-}
-
-/// Zeile mit waagerechtem Fader (Handy)
-class _Row extends StatelessWidget {
-  final _Ch c;
-  const _Row(this.c, {super.key});
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: ScColors.line))),
-        child: _Fader(
-          c,
-          (context, v, slider) =>
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Expanded(
-                child: Text.rich(
-                    TextSpan(children: [
-                      TextSpan(
-                          text: c.name,
-                          style: const TextStyle(fontWeight: FontWeight.w600)),
-                      if (c.sub.isNotEmpty)
-                        TextSpan(
-                            text: '  ${c.sub}',
-                            style: const TextStyle(
-                                color: ScColors.textSecondary, fontSize: 12)),
-                    ]),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
-              ),
-              if (c.onRename != null)
-                IconButton(
-                  tooltip: 'Umbenennen',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
-                  icon: const Icon(Icons.edit_outlined),
-                  onPressed: () => c.onRename!(context),
-                ),
-              _DbText(c, v),
-            ]),
-            Row(children: [
-              Expanded(child: slider),
-              if (c.muted != null) _Mute(c),
-            ]),
-          ]),
-        ),
-      );
+  bool shouldRepaint(_BarPainter o) => o.v != v;
 }

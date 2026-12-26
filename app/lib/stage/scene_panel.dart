@@ -161,7 +161,7 @@ class _SceneInspectorState extends State<SceneInspector> {
                   min: 0,
                   max: 10,
                   divisions: 20,
-                  activeColor: ScColors.warn,
+                  activeColor: ScColors.textDim,
                   onChanged: (v) => setState(() => fade = v),
                 ),
               ),

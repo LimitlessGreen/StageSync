@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
+import '../showcontrol/ui/design_system/sc_typography.dart';
 import 'cue_text.dart';
 import 'fields.dart';
 import 'motion.dart';
@@ -697,14 +698,15 @@ class _MapButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
         color: ScColors.surface2.withValues(alpha: 0.9),
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(4),
-            side: const BorderSide(color: ScColors.divider)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         clipBehavior: Clip.antiAlias,
         child: IconButton(
             tooltip: tip,
             icon: Icon(icon, size: 18),
-            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+            style: IconButton.styleFrom(
+                fixedSize: const Size.square(40),
+                minimumSize: const Size.square(40),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap),
             padding: EdgeInsets.zero,
             onPressed: onTap),
       );
@@ -719,9 +721,7 @@ class _AddButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
         color: ScColors.surface2.withValues(alpha: 0.9),
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(4),
-            side: const BorderSide(color: ScColors.divider)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         clipBehavior: Clip.antiAlias,
         child: PopupMenuButton<String>(
           key: const Key('addObj'),
@@ -744,7 +744,7 @@ class _AddButton extends StatelessWidget {
               ),
           ],
           child: const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.add, size: 16),
               SizedBox(width: 4),
@@ -831,7 +831,7 @@ class _MapPainter extends CustomPainter {
         c.drawCircle(m, r, fill);
         _dashed(c, _ellipse(m, r, r), line);
     }
-    final hFill = Paint()..color = const Color(0xFF0C0E11);
+    final hFill = Paint()..color = const Color(0xFF101011);
     final hLine = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2
@@ -865,7 +865,7 @@ class _MapPainter extends CustomPainter {
       text: TextSpan(
           text: s,
           style: TextStyle(
-              fontFamily: 'Roboto',
+              fontFamily: ScText.font,
               color: col,
               fontSize: size,
               fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
@@ -875,9 +875,9 @@ class _MapPainter extends CustomPainter {
               ],
               shadows: [
                 if (outline)
-                  const Shadow(color: Color(0xFF0C0E11), blurRadius: 3),
+                  const Shadow(color: Color(0xFF101011), blurRadius: 3),
                 if (outline)
-                  const Shadow(color: Color(0xFF0C0E11), blurRadius: 3),
+                  const Shadow(color: Color(0xFF101011), blurRadius: 3),
               ])),
       textDirection: TextDirection.ltr,
     )..layout();
@@ -891,7 +891,7 @@ class _MapPainter extends CustomPainter {
       text: TextSpan(
           text: s,
           style: TextStyle(
-              fontFamily: 'Roboto',
+              fontFamily: ScText.font,
               color: fg,
               fontSize: 11,
               fontWeight: FontWeight.w500)),
@@ -916,7 +916,7 @@ class _MapPainter extends CustomPainter {
   void paint(Canvas c, Size s) {
     if (s.width < 10) return;
     final k = v.scale(s);
-    c.drawRect(Offset.zero & s, Paint()..color = const Color(0xFF0C0E11));
+    c.drawRect(Offset.zero & s, Paint()..color = const Color(0xFF101011));
 
     // Raster: feine Linien je Schritt, kräftigere alle 5 Schritte, Achsen hervorgehoben
     final step = const <double>[1, 2, 5, 10, 25, 50, 100, 250, 500, 1000]
@@ -925,10 +925,10 @@ class _MapPainter extends CustomPainter {
     final (x1, y1) = v.toM(Offset(s.width, s.height), s);
     final grid = Paint()..strokeWidth = 1;
     Color gc(double m) => m.abs() < 1e-6
-        ? const Color(0xFF2C333D)
+        ? const Color(0xFF39393B)
         : (m / step).round() % 5 == 0
-            ? const Color(0xFF1C2027)
-            : const Color(0xFF13161A);
+            ? const Color(0xFF222223)
+            : const Color(0xFF18181A);
     for (var x = (x0 / step).ceil() * step; x < x1; x += step) {
       final px = v.toPx(x, 0, s).dx;
       c.drawLine(Offset(px, 0), Offset(px, s.height), grid..color = gc(x));
@@ -968,7 +968,7 @@ class _MapPainter extends CustomPainter {
       final on = sel != null && sel!.spk && sel!.id == sp.name;
       // Pegelbalken rechts neben dem Lautsprecher
       final mb = Rect.fromLTWH(p.dx + 8, p.dy - 7, 3, 14);
-      c.drawRect(mb, Paint()..color = const Color(0xFF1E232A));
+      c.drawRect(mb, Paint()..color = const Color(0xFF262627));
       if (t > 0) {
         c.drawRect(
             Rect.fromLTRB(
@@ -992,7 +992,7 @@ class _MapPainter extends CustomPainter {
                     ? const Color(0xFFE0A63A)
                     : sp.role == 'sub'
                         ? const Color(0xFF6D7FA8)
-                        : const Color(0xFF9AA3B0));
+                        : const Color(0xFFB0B0AE));
       if (on) {
         c.drawRRect(
             box,
@@ -1002,7 +1002,7 @@ class _MapPainter extends CustomPainter {
               ..color = _selColor);
       }
       _text(c, sp.name + (mute ? ' · stumm' : ''), p + const Offset(-6, 9),
-          on ? _selColor : const Color(0xFF6D7480),
+          on ? _selColor : const Color(0xFF757577),
           size: 9.5, bold: on);
     }
 
@@ -1010,13 +1010,13 @@ class _MapPainter extends CustomPainter {
     final m = monitor;
     if (m != null) {
       final q = v.toPx(m.$1, m.$2, s);
-      c.drawCircle(q, 11, Paint()..color = const Color(0xE6171A1F));
+      c.drawCircle(q, 11, Paint()..color = const Color(0xE6202021));
       c.drawCircle(
           q,
           11,
           Paint()
             ..style = PaintingStyle.stroke
-            ..color = const Color(0xFF8A93A0));
+            ..color = const Color(0xFFA3A3A1));
       final ic = TextPainter(
           text: TextSpan(
               text: String.fromCharCode(Icons.headphones.codePoint),
@@ -1071,7 +1071,7 @@ class _MapPainter extends CustomPainter {
             ..color = col);
       if (l.driven.contains(o.id)) {
         // Punkt = wird vom Graphen bewegt
-        c.drawCircle(p, 3, Paint()..color = const Color(0xFF0C0E11));
+        c.drawCircle(p, 3, Paint()..color = const Color(0xFF101011));
       }
       final flip = p.dx > s.width - 150;
       final dist = math
@@ -1084,8 +1084,8 @@ class _MapPainter extends CustomPainter {
           p + Offset(flip ? -13 : 13, 0),
           on
               ? Colors.white
-              : const Color(0xFFD4D9E0).withValues(alpha: o.mute ? 0.5 : 1),
-          on ? const Color(0xE61B3A55) : const Color(0xD9171A1F),
+              : const Color(0xFFDADAD8).withValues(alpha: o.mute ? 0.5 : 1),
+          on ? const Color(0xE61B3A55) : const Color(0xD9202021),
           left: flip,
           border: on ? _selColor : col.withValues(alpha: 0.45));
     }
@@ -1094,8 +1094,8 @@ class _MapPainter extends CustomPainter {
 
   /// Lineal am oberen und linken Rand, Maßstabsbalken unten links
   void _rulers(Canvas c, Size s, double k) {
-    const band = 16.0, col = Color(0xFF5A626E);
-    final bg = Paint()..color = const Color(0xE60C0E11);
+    const band = 16.0, col = Color(0xFF6B6B6D);
+    final bg = Paint()..color = const Color(0xE6101011);
     c.drawRect(Rect.fromLTWH(0, 0, s.width, band), bg);
     c.drawRect(Rect.fromLTWH(0, band, band, s.height - band), bg);
     final major = const <double>[1, 2, 5, 10, 25, 50, 100, 250, 500, 1000]
@@ -1103,7 +1103,7 @@ class _MapPainter extends CustomPainter {
     final (x0, y0) = v.toM(Offset.zero, s);
     final (x1, y1) = v.toM(Offset(s.width, s.height), s);
     final tick = Paint()
-      ..color = const Color(0xFF3A414C)
+      ..color = const Color(0xFF444446)
       ..strokeWidth = 1;
     String lab(double m) =>
         m == m.roundToDouble() ? '${m.round()}' : m.toStringAsFixed(1);
@@ -1129,13 +1129,13 @@ class _MapPainter extends CustomPainter {
     final bar = major * k;
     final o = Offset(band + 12, s.height - 14);
     final p = Paint()
-      ..color = const Color(0xFF8A93A0)
+      ..color = const Color(0xFFA3A3A1)
       ..strokeWidth = 1.5;
     c.drawLine(o, o + Offset(bar, 0), p);
     c.drawLine(o + const Offset(0, -4), o + const Offset(0, 2), p);
     c.drawLine(o + Offset(bar, -4), o + Offset(bar, 2), p);
     _text(
-        c, '${lab(major)} m', o + Offset(bar + 6, -7), const Color(0xFF8A93A0),
+        c, '${lab(major)} m', o + Offset(bar + 6, -7), const Color(0xFFA3A3A1),
         size: 10, outline: true);
   }
 
@@ -1197,7 +1197,7 @@ class ObjInspector extends StatelessWidget {
               key: const Key('objMute'),
               style: TextButton.styleFrom(
                 minimumSize: const Size(44, 36),
-                backgroundColor: o.mute ? ScColors.warn : ScColors.surface2,
+                backgroundColor: o.mute ? ScColors.error : ScColors.surface2,
                 foregroundColor: o.mute ? Colors.black : ScColors.textPrimary,
               ),
               onPressed: locked
@@ -1428,7 +1428,11 @@ class SpkInspector extends StatelessWidget {
           child: TextButton(
             key: Key(key),
             style: TextButton.styleFrom(
-              backgroundColor: on ? ScColors.warn : ScColors.surface2,
+              backgroundColor: !on
+                  ? ScColors.surface2
+                  : cmd == 'mute'
+                      ? ScColors.error
+                      : ScColors.warn,
               foregroundColor: on ? Colors.black : ScColors.textPrimary,
             ),
             onPressed: locked
@@ -1552,7 +1556,7 @@ class _ParamSliderState extends State<ParamSlider> {
                   inactiveTrackColor: ScColors.divider),
               child: Slider(
                 value: _toPos(v),
-                activeColor: ScColors.warn,
+                activeColor: ScColors.textDim,
                 onChangeStart: widget.onChanged == null
                     ? null
                     : (t) => setState(() => _drag = _fromPos(t)),

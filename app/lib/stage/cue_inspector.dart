@@ -8,6 +8,7 @@ import 'cue_text.dart';
 import 'fields.dart';
 import 'pic_editor.dart';
 import 'pic_picker.dart';
+import 'pills.dart';
 import 'media.dart';
 import 'sound_picker.dart';
 import 'stage_link.dart';
@@ -175,11 +176,15 @@ class CueInspector extends StatefulWidget {
 
   /// Wellenform hier zeigen (am Handy; am Bedienplatz steht sie unter der Liste)
   final bool wave;
+
+  /// Kanalzug mit Fader unten zeigen, wenn der Cue klingt und Platz ist (Bedienplatz)
+  final bool strip;
   const CueInspector(this.l, this.cs,
       {super.key,
       required this.onDelete,
       required this.onDuplicate,
-      this.wave = false});
+      this.wave = false,
+      this.strip = false});
   @override
   State<CueInspector> createState() => _CueInspectorState();
 }
@@ -877,7 +882,11 @@ class _CueInspectorState extends State<CueInspector> {
     ];
   }
 
-  Widget _gain() => StageRow(
+  /// steht der Pegel schon im Kanalzug?
+  bool _strip = false;
+
+  Widget _gain() => _strip ? const SizedBox.shrink() : _gainRow();
+  Widget _gainRow() => StageRow(
       'Pegel',
       DbBar(
           key: const Key('f:gain'),
@@ -1182,8 +1191,118 @@ class _CueInspectorState extends State<CueInspector> {
   }
 
   // -------------------------------------------------------------- Rahmen
+  /// Abschnitte als Karten: jede Überschrift fängt eine neue an
+  List<Widget> _cards(List<Widget> list) {
+    final parts = <List<Widget>>[[]];
+    for (final w in list) {
+      if (w is StageHead && parts.last.isNotEmpty) parts.add([]);
+      parts.last.add(w);
+    }
+    return [
+      for (final p in parts)
+        if (p.isNotEmpty) PillCard(children: p)
+    ];
+  }
+
+  /// Kanalzug: Pegel als Fader, dazu Lautheit und Ausgabe
+  Widget _channel() {
+    final v = num0(c['gain']);
+    final f = l.mediaOf(_s('src'));
+    final live = l.activeOf(id) != null;
+    Widget line(String a, String b, [VoidCallback? tap]) => InkWell(
+          onTap: tap,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+            child: Row(children: [
+              Expanded(
+                  child: Text(a,
+                      style: const TextStyle(color: ScColors.textSecondary))),
+              Flexible(child: Text(b, overflow: TextOverflow.ellipsis)),
+            ]),
+          ),
+        );
+    return Container(
+      height: 214,
+      margin: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+          color: ScColors.card, borderRadius: BorderRadius.circular(12)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const SizedBox(
+            width: 24, child: CustomPaint(painter: FaderScale(DbBar.top))),
+        const SizedBox(width: 6),
+        SizedBox(
+          width: 46,
+          child: VFader(
+              key: const Key('f:gain'),
+              value: v,
+              max: DbBar.top,
+              onDrag: (x) => _dragDb.value = x,
+              onChanged: !l.canEdit
+                  ? null
+                  : (x) {
+                      if (live) l.send('/obj/cue_$id/gain', [x, 0.05]);
+                    },
+              onEnd: (x) => _set({'gain': x})),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            ValueListenableBuilder(
+                valueListenable: _dragDb,
+                builder: (_, x, __) => line(
+                    'Pegel',
+                    (x ?? v) <= DbBar.low ? 'aus' : '${dbText(x ?? v)} dB',
+                    !l.canEdit
+                        ? null
+                        : () async {
+                            final x = await askDb(context, v);
+                            if (x != null) _set({'gain': x});
+                          })),
+            if (f?.lufs != null) line('Lautheit', '${dbText(f!.lufs!)} LUFS'),
+            line(
+                'Ausgabe',
+                c['route'] == 'direct'
+                    ? 'Lautsprecher'
+                    : '${numText(c['x'])} / ${numText(num0(c['y'], -4))} m'
+                        .replaceAll('-', '−'),
+                tabsFor.contains(_Tab.level)
+                    ? () => setState(() => _last = _Tab.level)
+                    : null),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  final _dragDb = ValueNotifier<double?>(null);
+
   @override
-  Widget build(BuildContext context) {
+  void dispose() {
+    _dragDb.dispose();
+    super.dispose();
+  }
+
+  List<_Tab> get tabsFor => [
+        _Tab.cue,
+        if (oneType && type == 'video') _Tab.pic,
+        _Tab.trig,
+        if (oneType && isFile) _Tab.time,
+        if (oneType && _sounds) _Tab.level,
+      ];
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (_, box) {
+        _strip = widget.strip &&
+            !many &&
+            box.maxHeight >= 520 &&
+            (type == 'audio' || (type == 'video' && _sounds));
+        return _body();
+      });
+
+  Widget _body() {
     final ty = typeOf(c);
     final locked = !l.canEdit;
     final drive = l.connected && !l.standby;
@@ -1194,17 +1313,14 @@ class _CueInspectorState extends State<CueInspector> {
             for (final p in l.problems)
               if (p.id == id) p
           ];
-    final tabs = [
-      _Tab.cue,
-      if (oneType && type == 'video') _Tab.pic,
-      _Tab.trig,
-      if (oneType && isFile) _Tab.time,
-      if (oneType && _sounds) _Tab.level,
-    ];
+    final tabs = tabsFor;
     final tab = tabs.contains(_last) ? _last : _Tab.cue;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
+      Container(
+        margin: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+        padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+        decoration: BoxDecoration(
+            color: ScColors.card, borderRadius: BorderRadius.circular(22)),
         child: Row(children: [
           if (oneType)
             CueIcon(ty, size: 20)
@@ -1212,27 +1328,44 @@ class _CueInspectorState extends State<CueInspector> {
             const Icon(Icons.layers, size: 20),
           const SizedBox(width: 10),
           Expanded(
-              child: Text(
-                  many
-                      ? '${cs.length} ${oneType ? '${ty.name}-Cues' : 'Cues'}'
-                      : '${ty.name}-Cue',
-                  style: const TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w600))),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                if (!many)
+                  Text(cueTitle(c),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 15,
+                          height: 1.2,
+                          fontWeight: FontWeight.w600)),
+                Text(
+                    many
+                        ? '${cs.length} ${oneType ? '${ty.name}-Cues' : 'Cues'}'
+                        : '${ty.name}-Cue',
+                    style: many
+                        ? const TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w600)
+                        : const TextStyle(
+                            fontSize: 12, color: ScColors.textDim)),
+              ])),
           if (!many) ...[
             IconButton(
                 key: const Key('fire'),
                 tooltip: 'Diesen Cue jetzt starten (der Zeiger bleibt stehen)',
-                icon: const Icon(Icons.play_arrow),
-                color: ScColors.active,
+                icon: const Icon(Icons.play_arrow, size: 22),
+                color: ScColors.textPrimary,
                 onPressed: drive ? () => l.send('/show/fire', [id]) : null),
             IconButton(
                 key: const Key('halt'),
                 tooltip: 'Anhalten',
-                icon: const Icon(Icons.stop),
+                icon: const Icon(Icons.stop, size: 22),
+                color: ScColors.textPrimary,
                 onPressed: drive && running
                     ? () => l.send('/show/stop', [id, 0.5])
                     : null),
-          ],
+          ] else
+            const SizedBox(height: 40),
         ]),
       ),
       if (locked)
@@ -1257,62 +1390,46 @@ class _CueInspectorState extends State<CueInspector> {
                           ? ScColors.warn
                           : ScColors.textSecondary)),
         ),
-      Container(
-        decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: ScColors.divider))),
-        child: Row(children: [
-          for (final t in tabs)
-            Expanded(
-              child: InkWell(
-                key: Key('tab:${t.name}'),
-                canRequestFocus: false,
-                onTap: () {
-                  // angefangene Eingabe übernehmen, bevor das Feld verschwindet
-                  FocusManager.instance.primaryFocus?.unfocus();
-                  setState(() => _last = t);
-                },
-                child: Container(
-                  height: 36,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                      border: Border(
-                          bottom: BorderSide(
-                              width: 2,
-                              color: t == tab
-                                  ? ScColors.textPrimary
-                                  : Colors.transparent))),
-                  child: Text(_tabNames[t]!,
-                      style: TextStyle(
-                          color: t == tab
-                              ? ScColors.textPrimary
-                              : ScColors.textSecondary)),
-                ),
-              ),
-            ),
-        ]),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+        child: Segments<_Tab>(
+            expand: true,
+            height: widget.strip ? 34 : 42,
+            color: ScColors.bg,
+            items: [
+              for (final t in tabs)
+                Seg(t, _tabNames[t]!, key: Key('tab:${t.name}'))
+            ],
+            value: tab,
+            onChanged: (t) {
+              // angefangene Eingabe übernehmen, bevor das Feld verschwindet
+              FocusManager.instance.primaryFocus?.unfocus();
+              setState(() => _last = t);
+            }),
       ),
       Expanded(
         // kein träges ListView: Felder außerhalb des Bildes sollen ihren Text behalten
         child: SingleChildScrollView(
           key: ValueKey(tab),
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
           child: AbsorbPointer(
             absorbing: locked,
             child: Opacity(
               opacity: locked ? 0.5 : 1,
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: switch (tab) {
+                  children: _cards(switch (tab) {
                     _Tab.cue => _cueTab(),
                     _Tab.pic => _picTab(),
                     _Tab.trig => _trigTab(),
                     _Tab.time => _timeTab(),
                     _Tab.level => _levelTab(),
-                  }),
+                  })),
             ),
           ),
         ),
       ),
+      if (_strip) _channel(),
     ]);
   }
 }
@@ -1348,14 +1465,14 @@ class _Pick extends StatelessWidget {
       this.color});
   @override
   Widget build(BuildContext context) => InkWell(
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(10),
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
           decoration: BoxDecoration(
-              color: ScColors.bg,
+              color: ScColors.surface2,
               border: Border.all(color: ScColors.divider),
-              borderRadius: BorderRadius.circular(6)),
+              borderRadius: BorderRadius.circular(10)),
           child: Row(children: [
             Expanded(
                 child: Text(text,

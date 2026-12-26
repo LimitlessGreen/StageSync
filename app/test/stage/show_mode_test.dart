@@ -44,7 +44,7 @@ void main() {
     final l = fed();
     state(l, t: 12.5);
     await pump(t, l, size: desk);
-    expect(find.text('ALS NÄCHSTES'), findsOneWidget);
+    expect(find.textContaining('Als Nächstes'), findsOneWidget);
     expect(find.byKey(const ValueKey('row:c3')), findsOneWidget);
     expect(find.byKey(const Key('hold:c1')), findsOneWidget);
     // GO nennt den erwarteten Cue und die Uhr des Servers

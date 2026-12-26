@@ -1,10 +1,11 @@
-// Kopfzeile am Bedienplatz: Show, Show-Modus, Zustand von Verbindung, Backup, MIDI und Rechenlast, Uhr, Meldungen.
+// Kopfzeile am Bedienplatz: Show, Listen, Bearbeiten | Show, Zustand von Verbindung, Backup, MIDI und Rechenlast, Uhr, Meldungen.
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
 import 'alerts.dart';
+import 'cue_lists.dart';
 import 'stage_link.dart';
 import 'stage_menu.dart';
 
@@ -68,70 +69,93 @@ class _WallClockState extends State<WallClock> {
   }
 }
 
-/// Show-Modus an/aus. Sperren geht sofort, Entsperren fragt nach – sonst nützt die Sperre nichts.
-class LockButton extends StatelessWidget {
-  final StageLink l;
-  final bool compact;
-  const LockButton(this.l, {super.key, this.compact = false});
-
-  Future<void> _toggle(BuildContext context) async {
-    if (!l.locked) return l.setLocked(true);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Show-Modus verlassen?'),
-        content: const Text(
-            'Danach lassen sich Cues, Szenen und Einstellungen wieder ändern – auch aus Versehen.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text('Abbrechen')),
-          FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: const Text('Bearbeiten')),
-        ],
-      ),
-    );
-    if (ok == true) l.setLocked(false);
+/// Show-Modus umschalten. Sperren geht sofort, Entsperren fragt nach – sonst nützt die Sperre nichts.
+Future<void> toggleLock(BuildContext context, StageLink l,
+    {ValueChanged<bool>? onChanged}) async {
+  if (!l.locked) {
+    l.setLocked(true);
+    onChanged?.call(true);
+    return;
   }
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Show-Modus verlassen?'),
+      content: const Text(
+          'Danach lassen sich Cues, Szenen und Einstellungen wieder ändern – auch aus Versehen.'),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Abbrechen')),
+        FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Bearbeiten')),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  l.setLocked(false);
+  onChanged?.call(false);
+}
+
+/// Schalter „Bearbeiten | Show“: ein Druck irgendwo darauf wechselt
+class ModeSwitch extends StatelessWidget {
+  final StageLink l;
+  final ValueChanged<bool>? onChanged;
+  const ModeSwitch(this.l, {super.key, this.onChanged});
+
+  Widget _half(String text, bool on) => Container(
+        height: 30,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: ShapeDecoration(
+            color: on ? ScColors.segment : Colors.transparent,
+            shape: const StadiumBorder()),
+        child: Text(text,
+            style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: on ? FontWeight.w500 : FontWeight.w400,
+                color: on ? ScColors.textPrimary : ScColors.textSecondary)),
+      );
 
   @override
   Widget build(BuildContext context) {
     final on = l.connected && !l.standby;
-    final tip = l.locked
-        ? 'Show-Modus: Bearbeiten gesperrt, Fahren und Regler frei. Tippen zum Entsperren.'
-        : 'Bearbeiten ist frei. Vor der Vorstellung sperren.';
-    final icon = Icon(l.locked ? Icons.lock : Icons.lock_open,
-        size: compact ? 22 : 18,
-        color: l.locked ? ScColors.active : ScColors.textSecondary);
-    void tap() => _toggle(context);
-    if (compact) {
-      return IconButton(
-          key: const Key('lock'),
-          tooltip: tip,
-          icon: icon,
-          onPressed: on ? tap : null);
-    }
     return Tooltip(
-      message: tip,
-      child: OutlinedButton.icon(
-        key: const Key('lock'),
-        style: OutlinedButton.styleFrom(
-            backgroundColor: l.locked ? ScColors.activeBg : null,
-            side: BorderSide(
-                color: l.locked ? ScColors.active : ScColors.divider)),
-        onPressed: on ? tap : null,
-        icon: icon,
-        label: Text(l.locked ? 'Show-Modus' : 'Bearbeiten'),
+      message: l.locked
+          ? 'Show-Modus: Bearbeiten gesperrt, Fahren und Regler frei'
+          : 'Bearbeiten ist frei. Vor der Vorstellung auf „Show“ stellen.',
+      child: Material(
+        color: ScColors.surface,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const Key('lock'),
+          canRequestFocus: false,
+          onTap: on ? () => toggleLock(context, l, onChanged: onChanged) : null,
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              _half('Bearbeiten', !l.locked),
+              _half('Show', l.locked),
+            ]),
+          ),
+        ),
       ),
     );
   }
 }
 
+/// Kopfzeile: Show, Listen als Reiter, Zustand der Technik, Bearbeiten | Show, Uhr
 class StatusBar extends StatelessWidget {
   final StageLink l;
   final ValueChanged<String> onCue;
-  const StatusBar(this.l, {super.key, required this.onCue});
+  final ValueChanged<bool>? onMode;
+
+  /// Listen anlegen und umbenennen (in der Cue-Ansicht)
+  final bool editLists;
+  const StatusBar(this.l,
+      {super.key, required this.onCue, this.onMode, this.editLists = false});
 
   @override
   Widget build(BuildContext context) {
@@ -142,37 +166,38 @@ class StatusBar extends StatelessWidget {
     final midiOk = (wantOut.isEmpty || l.midiOut.isNotEmpty) &&
         (wantIn.isEmpty || l.midiIn.isNotEmpty);
     return Container(
-      height: 52,
-      padding: const EdgeInsets.only(left: 16, right: 6),
-      decoration: const BoxDecoration(
-          color: ScColors.surface,
-          border: Border(bottom: BorderSide(color: ScColors.divider))),
+      height: 46,
+      padding: const EdgeInsets.only(left: 14, right: 6),
+      color: ScColors.bar,
       child: Row(children: [
-        Expanded(
-            child: Row(children: [
-          LinkDot(l),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Tooltip(
-              message: 'Show öffnen, anlegen, frühere Stände',
-              child: TextButton(
-                key: const Key('openShows'),
-                style: TextButton.styleFrom(
-                    foregroundColor: ScColors.textPrimary,
-                    textStyle: const TextStyle(
-                        fontSize: 17, fontWeight: FontWeight.w700)),
-                onPressed: l.connected && !l.standby
-                    ? () => showDialog<void>(
-                        context: context, builder: (_) => ShowPicker(l))
-                    : null,
-                child: Text(l.doc?['name']?.toString() ?? 'Show',
-                    overflow: TextOverflow.ellipsis),
-              ),
+        LinkDot(l),
+        const SizedBox(width: 2),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 200),
+          child: Tooltip(
+            message: 'Show öffnen, anlegen, frühere Stände',
+            child: TextButton(
+              key: const Key('openShows'),
+              style: TextButton.styleFrom(
+                  foregroundColor: ScColors.textPrimary,
+                  padding: const EdgeInsets.symmetric(horizontal: 10)),
+              onPressed: l.connected && !l.standby
+                  ? () => showDialog<void>(
+                      context: context, builder: (_) => ShowPicker(l))
+                  : null,
+              child: Text(l.doc?['name']?.toString() ?? 'Show',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w600)),
             ),
           ),
-          const SizedBox(width: 8),
-          LockButton(l),
-        ])),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+            child: Align(
+                alignment: Alignment.bottomLeft,
+                child: ListBar(l, edit: editLists))),
+        const SizedBox(width: 8),
         if (l.tc.isNotEmpty)
           _Chip('TC ${l.tc}', 'Empfangener Timecode', ScColors.textSecondary),
         if (midi)
@@ -181,23 +206,25 @@ class StatusBar extends StatelessWidget {
               midiOk
                   ? 'Ausgang: ${l.midiOut.isEmpty ? '–' : l.midiOut} · Eingang: ${l.midiIn.isEmpty ? '–' : l.midiIn.join(', ')}'
                   : 'Ein eingestelltes MIDI-Gerät fehlt',
-              midiOk ? ScColors.active : ScColors.error),
+              midiOk ? ScColors.textDim : ScColors.error),
         if (l.role == 'backup' || l.peers.isNotEmpty)
           _Chip(
               'Backup',
               l.role == 'backup'
                   ? 'Dies ist der Backup-Rechner'
                   : 'Backup-Rechner läuft mit: ${l.peers.join(', ')}',
-              ScColors.active),
+              ScColors.textDim),
         _Chip(
-            'CPU ${l.cpu.round()} %',
+            '${MediaQuery.sizeOf(context).width > 1250 ? 'Rechner ' : ''}${l.cpu.round()} %',
             'Rechenlast der Ton-Engine',
             l.cpu > 80
                 ? ScColors.error
                 : l.cpu > 60
                     ? ScColors.warn
                     : ScColors.textDim),
-        const SizedBox(width: 12),
+        const SizedBox(width: 8),
+        ModeSwitch(l, onChanged: onMode),
+        const SizedBox(width: 14),
         const WallClock(),
         const SizedBox(width: 6),
         AlertBell(l, onCue: onCue),
@@ -220,7 +247,6 @@ class _Chip extends StatelessWidget {
               style: TextStyle(
                   color: col,
                   fontSize: 13,
-                  fontWeight: FontWeight.w600,
                   fontFeatures: const [FontFeature.tabularFigures()])),
         ),
       );

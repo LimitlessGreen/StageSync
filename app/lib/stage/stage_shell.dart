@@ -1,6 +1,6 @@
 // Rahmen der Ansichten Show · Inspizienz · Mischer · Cues · Bühne · Graph.
-// Bedienplatz (breit): Leiste links, Statuszeile oben, Transportleiste mit GO unten in jeder Ansicht.
-// Handy: Leiste unten, GO-Knopf in der Ansicht „GO“.
+// Bedienplatz (breit): Kopfzeile mit Listen und „Bearbeiten | Show“, darunter die Ansichten, unten die
+// Transportleiste mit GO in jeder Ansicht. Handy: Leiste unten, GO groß in „GO“ und schmal in allen anderen Ansichten.
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +15,7 @@ import 'cue_editor.dart';
 import 'fields.dart';
 import 'graph_editor.dart';
 import 'mixer.dart';
+import 'pills.dart';
 import 'show_view.dart';
 import 'stage_link.dart';
 import 'stage_map.dart';
@@ -25,13 +26,16 @@ import 'transport.dart';
 enum Pane { go, sm, mix, cues, stage, graph }
 
 const _paneIcons = {
-  Pane.go: Icons.play_circle_outline,
-  Pane.sm: Icons.list_alt,
+  Pane.go: Icons.play_arrow_outlined,
+  Pane.sm: Icons.menu_book_outlined,
   Pane.mix: Icons.tune,
-  Pane.cues: Icons.edit_note,
-  Pane.stage: Icons.map_outlined,
+  Pane.cues: Icons.notes,
+  Pane.stage: Icons.theater_comedy_outlined,
   Pane.graph: Icons.account_tree_outlined
 };
+
+/// Reiter am Handy; der Rest liegt unter „Mehr“
+const _tabs = [Pane.go, Pane.cues, Pane.mix, Pane.stage];
 
 const _paneNames = {
   Pane.go: 'Show',
@@ -204,7 +208,7 @@ class _StageShellState extends ConsumerState<StageShell> {
 
   Widget _paneOf(StageLink l, bool wide) => switch (pane) {
         Pane.go => wide ? ShowPane(l) : GoPane(l),
-        Pane.sm => SmPane(l),
+        Pane.sm => SmPane(l, wide: wide),
         Pane.mix => MixPane(l),
         Pane.cues => CuePane(l),
         Pane.stage => StagePane(l),
@@ -238,66 +242,160 @@ class _StageShellState extends ConsumerState<StageShell> {
     ]);
   }
 
+  /// „Show“ führt zur Show-Ansicht, „Bearbeiten“ von dort zu den Cues; Mischer und Bühne bleiben stehen
+  void _onMode(bool show) {
+    if (show && (pane == Pane.cues || pane == Pane.graph)) _setPane(Pane.go);
+    if (!show && pane == Pane.go) _setPane(Pane.cues);
+  }
+
+  bool get _dark => pane == Pane.go || pane == Pane.sm;
+
   Widget _desk(StageLink l) => Scaffold(
+        backgroundColor: _dark ? ScColors.stage : ScColors.bg,
         body: Column(children: [
-          StatusBar(l, onCue: _showCue),
+          StatusBar(l,
+              onCue: _showCue, onMode: _onMode, editLists: pane == Pane.cues),
           _RoleBanner(l),
-          Expanded(
+          Container(
+            height: 46,
+            color: ScColors.bg,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Row(children: [
-              NavigationRail(
-                labelType: NavigationRailLabelType.all,
-                selectedIndex: pane.index,
-                onDestinationSelected: (i) => _setPane(Pane.values[i]),
-                minWidth: 88,
-                destinations: [
-                  for (final p in Pane.values)
-                    NavigationRailDestination(
-                        icon: Tooltip(
-                            message: 'Taste ${p.index + 1}',
-                            child: Icon(_paneIcons[p])),
-                        label: Text(_paneNames[p]!)),
-                ],
-              ),
-              const VerticalDivider(width: 1),
-              Expanded(child: ClipRect(child: _paneOf(l, true))),
+              Segments<Pane>(items: [
+                for (final p in Pane.values)
+                  Seg(p, _paneNames[p]!, tip: 'Taste ${p.index + 1}')
+              ], value: pane, onChanged: _setPane),
+              const SizedBox(width: 16),
+              Expanded(child: _Hint(l, onCue: _showCue)),
             ]),
           ),
+          Expanded(child: ClipRect(child: _paneOf(l, true))),
         ]),
-        bottomNavigationBar: TransportBar(l, keys: _keysHere),
+        bottomNavigationBar: TransportBar(l, keys: _keysHere, big: _dark),
       );
 
-  Widget _phone(StageLink l) => Scaffold(
-        appBar: AppBar(
-          titleSpacing: 12,
-          title: Row(children: [
-            LinkDot(l),
-            const SizedBox(width: 10),
-            Expanded(
-                child: Text(l.doc?['name']?.toString() ?? 'Show',
-                    overflow: TextOverflow.ellipsis)),
-            const WallClock(seconds: false),
-          ]),
-          actions: [
-            LockButton(l, compact: true),
-            AlertBell(l, onCue: _showCue),
-            StageMenu(l),
-          ],
-        ),
-        body: Column(children: [
-          _RoleBanner(l),
-          Expanded(child: _paneOf(l, false)),
+  Widget _phone(StageLink l) {
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final tab = _tabs.indexOf(pane);
+    return Scaffold(
+      backgroundColor: ScColors.stage,
+      appBar: AppBar(
+        toolbarHeight: 52,
+        titleSpacing: 16,
+        backgroundColor: ScColors.bar,
+        title: Row(children: [
+          LinkDot(l),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Text(pane == Pane.go ? _showName(l) : _paneNames[pane]!,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.w600))),
         ]),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: pane.index,
-          onDestinationSelected: (i) => _setPane(Pane.values[i]),
-          destinations: [
-            for (final p in Pane.values)
-              NavigationDestination(
-                  icon: Icon(_paneIcons[p]),
-                  label: p == Pane.go ? 'GO' : _paneNames[p]!),
-          ],
-        ),
+        actions: [
+          AlertBell(l, onCue: _showCue, quiet: true),
+          if (l.locked)
+            const Tooltip(
+                message: 'Show-Modus: Bearbeiten gesperrt',
+                child: Icon(Icons.lock_outline,
+                    size: 18, color: ScColors.textDim)),
+          const SizedBox(width: 10),
+          const WallClock(seconds: false),
+          const SizedBox(width: 16),
+        ],
+      ),
+      body: Column(children: [
+        _RoleBanner(l),
+        Expanded(child: _paneOf(l, false)),
+      ]),
+      // beim Tippen weg: der Platz gehört dann dem Feld, und kein Daumen trifft GO
+      bottomNavigationBar: typing
+          ? null
+          : Column(mainAxisSize: MainAxisSize.min, children: [
+              if (pane != Pane.go) GoStrip(l),
+              NavigationBar(
+                selectedIndex: tab < 0 ? _tabs.length : tab,
+                onDestinationSelected: (i) =>
+                    i < _tabs.length ? _setPane(_tabs[i]) : _more(l),
+                destinations: [
+                  for (final p in _tabs)
+                    NavigationDestination(
+                        icon: Icon(_paneIcons[p]),
+                        label: p == Pane.go ? 'GO' : _paneNames[p]!),
+                  const NavigationDestination(
+                      key: Key('menu'),
+                      icon: Icon(Icons.more_horiz),
+                      label: 'Mehr'),
+                ],
+              ),
+            ]),
+    );
+  }
+
+  static String _showName(StageLink l) => l.doc?['name']?.toString() ?? 'Show';
+
+  void _more(StageLink l) => showMore(context, l, [
+        for (final p in const [Pane.sm, Pane.graph])
+          MoreItem(_paneIcons[p]!, _paneNames[p]!, () => _setPane(p)),
+        if (l.connected && !l.standby)
+          MoreItem(
+              l.locked ? Icons.lock_open : Icons.lock_outline,
+              l.locked ? 'Bearbeiten freigeben …' : 'Show-Modus einschalten',
+              () => toggleLock(context, l)),
+        MoreItem(Icons.notifications_none, 'Prüfung und Protokoll …',
+            () => AlertBell.open(context, l, _showCue)),
+      ]);
+}
+
+/// Neben den Ansichten: was vor der Vorstellung noch fehlt, sonst der Hinweis auf den Show-Modus
+class _Hint extends StatelessWidget {
+  final StageLink l;
+  final ValueChanged<String> onCue;
+  const _Hint(this.l, {required this.onCue});
+  @override
+  Widget build(BuildContext context) {
+    final list = [
+      for (final lv in const ['err', 'warn'])
+        ...l.problems.where((p) => p.level == lv)
+    ];
+    if (list.isEmpty) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Text(l.locked ? 'Bearbeiten gesperrt' : '',
+            style: const TextStyle(fontSize: 13, color: ScColors.textDim)),
       );
+    }
+    final p = list.first, c = l.cue(p.id);
+    final col = p.isErr ? ScColors.error : ScColors.warn;
+    return Align(
+      alignment: Alignment.centerRight,
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        canRequestFocus: false,
+        onTap: c == null
+            ? () => AlertBell.open(context, l, onCue)
+            : () => onCue(p.id),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(color: col, shape: BoxShape.circle)),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                  '${list.length} ${list.length == 1 ? 'Hinweis' : 'Hinweise'}'
+                  '${c == null ? '' : ' · Cue ${c['number']}'}: ${p.text}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, color: col)),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
 }
 
 class _LockNote extends StatelessWidget {
@@ -308,7 +406,7 @@ class _LockNote extends StatelessWidget {
         color: ScColors.surface2,
         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
         child: const Text(
-            'Show-Modus: Bearbeiten ist gesperrt. Zum Ändern oben auf das Schloss tippen.',
+            'Show-Modus: Bearbeiten ist gesperrt. Zum Ändern auf „Bearbeiten“ umschalten.',
             textAlign: TextAlign.center,
             style: TextStyle(color: ScColors.textSecondary)),
       );
@@ -327,11 +425,11 @@ class _Toast extends StatelessWidget {
       margin: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(boxShadow: const [
         BoxShadow(color: Colors.black54, blurRadius: 12, offset: Offset(0, 4))
-      ], borderRadius: BorderRadius.circular(8)),
+      ], borderRadius: BorderRadius.circular(14)),
       child: Material(
         color: level == 'err' ? ScColors.errorBg : ScColors.warnBg,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(14),
             side: BorderSide(color: col)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(width: 12),

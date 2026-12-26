@@ -8,59 +8,99 @@ import 'soundcheck_screen.dart';
 import 'stage_link.dart';
 import 'video_screen.dart';
 
-enum _Item { shows, video, check, settings, phone, disconnect }
+enum _Item {
+  shows(Icons.folder_open, 'Shows …'),
+  video(Icons.connected_tv, 'Bildausgabe …'),
+  check(Icons.record_voice_over, 'Soundcheck …'),
+  settings(Icons.settings, 'Einstellungen …'),
+  phone(Icons.qr_code_2, 'Handy verbinden …'),
+  disconnect(Icons.link_off, 'Trennen');
 
+  final IconData icon;
+  final String text;
+  const _Item(this.icon, this.text);
+
+  /// der Backup-Rechner im Mitlauf bekommt die Show vom Hauptrechner
+  bool can(StageLink l) => this != shows || (l.connected && !l.standby);
+
+  void open(BuildContext context, StageLink l) {
+    void page(Widget w) =>
+        Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => w));
+    void dialog(Widget w) =>
+        showDialog<void>(context: context, builder: (_) => w);
+    switch (this) {
+      case shows:
+        dialog(ShowPicker(l));
+      case video:
+        page(VideoScreen(l));
+      case check:
+        page(SoundcheckScreen(l));
+      case settings:
+        page(SettingsScreen(l));
+      case phone:
+        dialog(PhoneLink(l));
+      case disconnect:
+        l.disconnect();
+    }
+  }
+}
+
+/// Menü in der Kopfzeile des Bedienplatzes
 class StageMenu extends StatelessWidget {
   final StageLink l;
   const StageMenu(this.l, {super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return PopupMenuButton<_Item>(
-      key: const Key('menu'),
-      tooltip: 'Menü',
-      onSelected: (i) {
-        switch (i) {
-          case _Item.shows:
-            showDialog<void>(context: context, builder: (_) => ShowPicker(l));
-          case _Item.video:
-            Navigator.of(context)
-                .push(MaterialPageRoute<void>(builder: (_) => VideoScreen(l)));
-          case _Item.check:
-            Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => SoundcheckScreen(l)));
-          case _Item.settings:
-            Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => SettingsScreen(l)));
-          case _Item.phone:
-            showDialog<void>(context: context, builder: (_) => PhoneLink(l));
-          case _Item.disconnect:
-            l.disconnect();
-        }
-      },
-      itemBuilder: (_) => [
-        PopupMenuItem(
-            value: _Item.shows,
-            // der Backup-Rechner im Mitlauf bekommt die Show vom Hauptrechner
-            enabled: l.connected && !l.standby,
-            child: const _Entry(Icons.folder_open, 'Shows …')),
-        const PopupMenuItem(
-            value: _Item.video,
-            child: _Entry(Icons.connected_tv, 'Bildausgabe …')),
-        const PopupMenuItem(
-            value: _Item.check,
-            child: _Entry(Icons.record_voice_over, 'Soundcheck …')),
-        const PopupMenuItem(
-            value: _Item.settings,
-            child: _Entry(Icons.settings, 'Einstellungen …')),
-        const PopupMenuItem(
-            value: _Item.phone,
-            child: _Entry(Icons.qr_code_2, 'Handy verbinden …')),
-        const PopupMenuItem(
-            value: _Item.disconnect, child: _Entry(Icons.link_off, 'Trennen')),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => PopupMenuButton<_Item>(
+        key: const Key('menu'),
+        tooltip: 'Menü',
+        onSelected: (i) => i.open(context, l),
+        itemBuilder: (_) => [
+          for (final i in _Item.values)
+            PopupMenuItem(
+                value: i, enabled: i.can(l), child: _Entry(i.icon, i.text)),
+        ],
+      );
+}
+
+/// Ein Eintrag oben im Blatt „Mehr“ am Handy
+class MoreItem {
+  final IconData icon;
+  final String text;
+  final VoidCallback onTap;
+  const MoreItem(this.icon, this.text, this.onTap);
+}
+
+/// „Mehr“ am Handy: weitere Ansichten, Show-Modus, Prüfung und alles aus dem Menü
+Future<void> showMore(
+    BuildContext context, StageLink l, List<MoreItem> first) async {
+  final f = await showModalBottomSheet<VoidCallback>(
+    context: context,
+    backgroundColor: ScColors.surface,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (d) => SafeArea(
+      child: ConstrainedBox(
+        constraints:
+            BoxConstraints(maxHeight: MediaQuery.sizeOf(d).height * 0.8),
+        child: ListView(shrinkWrap: true, children: [
+          for (final i in first)
+            ListTile(
+                leading: Icon(i.icon, size: 22),
+                title: Text(i.text),
+                onTap: () => Navigator.pop(d, i.onTap)),
+          const Divider(height: 12),
+          for (final i in _Item.values)
+            ListTile(
+                enabled: i.can(l),
+                leading: Icon(i.icon, size: 22),
+                title: Text(i.text),
+                onTap: () => Navigator.pop(d, () => i.open(context, l))),
+        ]),
+      ),
+    ),
+  );
+  if (context.mounted) f?.call();
 }
 
 class _Entry extends StatelessWidget {
@@ -113,7 +153,7 @@ class _ShowPickerState extends State<ShowPicker> {
                 const Padding(
                     padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
                     child: Text(
-                        'Show-Modus: Zum Wechseln erst entsperren (Schloss in der Kopfzeile).',
+                        'Show-Modus: Zum Wechseln erst entsperren (oben „Bearbeiten“, am Handy unter „Mehr“).',
                         style: TextStyle(color: ScColors.warn))),
               Flexible(
                 child: ListView(shrinkWrap: true, children: [

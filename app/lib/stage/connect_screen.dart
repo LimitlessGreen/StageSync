@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../showcontrol/ui/design_system/primitives/sc_button.dart';
 import '../showcontrol/ui/design_system/sc_colors.dart';
 import 'discovery.dart';
 import 'qr_scan_screen.dart';
@@ -72,6 +71,10 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
     _go();
   }
 
+  static final _big = ButtonStyle(
+      minimumSize: WidgetStateProperty.all(const Size.fromHeight(48)));
+  static const _pad = EdgeInsets.symmetric(horizontal: 14, vertical: 15);
+
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(stageLinkProvider);
@@ -93,7 +96,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const Icon(Icons.theater_comedy,
-                        size: 64, color: ScColors.active),
+                        size: 56, color: ScColors.textPrimary),
                     const SizedBox(height: 12),
                     const Text('StageSync',
                         textAlign: TextAlign.center,
@@ -105,11 +108,9 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                         style: TextStyle(color: ScColors.textSecondary)),
                     const SizedBox(height: 28),
                     if (_found.isNotEmpty) ...[
-                      const Text('IM NETZ GEFUNDEN',
+                      const Text('Im Netz gefunden',
                           style: TextStyle(
-                              color: ScColors.textSecondary,
-                              fontSize: 11,
-                              letterSpacing: 1)),
+                              fontSize: 13, fontWeight: FontWeight.w600)),
                       const SizedBox(height: 6),
                       for (final s in _found)
                         Card(
@@ -117,7 +118,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                           child: ListTile(
                             key: Key('found:${s.host}'),
                             leading: Icon(s.backup ? Icons.backup : Icons.dns,
-                                color: ScColors.active),
+                                color: ScColors.textSecondary),
                             title:
                                 Text(s.backup ? '${s.name} (Backup)' : s.name),
                             subtitle: Text(s.host),
@@ -131,11 +132,11 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                       const SizedBox(height: 14),
                     ],
                     if (_canScan) ...[
-                      ScButton(
+                      OutlinedButton(
                           key: const Key('scan'),
-                          label: 'QR-Code scannen',
-                          variant: ScButtonVariant.secondary,
-                          onPressed: busy ? null : _scanQr),
+                          style: _big,
+                          onPressed: busy ? null : _scanQr,
+                          child: const Text('QR-Code scannen')),
                       const SizedBox(height: 14),
                     ],
                     TextField(
@@ -144,7 +145,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                       decoration: const InputDecoration(
                           labelText: 'Adresse',
                           hintText: '192.168.1.20 oder localhost:8080',
-                          border: OutlineInputBorder()),
+                          contentPadding: _pad),
                       keyboardType: TextInputType.url,
                       autocorrect: false,
                       onSubmitted: (_) => _go(),
@@ -156,15 +157,20 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                       focusNode: _pinFocus,
                       decoration: const InputDecoration(
                           labelText: 'PIN (falls gesetzt)',
-                          border: OutlineInputBorder()),
+                          contentPadding: _pad),
                       obscureText: true,
                       onSubmitted: (_) => _go(),
                     ),
                     const SizedBox(height: 20),
-                    ScButton(
-                        label: 'Verbinden',
+                    FilledButton(
+                        style: _big,
                         onPressed: busy ? null : _go,
-                        isLoading: busy),
+                        child: busy
+                            ? const SizedBox.square(
+                                dimension: 20,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2))
+                            : const Text('Verbinden')),
                     if (l.error != null &&
                         l.status != LinkStatus.connected) ...[
                       const SizedBox(height: 16),

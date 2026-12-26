@@ -11,6 +11,7 @@ import 'package:theatre_companion_app/stage/catalog.dart';
 import 'package:theatre_companion_app/stage/graph_editor.dart';
 import 'package:theatre_companion_app/stage/graph_fields.dart';
 import 'package:theatre_companion_app/stage/motion.dart';
+import 'package:theatre_companion_app/stage/pills.dart';
 import 'package:theatre_companion_app/stage/stage_link.dart';
 
 import 'stage_shell_test.dart' show FakeLink, fed, pump, settle;
@@ -90,6 +91,10 @@ void main() {
   Future<void> open(WidgetTester t, FakeLink l,
       {Size size = const Size(1300, 800)}) async {
     await pump(t, l, size: size);
+    if (size.width < 1000) {
+      await t.tap(find.byKey(const Key('menu'))); // am Handy unter „Mehr“
+      await settle(t);
+    }
     await t.tap(find.text('Graph'));
     await settle(t);
     st = t.state<GraphPaneState>(find.byType(GraphPane));
@@ -358,24 +363,32 @@ void main() {
     // Gruppen-Fader: Streifen für n5 mit beiden Klängen, M schaltet die Gruppe im Graphen stumm
     final grp = find.byKey(const Key('grp-n5'));
     expect(grp, findsOneWidget);
-    expect(find.descendant(of: grp, matching: find.textContaining('moewen, wellen')), findsOneWidget);
-    await t.tap(find.descendant(of: grp, matching: find.text('M')));
+    expect(
+        find.descendant(
+            of: grp, matching: find.textContaining('moewen, wellen')),
+        findsOneWidget);
+    await t.tap(find.descendant(of: grp, matching: find.text('Stumm')));
     await settle(t);
-    expect(lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p']['mute'], true);
+    expect(lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p']['mute'],
+        true);
     // Fader ohne Verbindung in den Pegel stellt den Pegel des Knotens; verbunden wird er zum Trim
-    await t.drag(find.descendant(of: grp, matching: find.byType(Slider)), const Offset(0, 60));
+    await t.drag(find.descendant(of: grp, matching: find.byType(VFader)),
+        const Offset(0, 60));
     await settle(t);
     final p5 = lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p'];
     expect(p5['gain'], lessThan(0));
     expect(p5['trim'], isNull);
     // umbenennen: Name im Mischer und als Titel im Graphen
-    await t.tap(find.descendant(of: grp, matching: find.byIcon(Icons.edit_outlined)));
+    await t.tap(
+        find.descendant(of: grp, matching: find.byIcon(Icons.edit_outlined)));
     await settle(t);
     await t.enterText(find.byKey(const Key('grp-name')), 'Chor');
     await t.tap(find.text('OK'));
     await settle(t);
-    expect(find.descendant(of: grp, matching: find.textContaining('Chor')), findsOneWidget);
-    expect(lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p']['name'], 'Chor');
+    expect(find.descendant(of: grp, matching: find.textContaining('Chor')),
+        findsOneWidget);
+    expect(lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p']['name'],
+        'Chor');
     // Mischer-Änderungen gehen ins gemeinsame Rückgängig: Name, Fader, Stumm
     expect(l.graphUndo.length, greaterThanOrEqualTo(3));
     await t.tap(find.text('Graph'));
@@ -386,7 +399,8 @@ void main() {
     await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await settle(t);
     expect(find.text('Chor'), findsNothing);
-    expect(lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p']['name'], isNull);
+    expect(lastDoc(l)['nodes'].firstWhere((n) => n['id'] == 'n5')['p']['name'],
+        isNull);
   });
 
   testWidgets(
@@ -700,7 +714,8 @@ void main() {
     expect(st.sel, {'n2'});
   });
 
-  testWidgets('Timeline: Zoom und Ausschnitt (Strg+Mausrad, Umschalt, Lineal, Pos1, zwei Finger)',
+  testWidgets(
+      'Timeline: Zoom und Ausschnitt (Strg+Mausrad, Umschalt, Lineal, Pos1, zwei Finger)',
       (t) async {
     final l = graphFed();
     await open(t, l);
@@ -715,12 +730,14 @@ void main() {
     final mid = Offset(area.left + 150 + w / 2, area.center.dy);
 
     // Mausrad ohne Strg über den Spuren: kein Zoom
-    await t.sendEventToBinding(PointerScrollEvent(position: mid, scrollDelta: const Offset(0, -200)));
+    await t.sendEventToBinding(
+        PointerScrollEvent(position: mid, scrollDelta: const Offset(0, -200)));
     await settle(t);
     expect(st.tlView(), (0.0, len));
     // Strg+Mausrad: hinein um die Maus – die Zeit unter der Maus bleibt stehen
     await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await t.sendEventToBinding(PointerScrollEvent(position: mid, scrollDelta: const Offset(0, -400)));
+    await t.sendEventToBinding(
+        PointerScrollEvent(position: mid, scrollDelta: const Offset(0, -400)));
     await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await settle(t);
     var (a, b) = st.tlView();
@@ -734,11 +751,13 @@ void main() {
     await t.tapAt(Offset(x, area.top + 20));
     await settle(t);
     final keys = l.graph.node(id)!['p']['keys'] as List;
-    expect(keys.map((k) => gnum((k as List)[0])), contains(closeTo(a + (b - a) * 0.25, 0.05)));
+    expect(keys.map((k) => gnum((k as List)[0])),
+        contains(closeTo(a + (b - a) * 0.25, 0.05)));
     // Umschalt+Mausrad: schiebt, Breite bleibt
     final span = b - a;
     await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-    await t.sendEventToBinding(PointerScrollEvent(position: mid, scrollDelta: const Offset(0, 100)));
+    await t.sendEventToBinding(
+        PointerScrollEvent(position: mid, scrollDelta: const Offset(0, 100)));
     await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await settle(t);
     final (a2, b2) = st.tlView();
@@ -746,9 +765,11 @@ void main() {
     expect(a2, greaterThan(a));
     // Pos1 über der Timeline: ganze Schleife; über dem Graphen bleibt die Timeline, wie sie ist
     final ruler = t.getRect(find.byKey(const Key('tlRuler')));
-    await t.sendEventToBinding(PointerScrollEvent(position: ruler.center, scrollDelta: const Offset(0, -400)));
+    await t.sendEventToBinding(PointerScrollEvent(
+        position: ruler.center, scrollDelta: const Offset(0, -400)));
     await settle(t);
-    expect(st.tlZoomed, isTrue, reason: 'Mausrad über dem Lineal zoomt ohne Strg');
+    expect(st.tlZoomed, isTrue,
+        reason: 'Mausrad über dem Lineal zoomt ohne Strg');
     final gesture = await t.createGesture(kind: PointerDeviceKind.mouse);
     await gesture.addPointer(location: mid);
     await gesture.moveTo(mid);
@@ -778,7 +799,8 @@ void main() {
     expect(st.tlView(), (0.0, len));
   });
 
-  testWidgets('Timeline: Rahmenauswahl über Spuren, Umschalt+Klick, gemeinsam ziehen, T, X, Esc',
+  testWidgets(
+      'Timeline: Rahmenauswahl über Spuren, Umschalt+Klick, gemeinsam ziehen, T, X, Esc',
       (t) async {
     final l = graphFed();
     await open(t, l);
@@ -804,14 +826,18 @@ void main() {
     Offset at(String id, double sec, double v) {
       final r = t.getRect(find.byKey(Key('lane:$id')));
       final w = r.width - 150;
-      return Offset(r.left + 150 + sec / len * w, r.top + 6 + (1 - v) * (r.height - 12));
+      return Offset(
+          r.left + 150 + sec / len * w, r.top + 6 + (1 - v) * (r.height - 12));
     }
 
     // Rahmen von der freien Stelle oben links bei 20 s über beide Spuren bis hinter 40 s: die Punkte bei 30 s
     // (Wert 1) und 40 s beider Kurven
-    final ra = t.getRect(find.byKey(Key('lane:$a'))), rb = t.getRect(find.byKey(Key('lane:$b')));
-    final top = math.min(ra.top, rb.top) + 2, bottom = math.max(ra.bottom, rb.bottom) - 2;
-    final from = Offset(at(a, 20, 0).dx, top), to = Offset(at(a, 45, 0).dx, bottom);
+    final ra = t.getRect(find.byKey(Key('lane:$a'))),
+        rb = t.getRect(find.byKey(Key('lane:$b')));
+    final top = math.min(ra.top, rb.top) + 2,
+        bottom = math.max(ra.bottom, rb.bottom) - 2;
+    final from = Offset(at(a, 20, 0).dx, top),
+        to = Offset(at(a, 45, 0).dx, bottom);
     final gsture = await t.startGesture(from);
     for (var i = 1; i <= 6; i++) {
       await gsture.moveTo(Offset.lerp(from, to, i / 6)!);
@@ -836,8 +862,13 @@ void main() {
     expect(st.tlSel.length, 4);
 
     // einen gewählten Punkt ziehen: alle vier wandern um dieselbe Zeit
-    final before = [for (final id in [a, b]) for (final k in keys(id)) gnum((k as List)[0])];
-    await t.timedDragFrom(at(a, 40, 0.5), Offset(at(a, 45, 0.5).dx - at(a, 40, 0.5).dx, 0),
+    final before = [
+      for (final id in [a, b])
+        for (final k in keys(id)) gnum((k as List)[0])
+    ];
+    await t.timedDragFrom(
+        at(a, 40, 0.5),
+        Offset(at(a, 45, 0.5).dx - at(a, 40, 0.5).dx, 0),
         const Duration(milliseconds: 300));
     await settle(t);
     final ta = [for (final k in keys(a)) gnum((k as List)[0])];
@@ -853,7 +884,8 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.keyT);
     await settle(t);
     for (final id in [a, b]) {
-      expect([for (final k in keys(id).skip(1)) (k as List)[2]], ['lin', 'lin']);
+      expect(
+          [for (final k in keys(id).skip(1)) (k as List)[2]], ['lin', 'lin']);
       expect((keys(id)[0] as List)[2], 'smooth');
     }
     // X löscht alle gewählten, in jeder Kurve bleibt mindestens einer; Rückgängig bringt sie wieder
@@ -1199,7 +1231,10 @@ void main() {
     final g = GraphDoc.parse(jsonEncode({
       'nodes': [],
       'links': [
-        {'from': ['n1', 'pos'], 'to': ['obj:a', 'pos']}
+        {
+          'from': ['n1', 'pos'],
+          'to': ['obj:a', 'pos']
+        }
       ]
     }));
     final n = g.addNode('curve', {});

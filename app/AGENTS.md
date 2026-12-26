@@ -21,10 +21,12 @@ Gesamtplan und Stand: `../PLAN_FUSION.md`. Der alte Go-Server liegt nur noch in 
 
 | Datei | Inhalt |
 |---|---|
-| `stage_shell.dart` | Rahmen: breit (ab 1000×560) Leiste links, Statuszeile, Transportleiste; sonst Leiste unten. Tasten |
+| `stage_shell.dart` | Rahmen: breit (ab 1000×560) Kopfzeile, Ansichten als Segmente, Transportleiste mit GO links unten; am Handy GO/Cues/Mischer/Bühne/Mehr und überall ein GO-Streifen. Tasten |
+| `pills.dart` | Bausteine des Stils: Segmente, Karten, senkrechter Fader |
 | `transport.dart` | GO, Zeiger, Anhalten, Stopp, Alles aus, laufende Cues |
 | `show_view.dart` | Show (breit), GO (Handy), Inspizienz |
-| `cue_editor.dart`, `cue_inspector.dart` | Cue-Liste bearbeiten (Mehrfachauswahl, Ziehen, Tasten), Inspektor in Reitern |
+| `cue_editor.dart`, `cue_inspector.dart` | Cue-Liste mit Zeitbalken ab GO (Mehrfachauswahl, Ziehen, Tasten), rechts Palette zum Anlegen; Inspektor links mit Kanalzug |
+| `cue_text.dart` | Texte, Farben, Symbole und Zeitbalken der Cues |
 | `cue_lists.dart` | Leiste der Listen, Cart (Knopftafel) |
 | `wave_editor.dart` | Wellenform: Ausschnitt, Abschnitte, Lautstärkekurve |
 | `cue_clip.dart` | Kopieren und Einfügen, Eigenschaften übertragen |
@@ -33,7 +35,7 @@ Gesamtplan und Stand: `../PLAN_FUSION.md`. Der alte Go-Server liegt nur noch in 
 | `pic_editor.dart`, `pic_picker.dart` | Bild auf der Leinwand ziehen, Film oder Bild wählen |
 | `video_screen.dart`, `warp_editor.dart` | Bildausgabe (Bildrechner, Leinwände, Ausgänge), Ausrichten (Ecken, Gitter, Masken, Überlappung) |
 | `soundcheck.dart`, `soundcheck_screen.dart` | Soundcheck der Darsteller: einrichten, freigeben, Ergebnisse (`../SOUNDCHECK.md`) |
-| `mixer.dart`, `meters.dart` | Kanalzüge, Ausgangspegel |
+| `mixer.dart`, `meters.dart` | Kanalzüge, „Griffbereit“ (angeheftete Regler, je Show auf diesem Gerät), Ausgangspegel |
 | `stage_map.dart`, `scene_panel.dart`, `prop_cards.dart`, `motion.dart` | Bühne, Szene/Raum/Effekte, Big Ben/Lok, Bewegungen |
 | `graph_editor.dart`, `timeline.dart` | Steuergraph und Timeline |
 | `status_bar.dart`, `alerts.dart`, `stage_menu.dart`, `settings_screen.dart` | Kopfzeile, Show-Modus, Prüfung/Protokoll, Shows und frühere Stände, Einstellungen |
@@ -42,8 +44,11 @@ Gesamtplan und Stand: `../PLAN_FUSION.md`. Der alte Go-Server liegt nur noch in 
 
 - Farben haben feste Bedeutung (`ScColors`): Blau `next` = als Nächstes, Grün `active` = läuft/GO, Gelb `warn` =
   wartet/Warnung, Rot `error` = Fehler/Alles aus. Auswahl ist neutral (`selected`).
+- Rahmen und Regler sind grau, Farbe gehört dem Inhalt (Cue-Arten in `cue_text.dart`). Schrift ist Geist; gezeichnete
+  Texte (`TextPainter`) brauchen `ScText.font` ausdrücklich. Fahransichten sind fast schwarz (`stage`).
+- Fader ändern sich nur beim Ziehen, ein Antippen verstellt nichts.
 - GO ist überall erreichbar und wird nie verdeckt; Meldungen erscheinen oben. „Alles aus“ steht mit Abstand zum GO
-  und fragt nach (Tastatur: zweimal Esc).
+  und braucht zwei Drücke (Tastatur: zweimal Esc), ohne Fenster dazwischen.
 - Ein GO nennt den Cue, auf dem der Zeiger hier steht, und die Serverzeit: Der Server verwirft es, wenn es zu spät
   kommt oder der Zeiger woanders ist.
 - Show-Modus (`locked`): Bearbeiten gesperrt (`canEdit`), Fahren, Regler und Szenenwechsel bleiben frei. Der Server

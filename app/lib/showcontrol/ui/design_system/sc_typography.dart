@@ -4,6 +4,9 @@ import 'sc_colors.dart';
 /// Show-Control typography constants.
 /// Use [ScText.*] helpers instead of raw [TextStyle] in SC widgets.
 abstract final class ScText {
+  /// mitgelieferte Schrift (assets/fonts, SIL Open Font License)
+  static const font = 'Geist';
+
   // ── Monospace / Tabular numbers ───────────────────────────────────────────
   static const _tabular = [FontFeature.tabularFigures()];
 

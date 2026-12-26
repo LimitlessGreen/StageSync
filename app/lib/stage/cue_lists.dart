@@ -8,7 +8,7 @@ import '../showcontrol/ui/design_system/sc_typography.dart';
 import 'cue_text.dart';
 import 'stage_link.dart';
 
-/// Leiste mit allen Listen und Carts. Mit nur einer Liste erscheint sie nur beim Bearbeiten.
+/// Alle Listen und Carts als Reiter. Mit nur einer Liste erscheint sie nur beim Bearbeiten.
 class ListBar extends StatelessWidget {
   final StageLink l;
   final bool edit;
@@ -62,52 +62,68 @@ class ListBar extends StatelessWidget {
     final can = edit && l.canEdit;
     return Container(
       height: 40,
-      decoration: const BoxDecoration(
-          color: ScColors.surface,
-          border: Border(bottom: BorderSide(color: ScColors.divider))),
-      child: Row(children: [
-        Expanded(
-          child: ListView(scrollDirection: Axis.horizontal, children: [
-            for (final x in lists)
-              Tooltip(
-                message: x.cart
-                    ? 'Cart: Knöpfe zum Antippen'
-                    : x.id == l.list
-                        ? 'GO geht in dieser Liste weiter'
-                        : 'GO auf diese Liste stellen',
-                child: InkWell(
-                  key: Key('list:${x.id}'),
-                  canRequestFocus: false,
-                  onTap: () => l.showList(x.id),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                        color: x.id == sel.id ? ScColors.selected : null,
-                        border: Border(
-                            bottom: BorderSide(
-                                width: 2,
-                                color: x.id == l.list
-                                    ? ScColors.next
-                                    : Colors.transparent))),
-                    child: Row(children: [
-                      Icon(
-                          x.cart ? Icons.grid_view : Icons.format_list_bulleted,
-                          size: 16,
-                          color: _runs(x)
-                              ? ScColors.active
-                              : ScColors.textSecondary),
-                      const SizedBox(width: 8),
-                      Text(
-                          x.name.isEmpty ? (x.cart ? 'Cart' : 'Liste') : x.name,
-                          style: TextStyle(
-                              color: x.id == sel.id
-                                  ? ScColors.textPrimary
-                                  : ScColors.textSecondary)),
-                    ]),
+      alignment: Alignment.centerLeft,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              for (final x in lists)
+                Tooltip(
+                  message: x.cart
+                      ? 'Cart: Knöpfe zum Antippen'
+                      : x.id == l.list
+                          ? 'GO geht in dieser Liste weiter'
+                          : 'GO auf diese Liste stellen',
+                  child: Material(
+                    color: x.id == sel.id ? ScColors.bg : Colors.transparent,
+                    borderRadius:
+                        const BorderRadius.vertical(top: Radius.circular(10)),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      key: Key('list:${x.id}'),
+                      canRequestFocus: false,
+                      onTap: () => l.showList(x.id),
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Row(children: [
+                          if (x.cart) ...[
+                            const Icon(Icons.grid_view,
+                                size: 14, color: ScColors.textDim),
+                            const SizedBox(width: 7),
+                          ],
+                          Text(
+                              x.name.isEmpty
+                                  ? (x.cart ? 'Cart' : 'Liste')
+                                  : x.name,
+                              style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: x.id == sel.id
+                                      ? FontWeight.w500
+                                      : FontWeight.w400,
+                                  color: x.id == sel.id
+                                      ? ScColors.textPrimary
+                                      : ScColors.textDim)),
+                          // Punkt: grün = hier läuft etwas, blau = hier geht GO weiter
+                          if (_runs(x) || (x.id == l.list && lists.length > 1))
+                            Container(
+                              width: 7,
+                              height: 7,
+                              margin: const EdgeInsets.only(left: 8),
+                              decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: _runs(x)
+                                      ? ScColors.active
+                                      : ScColors.next),
+                            ),
+                        ]),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-          ]),
+            ]),
+          ),
         ),
         if (edit) ...[
           if (sel.id.isNotEmpty)
@@ -362,12 +378,12 @@ class _Hole extends StatelessWidget {
   @override
   Widget build(BuildContext context) => InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(12),
         child: Container(
           alignment: Alignment.center,
           decoration: BoxDecoration(
               color: hot ? ScColors.selected : null,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(color: ScColors.line)),
           child: onTap == null
               ? null
@@ -410,7 +426,7 @@ class CartButton extends StatelessWidget {
                 ? ScColors.surface2
                 : Color.alphaBlend(
                     mark.withValues(alpha: 0.22), ScColors.surface2),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(
             width: selected || a != null ? 2 : 1,
             color: selected

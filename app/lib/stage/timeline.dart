@@ -1352,7 +1352,7 @@ class _RulerPainter extends CustomPainter {
       if (t < a || t > b) continue;
       final x = (t - a) / (b - a) * s.width;
       final on = identical(m, active);
-      final col = on ? const Color(0xFFFFA033) : const Color(0xFFE4E7EC);
+      final col = on ? const Color(0xFFFFA033) : const Color(0xFFF1F1EF);
       c.drawPath(
           Path()
             ..moveTo(x - 5, s.height - 9)
@@ -1366,7 +1366,10 @@ class _RulerPainter extends CustomPainter {
           text: TextSpan(
               text: name,
               style: TextStyle(
-                  fontSize: 9.5, color: col, fontWeight: FontWeight.w600)),
+                  fontFamily: ScText.font,
+                  fontSize: 9.5,
+                  color: col,
+                  fontWeight: FontWeight.w600)),
           textDirection: TextDirection.ltr,
           maxLines: 1)
         ..layout(maxWidth: 90);
@@ -1380,14 +1383,17 @@ class _RulerPainter extends CustomPainter {
     final step = steps
         .firstWhere((x) => x / span * s.width > 44, orElse: () => 600)
         .toDouble();
-    final line = Paint()..color = const Color(0xFF3A414D);
+    final line = Paint()..color = const Color(0xFF444446);
     for (var t = (a / step).ceil() * step; t <= b + 1e-6; t += step) {
       final x = (t - a) / span * s.width;
       c.drawLine(Offset(x, s.height - 8), Offset(x, s.height), line);
       final tp = TextPainter(
           text: TextSpan(
               text: tlTime(t),
-              style: const TextStyle(fontSize: 10, color: Color(0xFF8A93A2))),
+              style: const TextStyle(
+                  fontFamily: ScText.font,
+                  fontSize: 10,
+                  color: Color(0xFFA3A3A1))),
           textDirection: TextDirection.ltr)
         ..layout();
       tp.paint(c, Offset(x + 3, 1));
@@ -1407,7 +1413,7 @@ class _HeadPainter extends CustomPainter {
   void paint(Canvas c, Size s) {
     // Marker: gestrichelte Linien über die Spuren (unter dem Lineal)
     final mp = Paint()
-      ..color = const Color(0x66E4E7EC)
+      ..color = const Color(0x66F1F1EF)
       ..strokeWidth = 1;
     for (final m in marks) {
       if (m < a || m > b) continue;
@@ -1423,7 +1429,7 @@ class _HeadPainter extends CustomPainter {
         Offset(x, 0),
         Offset(x, s.height),
         Paint()
-          ..color = const Color(0xFF4772B3)
+          ..color = const Color(0xFF5CB0FF)
           ..strokeWidth = 1.5);
     c.drawPath(
         Path()
@@ -1431,7 +1437,7 @@ class _HeadPainter extends CustomPainter {
           ..lineTo(x + 5, 0)
           ..lineTo(x, 7)
           ..close(),
-        Paint()..color = const Color(0xFF4772B3));
+        Paint()..color = const Color(0xFF5CB0FF));
   }
 
   @override
@@ -1510,12 +1516,12 @@ class _CurvePainter extends CustomPainter {
         ..color = sel
             ? const Color(0xFFFFA033)
             : kind == 'hold'
-                ? const Color(0xFF0C0E11)
+                ? const Color(0xFF101011)
                 : kind == 'lin'
                     ? base
                     : kind == 'bez'
-                        ? const Color(0xFFB8C4DA)
-                        : const Color(0xFFE4E7EC);
+                        ? const Color(0xFFC9C9C7)
+                        : const Color(0xFFF1F1EF);
       final edge = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2

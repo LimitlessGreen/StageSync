@@ -43,7 +43,7 @@ void main() {
 
   testWidgets('gefundener Server ohne PIN verbindet sofort', (t) async {
     final l = await pump(t, const [FoundServer('pult', '10.0.0.5:8080')]);
-    expect(find.text('IM NETZ GEFUNDEN'), findsOneWidget);
+    expect(find.text('Im Netz gefunden'), findsOneWidget);
     await t.tap(find.byKey(const Key('found:10.0.0.5:8080')));
     await t.pump();
     expect(l.calls, ['10.0.0.5:8080|']);
@@ -69,7 +69,7 @@ void main() {
 
   testWidgets('ohne Fund keine Liste; Scanner nur auf dem Handy', (t) async {
     await pump(t, const []);
-    expect(find.text('IM NETZ GEFUNDEN'), findsNothing);
+    expect(find.text('Im Netz gefunden'), findsNothing);
     expect(find.byKey(const Key('scan')),
         findsOneWidget); // Tests laufen als Android
     await t.pumpWidget(const SizedBox());

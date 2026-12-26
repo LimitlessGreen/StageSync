@@ -12,20 +12,17 @@ class StageHead extends StatelessWidget {
   /// nur der Text, für Spalten ohne feste Breite
   static Widget plain(String text) => Padding(
       padding: const EdgeInsets.only(top: 12, bottom: 6),
-      child: Text(text.toUpperCase(), style: _style));
+      child: Text(text, style: _style));
   static const _style = TextStyle(
-      color: ScColors.textSecondary,
-      fontSize: 11,
-      letterSpacing: 1.2,
-      fontWeight: FontWeight.w600);
+      color: ScColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600);
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: 12, bottom: 4),
         child: Row(children: [
           if (action == null)
-            Expanded(child: Text(text.toUpperCase(), style: _style))
+            Expanded(child: Text(text, style: _style))
           else ...[
-            Text(text.toUpperCase(), style: _style),
+            Text(text, style: _style),
             const Spacer(),
             Flexible(
                 flex: 1000,
@@ -145,9 +142,9 @@ class StageDrop extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-            color: ScColors.bg,
+            color: ScColors.surface2,
             border: Border.all(color: ScColors.divider),
-            borderRadius: BorderRadius.circular(6)),
+            borderRadius: BorderRadius.circular(10)),
         child: DropdownButtonHideUnderline(
           child: DropdownButton<String>(
               isExpanded: true,
@@ -282,6 +279,42 @@ class _KeyFieldState extends State<KeyField> {
       ]);
 }
 
+/// Pegel eintippen; leer = aus, null = abgebrochen
+Future<double?> askDb(BuildContext context, double value) async {
+  final r = await showDialog<String>(
+      context: context,
+      builder: (d) {
+        final c = TextEditingController(
+            text: value <= DbBar.low
+                ? ''
+                : '$value'.replaceFirst('.0', '').replaceFirst('.', ','));
+        return AlertDialog(
+          title: const Text('Pegel (dB)'),
+          content: TextField(
+              key: const Key('dbValue'),
+              controller: c,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true, signed: true),
+              decoration: const InputDecoration(hintText: 'leer = aus'),
+              onSubmitted: (v) => Navigator.pop(d, v)),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(d),
+                child: const Text('Abbrechen')),
+            FilledButton(
+                onPressed: () => Navigator.pop(d, c.text),
+                child: const Text('Übernehmen')),
+          ],
+        );
+      });
+  if (r == null) return null;
+  final x = r.trim().isEmpty
+      ? DbBar.low
+      : double.tryParse(r.trim().replaceAll(',', '.').replaceAll('−', '-'));
+  return x?.clamp(DbBar.low, DbBar.top).toDouble();
+}
+
 /// Pegel in dB als Balken: seitlich ziehen, Doppelklick = 0 dB, Tipp = Zahl eingeben. Ganz links = aus.
 class DbBar extends StatefulWidget {
   final double value;
@@ -330,42 +363,8 @@ class _DbBarState extends State<DbBar> {
   double _pos0 = 0;
 
   void _type() async {
-    final r = await showDialog<String>(
-        context: context,
-        builder: (d) {
-          final c = TextEditingController(
-              text: widget.value <= DbBar.low
-                  ? ''
-                  : '${widget.value}'
-                      .replaceFirst('.0', '')
-                      .replaceFirst('.', ','));
-          return AlertDialog(
-            title: const Text('Pegel (dB)'),
-            content: TextField(
-                key: const Key('dbValue'),
-                controller: c,
-                autofocus: true,
-                keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true, signed: true),
-                decoration: const InputDecoration(hintText: 'leer = aus'),
-                onSubmitted: (v) => Navigator.pop(d, v)),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(d),
-                  child: const Text('Abbrechen')),
-              FilledButton(
-                  onPressed: () => Navigator.pop(d, c.text),
-                  child: const Text('Übernehmen')),
-            ],
-          );
-        });
-    if (r == null) return;
-    final x = r.trim().isEmpty
-        ? DbBar.low
-        : double.tryParse(r.trim().replaceAll(',', '.').replaceAll('−', '-'));
-    if (x != null) {
-      widget.onCommit(x.clamp(DbBar.low, DbBar.top).toDouble());
-    }
+    final x = await askDb(context, widget.value);
+    if (x != null) widget.onCommit(x);
   }
 
   @override
@@ -398,14 +397,12 @@ class _DbBarState extends State<DbBar> {
           height: 32,
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-              color: ScColors.bg,
-              border: Border.all(color: ScColors.divider),
-              borderRadius: BorderRadius.circular(6)),
+              color: ScColors.bg, borderRadius: BorderRadius.circular(16)),
           child: Stack(children: [
             FractionallySizedBox(
                 widthFactor: _pos(v).clamp(0.0, 1.0).toDouble(),
                 heightFactor: 1,
-                child: const ColoredBox(color: ScColors.selected)),
+                child: const ColoredBox(color: ScColors.segment)),
             Align(
                 // Strich bei 0 dB
                 alignment: Alignment(_pos(0) * 2 - 1, 0),

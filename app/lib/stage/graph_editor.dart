@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
+import '../showcontrol/ui/design_system/sc_typography.dart';
 import 'catalog.dart';
 import 'fields.dart';
 import 'graph_fields.dart';

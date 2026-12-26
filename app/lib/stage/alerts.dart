@@ -19,12 +19,25 @@ class AlertBell extends StatelessWidget {
 
   /// Cue zum Bearbeiten zeigen
   final ValueChanged<String> onCue;
-  const AlertBell(this.l, {super.key, required this.onCue});
+
+  /// nur zeigen, wenn es etwas zu melden gibt (Handy)
+  final bool quiet;
+  const AlertBell(this.l, {super.key, required this.onCue, this.quiet = false});
+
+  static void open(
+      BuildContext context, StageLink l, ValueChanged<String> onCue) {
+    final errs = l.problems.any((p) => p.isErr);
+    showDialog<void>(
+        context: context,
+        builder: (_) =>
+            AlertsDialog(l, onCue: onCue, log: !errs && l.unread > 0));
+  }
 
   @override
   Widget build(BuildContext context) {
     final errs = l.problems.where((p) => p.isErr).length;
     final n = errs > 0 ? errs : l.unread;
+    if (quiet && n == 0) return const SizedBox.shrink();
     final col = errs > 0
         ? ScColors.error
         : l.unread > 0
@@ -35,12 +48,7 @@ class AlertBell extends StatelessWidget {
       tooltip: errs > 0
           ? '$errs ${errs == 1 ? 'Cue wird' : 'Befunde: Cues werden'} so nicht funktionieren'
           : 'Prüfung und Protokoll',
-      onPressed: () {
-        showDialog<void>(
-            context: context,
-            builder: (_) =>
-                AlertsDialog(l, onCue: onCue, log: errs == 0 && l.unread > 0));
-      },
+      onPressed: () => open(context, l, onCue),
       icon: Badge(
         isLabelVisible: n > 0,
         backgroundColor: col,

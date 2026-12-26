@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
+import '../showcontrol/ui/design_system/sc_typography.dart';
 import 'stage_link.dart';
 
 /// Pegel (linear) → 0…1 auf der Skala −60…0 dBFS
@@ -70,7 +71,10 @@ class _MeterPainter extends CustomPainter {
     if (ch.isEmpty) return;
     void text(String t, Offset at, Color col, {bool center = false}) {
       final p = TextPainter(
-          text: TextSpan(text: t, style: TextStyle(color: col, fontSize: 10)),
+          text: TextSpan(
+              text: t,
+              style:
+                  TextStyle(fontFamily: ScText.font, color: col, fontSize: 10)),
           textDirection: TextDirection.ltr)
         ..layout();
       p.paint(c, center ? at - Offset(p.width / 2, 0) : at);

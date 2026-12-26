@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
+import '../showcontrol/ui/design_system/sc_typography.dart';
 import 'cue_text.dart';
 import 'media.dart';
 import 'stage_link.dart';
@@ -598,7 +599,7 @@ class _WavePainter extends CustomPainter {
       required this.points,
       required this.env});
 
-  static const _wave = Color(0xFF6FA8E0);
+  static const _wave = Color(0xFFB39CFF);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -611,7 +612,7 @@ class _WavePainter extends CustomPainter {
     for (final (s, e, n) in segs) {
       if (n == 1) continue;
       canvas.drawRect(Rect.fromLTRB(x(s), _ruler, x(e), size.height),
-          Paint()..color = n == 0 ? const Color(0xFF17191D) : ScColors.nextBg);
+          Paint()..color = n == 0 ? ScColors.stage : ScColors.surface2);
     }
 
     // Zeitleiste
@@ -623,7 +624,10 @@ class _WavePainter extends CustomPainter {
       final tp = TextPainter(
           text: TextSpan(
               text: step < 1 ? fmtT(t) : fmtT(t).split(',').first,
-              style: const TextStyle(color: ScColors.textDim, fontSize: 10)),
+              style: const TextStyle(
+                  fontFamily: ScText.font,
+                  color: ScColors.textDim,
+                  fontSize: 10)),
           textDirection: TextDirection.ltr)
         ..layout();
       tp.paint(canvas, Offset(gx + 3, 3));
@@ -698,7 +702,7 @@ class _WavePainter extends CustomPainter {
         }
         line.lineTo(math.max(w, x(dur)), y(points.last.$2));
       }
-      const col = Color(0xFFB98CF0);
+      const col = ScColors.textPrimary;
       canvas.drawPath(
           line,
           Paint()

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'sc_colors.dart';
+import 'sc_typography.dart';
 
 /// Builds the [ThemeData] used by the Show-Control shell.
 ///
@@ -8,21 +9,28 @@ import 'sc_colors.dart';
 abstract final class ScTheme {
   /// Dark, low-saturation theatre theme.
   ///
-  /// Farben und ihre Bedeutung: siehe [ScColors]. Bedienelemente sind blau/neutral, Grün gehört dem GO.
+  /// Farben und ihre Bedeutung: siehe [ScColors]. Bedienelemente sind neutral, Farbe gehört dem Inhalt.
   static ThemeData build(BuildContext context) {
-    final round = RoundedRectangleBorder(borderRadius: BorderRadius.circular(8));
+    const round = StadiumBorder();
+    const label = TextStyle(
+        fontFamily: ScText.font, fontSize: 14, fontWeight: FontWeight.w500);
     OutlineInputBorder field(Color c, [double w = 1]) => OutlineInputBorder(
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide(color: c, width: w));
-    return ThemeData.dark(useMaterial3: true).copyWith(
+    return ThemeData(
+            useMaterial3: true,
+            brightness: Brightness.dark,
+            fontFamily: ScText.font,
+            textTheme: const TextTheme(bodyLarge: TextStyle(fontSize: 15)))
+        .copyWith(
       scaffoldBackgroundColor: ScColors.bg,
       canvasColor: ScColors.surface2, // Auswahllisten
       colorScheme: const ColorScheme.dark(
-        primary: ScColors.next,
-        onPrimary: Color(0xFF06182B),
-        secondary: ScColors.next,
-        onSecondary: Color(0xFF06182B),
-        secondaryContainer: ScColors.nextBg,
+        primary: ScColors.textPrimary,
+        onPrimary: Color(0xFF141415),
+        secondary: ScColors.textPrimary,
+        onSecondary: Color(0xFF141415),
+        secondaryContainer: ScColors.segment,
         onSecondaryContainer: ScColors.textPrimary,
         error: ScColors.error,
         onError: Colors.black,
@@ -45,10 +53,11 @@ abstract final class ScTheme {
         margin: EdgeInsets.zero,
       ),
       appBarTheme: const AppBarTheme(
-        backgroundColor: ScColors.surface,
+        backgroundColor: ScColors.bar,
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         titleTextStyle: TextStyle(
+            fontFamily: ScText.font,
             color: ScColors.textPrimary,
             fontSize: 17,
             fontWeight: FontWeight.w600),
@@ -56,10 +65,10 @@ abstract final class ScTheme {
       // Eingabefelder sind überall als solche zu erkennen
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: ScColors.bg,
+        fillColor: ScColors.surface2,
         border: field(ScColors.divider),
         enabledBorder: field(ScColors.divider),
-        focusedBorder: field(ScColors.next, 1.5),
+        focusedBorder: field(ScColors.textPrimary, 1.5),
         errorBorder: field(ScColors.error),
         focusedErrorBorder: field(ScColors.error, 1.5),
         hintStyle: const TextStyle(color: ScColors.textDim),
@@ -69,51 +78,70 @@ abstract final class ScTheme {
       ),
       sliderTheme: const SliderThemeData(
         trackHeight: 4,
-        activeTrackColor: ScColors.next,
+        activeTrackColor: ScColors.textDim,
         inactiveTrackColor: ScColors.divider,
         thumbColor: ScColors.textPrimary,
         activeTickMarkColor: Colors.transparent,
         inactiveTickMarkColor: Colors.transparent,
       ),
-      filledButtonTheme:
-          FilledButtonThemeData(style: FilledButton.styleFrom(shape: round)),
+      filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(shape: round, textStyle: label)),
       outlinedButtonTheme: OutlinedButtonThemeData(
           style: OutlinedButton.styleFrom(
               shape: round,
+              textStyle: label,
+              backgroundColor: ScColors.surface2,
               foregroundColor: ScColors.textPrimary,
-              side: const BorderSide(color: ScColors.past))),
-      textButtonTheme:
-          TextButtonThemeData(style: TextButton.styleFrom(shape: round)),
+              side: BorderSide.none)),
+      textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+              shape: round,
+              textStyle: label,
+              foregroundColor: ScColors.textPrimary)),
       dialogTheme: DialogThemeData(
           backgroundColor: ScColors.surface,
           shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(16),
               side: const BorderSide(color: ScColors.divider))),
       popupMenuTheme: PopupMenuThemeData(
           color: ScColors.surface2,
           shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(12),
               side: const BorderSide(color: ScColors.divider))),
       snackBarTheme: SnackBarThemeData(
           behavior: SnackBarBehavior.floating,
           backgroundColor: ScColors.surface2,
-          contentTextStyle: const TextStyle(color: ScColors.textPrimary),
+          contentTextStyle: const TextStyle(
+              fontFamily: ScText.font, color: ScColors.textPrimary),
           shape: round),
-      navigationBarTheme: const NavigationBarThemeData(
-          backgroundColor: ScColors.surface,
-          indicatorColor: ScColors.selected,
-          height: 64),
-      navigationRailTheme: const NavigationRailThemeData(
-          backgroundColor: ScColors.surface,
-          indicatorColor: ScColors.selected,
-          selectedIconTheme:
-              IconThemeData(color: ScColors.textPrimary, size: 22),
-          unselectedIconTheme:
-              IconThemeData(color: ScColors.textDim, size: 22),
-          selectedLabelTextStyle:
-              TextStyle(color: ScColors.textPrimary, fontSize: 12),
-          unselectedLabelTextStyle:
-              TextStyle(color: ScColors.textDim, fontSize: 12)),
+      navigationBarTheme: NavigationBarThemeData(
+          backgroundColor: ScColors.bar,
+          surfaceTintColor: Colors.transparent,
+          indicatorColor: Colors.transparent,
+          height: 64,
+          iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(
+              size: 24,
+              color: s.contains(WidgetState.selected)
+                  ? ScColors.textPrimary
+                  : ScColors.textDim)),
+          labelTextStyle: WidgetStateProperty.resolveWith((s) {
+            final on = s.contains(WidgetState.selected);
+            return TextStyle(
+                fontFamily: ScText.font,
+                fontSize: 12,
+                fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+                color: on ? ScColors.textPrimary : ScColors.textDim);
+          })),
+      chipTheme: const ChipThemeData(
+          backgroundColor: ScColors.surface2,
+          selectedColor: ScColors.segment,
+          side: BorderSide.none,
+          shape: StadiumBorder(),
+          showCheckmark: false,
+          labelStyle: TextStyle(
+              fontFamily: ScText.font,
+              fontSize: 13,
+              color: ScColors.textPrimary)),
       iconTheme: const IconThemeData(
         color: ScColors.textSecondary,
         size: 18,
@@ -121,10 +149,11 @@ abstract final class ScTheme {
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
           color: ScColors.surface2,
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(8),
           border: Border.all(color: ScColors.divider),
         ),
         textStyle: const TextStyle(
+          fontFamily: ScText.font,
           color: ScColors.textPrimary,
           fontSize: 12,
         ),

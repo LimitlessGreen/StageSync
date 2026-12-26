@@ -456,6 +456,10 @@ void main() {
     await t.tap(key('tab:time'));
     await settle(t);
     expect(key('wave'), findsOneWidget);
+    // das Blatt nimmt erst die halbe Höhe, GO bleibt zu sehen
+    expect(key('go'), findsOneWidget);
+    await t.ensureVisible(key('loopOn'));
+    await settle(t);
     await t.tap(key('loopOn'));
     expect(lastOp(l)['patch'], {'loops': 0});
     await t.tap(key('tab:cue'));
