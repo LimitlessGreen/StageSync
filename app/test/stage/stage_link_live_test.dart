@@ -251,8 +251,10 @@ void main() {
     await l.connect(host!, Platform.environment['STAGE_TEST_PIN'] ?? '');
     await until(() => l.connected, 'verbunden');
     l.setLocked(false); // im Show-Modus weist der Server Änderungen ab
-    await until(() => l.rooms.isNotEmpty && l.roomP.isNotEmpty, 'Räume und Hallwerte');
-    print('Räume ${l.rooms}, aktuell ${l.roomName} ${l.roomP}, Szenen ${l.scenes}');
+    await until(
+        () => l.rooms.isNotEmpty && l.roomP.isNotEmpty, 'Räume und Hallwerte');
+    print(
+        'Räume ${l.rooms}, aktuell ${l.roomName} ${l.roomP}, Szenen ${l.scenes}');
 
     final other = l.rooms.firstWhere((r) => r != l.roomName);
     l.send('/room/preset', [other]);
@@ -263,29 +265,40 @@ void main() {
     await until(() => l.rooms.contains('apptest'), 'Raum gespeichert');
 
     l.send('/scene/save', ['apptest']);
-    await until(() => l.scenes.contains('apptest') && l.scene == 'apptest', 'Szene gespeichert');
+    await until(() => l.scenes.contains('apptest') && l.scene == 'apptest',
+        'Szene gespeichert');
     final first = l.scenes.firstWhere((s) => s != 'apptest');
     l.send('/scene/load', [first, 0.5]);
     await until(() => l.scene == first, 'Szene $first geladen');
     l.send('/scene/load', ['apptest', 0.5]);
-    await until(() => l.scene == 'apptest' && (l.roomP['t60']! - 3.3).abs() < 1e-6,
+    await until(
+        () => l.scene == 'apptest' && (l.roomP['t60']! - 3.3).abs() < 1e-6,
         'eigene Szene bringt den Hall zurück');
     print('Szene apptest: ${l.roomName} ${l.roomP}');
 
     // Hall-Plugin: hinzufügen, ausschalten, Anteil, entfernen
     await until(() => l.plugins.isNotEmpty, 'Plugin-Liste');
-    final dragon = l.plugins.where((p) => '${p['key']}'.startsWith('Dragonfly Hall')).firstOrNull;
+    final dragon = l.plugins
+        .where((p) => '${p['key']}'.startsWith('Dragonfly Hall'))
+        .firstOrNull;
     if (dragon != null) {
-      List<Map> room() => [for (final f in (l.fx['room'] as List?) ?? const []) f as Map];
+      List<Map> room() =>
+          [for (final f in (l.fx['room'] as List?) ?? const []) f as Map];
       final before = room().length;
       l.send('/room/fx', ['add', dragon['key']]);
-      await until(() => room().length == before + 1 && room().last['ready'] == true, 'Hall-Plugin geladen', ms: 15000);
+      await until(
+          () => room().length == before + 1 && room().last['ready'] == true,
+          'Hall-Plugin geladen',
+          ms: 15000);
       final fid = '${room().last['fid']}';
       l.send('/room/fx', ['bypass', fid, 1]);
-      await until(() => room().last['bypass'] == true || room().last['bypass'] == 1, 'ausgeschaltet');
+      await until(
+          () => room().last['bypass'] == true || room().last['bypass'] == 1,
+          'ausgeschaltet');
       l.send('/room/fx', ['mix', fid, 0.25]);
       await until(() => (room().last['mix'] as num) == 0.25, 'Anteil');
-      print('Hall-Plugin: ${room().last['name']}, ${(room().last['params'] as List).length} Regler');
+      print(
+          'Hall-Plugin: ${room().last['name']}, ${(room().last['params'] as List).length} Regler');
       l.send('/room/fx', ['remove', fid]);
       await until(() => room().length == before, 'entfernt');
     }
@@ -300,22 +313,32 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final l = StageLink();
     await l.connect(host!, Platform.environment['STAGE_TEST_PIN'] ?? '');
-    await until(() => l.connected && l.plugins.isNotEmpty && l.scenes.isNotEmpty, 'Plugins und Szenen');
+    await until(
+        () => l.connected && l.plugins.isNotEmpty && l.scenes.isNotEmpty,
+        'Plugins und Szenen');
     if (l.objs.isEmpty) l.send('/scene/load', ['hafen', 0.1]);
     await until(() => l.objs.any((o) => !o.isMic), 'Objekte');
     final o = l.objs.firstWhere((o) => !o.isMic);
-    final key = l.plugins.firstWhere((p) => '${p['key']}'.startsWith('Dragonfly Hall'))['key'];
-    List<Map> chain() => [for (final f in (l.fx['obj:${o.id}'] as List?) ?? const []) f as Map];
+    final key = l.plugins
+        .firstWhere((p) => '${p['key']}'.startsWith('Dragonfly Hall'))['key'];
+    List<Map> chain() =>
+        [for (final f in (l.fx['obj:${o.id}'] as List?) ?? const []) f as Map];
     l.send('/obj/${o.id}/fx', ['add', key]);
-    await until(() => chain().isNotEmpty && chain().last['ready'] == true, 'Plugin am Objekt', ms: 15000);
+    await until(() => chain().isNotEmpty && chain().last['ready'] == true,
+        'Plugin am Objekt',
+        ms: 15000);
     final fid = '${chain().last['fid']}';
-    double param(int i) => ((chain().last['params'] as List)[i] as List)[1] as double;
+    double param(int i) =>
+        ((chain().last['params'] as List)[i] as List)[1] as double;
     print('${o.id}: ${chain().last['name']}, Regler 1 = ${param(1)}');
 
     // Kurve 0,2 → 0,9 über die Schleife; die App setzt sie wie ◆, dann läuft die Timeline
     l.snapGraph();
     final n = l.graph.addNode('curve', {
-      'keys': [[0, 0.2, 'linear'], [4, 0.9, 'linear']],
+      'keys': [
+        [0, 0.2, 'linear'],
+        [4, 0.9, 'linear']
+      ],
       'lo': 0,
       'hi': 1
     });

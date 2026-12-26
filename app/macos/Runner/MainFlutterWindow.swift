@@ -13,11 +13,10 @@ class MainFlutterWindow: NSWindow {
     self.isOpaque = true
 
     // Stretch Flutter's view to fill the window on every resize / fullscreen.
-    if let flutterView = flutterViewController.view {
-      flutterView.autoresizingMask = [.width, .height]
-      flutterView.wantsLayer = true
-      flutterView.layer?.backgroundColor = appBg.cgColor
-    }
+    let flutterView = flutterViewController.view
+    flutterView.autoresizingMask = [.width, .height]
+    flutterView.wantsLayer = true
+    flutterView.layer?.backgroundColor = appBg.cgColor
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     super.awakeFromNib()
