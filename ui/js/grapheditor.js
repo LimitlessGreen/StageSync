@@ -9,7 +9,7 @@ import { NODES, CATS, OBJ_SOCKS, ROOM_SOCKS, MASTER_SOCKS, OUT_SOCKS, STAGE_SOCK
 const viewEl = $('#graphView'), layer = $('#gnodes'), svg = $('#glinks'), NS = 'http://www.w3.org/2000/svg';
 const T = {x: 40, y: 30, k: 1};
 let onlyLinked = true, temp = null, pending = false;
-const COL = {num: '#8fa3c8', pos: '#5cc46a', trig: '#e0a63a', snd: '#3fc8d8'};
+const COL = {num: '#8cc8ff', pos: '#3ddc84', trig: '#f2cf45', snd: '#3fc8d8'};
 
 on('graph sel', schedule);
 on('objs', changed => { if (changed) schedule(); });

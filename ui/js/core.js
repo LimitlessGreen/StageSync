@@ -135,7 +135,7 @@ export function popover(anchor, build) {
 export const MODES = {loop: 'Schleife', textur: 'Textur', scatter: 'Streuung', oneshot: 'Einzelton', synth: 'Synthese', input: 'Eingang'};
 const SRC_COL = {src_loco: '#ff7b3a', src_waves: '#4f8fd8', src_gulls: '#e8e8e8', src_engine: '#c9733b', src_bell: '#e0c03a', src_bigben: '#c8a24a', src_whistle: '#d85a9a'};
 const MODE_COL = {loop: '#4f8fd8', textur: '#3fb0a0', scatter: '#d9dde4', oneshot: '#e0c03a', input: '#b98cf0'};
-export const objColor = o => o.kind === 'mic' ? '#5cc46a' : SRC_COL[o.src] || MODE_COL[o.smode] || '#aaa';
+export const objColor = o => o.kind === 'mic' ? '#3ddc84' : SRC_COL[o.src] || MODE_COL[o.smode] || '#aaa';
 export function srcName(def) {
   const s = S.sources.find(x => x.def === def); if (s) return s.name;
   if (def.startsWith('in:')) return 'Eingang ' + def.slice(3).replace('+', '+');

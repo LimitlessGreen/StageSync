@@ -202,6 +202,7 @@ fn mime(p: &Path) -> &'static str {
         "wav" => "audio/wav",
         "png" => "image/png",
         "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
         _ => "application/octet-stream",
     }
 }

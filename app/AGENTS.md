@@ -23,6 +23,7 @@ Gesamtplan und Stand: `../PLAN_FUSION.md`. Der alte Go-Server liegt nur noch in 
 |---|---|
 | `stage_shell.dart` | Rahmen: breit (ab 1000×560) Kopfzeile, Ansichten als Segmente, Transportleiste mit GO links unten; am Handy GO/Cues/Mischer/Bühne/Mehr und überall ein GO-Streifen. Tasten |
 | `pills.dart` | Bausteine des Stils: Segmente, Karten, senkrechter Fader |
+| `fields.dart` | Felder und Auswahl; Einrichtungsseiten aus `SetupPage` und `SetupCard` (breit zwei Spalten) |
 | `transport.dart` | GO, Zeiger, Anhalten, Stopp, Alles aus, laufende Cues |
 | `show_view.dart` | Show (breit), GO (Handy), Inspizienz |
 | `cue_editor.dart`, `cue_inspector.dart` | Cue-Liste mit Zeitbalken ab GO (Mehrfachauswahl, Ziehen, Tasten), rechts Palette zum Anlegen; Inspektor links mit Kanalzug |
@@ -45,7 +46,8 @@ Gesamtplan und Stand: `../PLAN_FUSION.md`. Der alte Go-Server liegt nur noch in 
 - Farben haben feste Bedeutung (`ScColors`): Blau `next` = als Nächstes, Grün `active` = läuft/GO, Gelb `warn` =
   wartet/Warnung, Rot `error` = Fehler/Alles aus. Auswahl ist neutral (`selected`).
 - Rahmen und Regler sind grau, Farbe gehört dem Inhalt (Cue-Arten in `cue_text.dart`). Schrift ist Geist; gezeichnete
-  Texte (`TextPainter`) brauchen `ScText.font` ausdrücklich. Fahransichten sind fast schwarz (`stage`).
+  Texte (`TextPainter`) brauchen `ScText.font` ausdrücklich. Die Browserseiten in `../ui/` haben dieselben Farben in
+  `stil.css`: Änderungen an beiden Stellen. Fahransichten sind fast schwarz (`stage`).
 - Fader ändern sich nur beim Ziehen, ein Antippen verstellt nichts.
 - GO ist überall erreichbar und wird nie verdeckt; Meldungen erscheinen oben. „Alles aus“ steht mit Abstand zum GO
   und braucht zwei Drücke (Tastatur: zweimal Esc), ohne Fenster dazwischen.

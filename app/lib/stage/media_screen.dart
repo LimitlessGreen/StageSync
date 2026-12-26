@@ -99,26 +99,37 @@ class _MediaDialogState extends State<MediaDialog> {
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Row(children: [
-              Expanded(
-                child: TextField(
-                    decoration: const InputDecoration(
-                        hintText: 'Datei suchen',
-                        prefixIcon: Icon(Icons.search, size: 20)),
-                    onChanged: (v) => setState(() => _q = v)),
-              ),
-              const SizedBox(width: 8),
-              FilterChip(
+            child: LayoutBuilder(builder: (_, box) {
+              final search = TextField(
+                  decoration: const InputDecoration(
+                      hintText: 'Datei suchen',
+                      prefixIcon: Icon(Icons.search, size: 20)),
+                  onChanged: (v) => setState(() => _q = v));
+              final unused = FilterChip(
                   label: const Text('unbenutzt'),
                   selected: _unused,
-                  onSelected: (v) => setState(() => _unused = v)),
-              const SizedBox(width: 8),
-              FilledButton.icon(
+                  onSelected: (v) => setState(() => _unused = v));
+              final add = FilledButton.icon(
                   key: const Key('mediaAdd'),
                   onPressed: can ? _add : null,
                   icon: const Icon(Icons.upload_file, size: 18),
-                  label: const Text('Dateien …')),
-            ]),
+                  label: const Text('Dateien …'));
+              return box.maxWidth >= 480
+                  ? Row(children: [
+                      Expanded(child: search),
+                      const SizedBox(width: 8),
+                      unused,
+                      const SizedBox(width: 8),
+                      add
+                    ])
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                          search,
+                          const SizedBox(height: 8),
+                          Row(children: [unused, const Spacer(), add]),
+                        ]);
+            }),
           ),
           UploadBar(l),
           if (_error != null)

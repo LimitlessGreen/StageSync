@@ -44,7 +44,7 @@ function draw() {
     const box = $('#running'), act = st.active.filter(a => cue(a.id)), sig = act.map(a => a.id + a.state).join();
     if (box.dataset.sig !== sig) {
       box.dataset.sig = sig;
-      box.innerHTML = act.map(a => { const c = cue(a.id); return `<div class="rrow ${a.state === 'pre' ? 'pre' : ''}" data-id="${a.id}"><span><b>${esc(c.number)}</b> ${esc(cueName(c))}</span><time></time><button>✕</button><i></i></div>`; }).join('');
+      box.innerHTML = act.map(a => { const c = cue(a.id); return `<div class="rrow ${a.state === 'pre' ? 'pre' : ''}" data-id="${a.id}"><span><b>${esc(c.number)}</b> ${esc(cueName(c))}</span><time></time><button aria-label="ausblenden">✕</button><i></i></div>`; }).join('');
       $$('.rrow button', box).forEach(b => b.onclick = () => send('/show/stop', b.parentElement.dataset.id, 0.5));
     }
   }
@@ -83,6 +83,7 @@ on('conn', () => $('#hd').classList.toggle('ok', S.connected));
 on('qlog', ({level, text}) => { if (level !== 'info') toast(text, level === 'err'); });
 
 // ---------- Mischer
+const db = x => (+x).toFixed(1).replace('.', ',').replace('-', '−') + ' dB';
 let mixSig = '';
 function drawMix(force) {
   if (pane !== 'Mix') return;
@@ -99,11 +100,11 @@ function drawMix(force) {
     });
   }
   const m = $('[data-master]', box);
-  if (m && document.activeElement !== m && S.meta.master !== undefined) { m.value = S.meta.master; m.previousElementSibling.textContent = (+S.meta.master).toFixed(1) + ' dB'; }
+  if (m && document.activeElement !== m && S.meta.master !== undefined) { m.value = S.meta.master; m.previousElementSibling.textContent = db(S.meta.master); }
   $$('.frow[data-id]', box).forEach(r => {
     const o = S.objs.get(r.dataset.id); if (!o) return;
     const i = $('input', r); if (document.activeElement !== i) i.value = o.gain;
-    $('output', r).textContent = (+o.gain).toFixed(1) + ' dB'; $('button', r).classList.toggle('on', o.mute);
+    $('output', r).textContent = db(o.gain); $('button', r).classList.toggle('on', o.mute);
   });
 }
 on('objs meta', () => drawMix(false));

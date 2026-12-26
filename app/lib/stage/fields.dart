@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../showcontrol/ui/design_system/sc_colors.dart';
+import '../showcontrol/ui/design_system/sc_typography.dart';
 
 class StageHead extends StatelessWidget {
   final String text;
@@ -59,6 +60,100 @@ class StageRow extends StatelessWidget {
           Expanded(child: child),
         ]),
       );
+}
+
+/// Karte einer Einrichtungsseite: Überschrift, rechts daneben eine Bedienung, darunter der Inhalt
+class SetupCard extends StatelessWidget {
+  final String? title;
+  final Widget? action;
+  final List<Widget> children;
+  const SetupCard(this.title, this.children, {super.key, this.action});
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Material(
+          color: ScColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (title != null)
+                    SizedBox(
+                      height: 40,
+                      child: Row(children: [
+                        Expanded(
+                            child: Text(title!,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600))),
+                        if (action != null)
+                          Flexible(
+                              child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: action!)),
+                      ]),
+                    ),
+                  ...children,
+                ]),
+          ),
+        ),
+      );
+}
+
+/// Einrichtungsseite: im breiten Fenster zwei Spalten, sonst untereinander. [note] steht fest darüber.
+class SetupPage extends StatelessWidget {
+  final List<Widget> main, side;
+  final String? note;
+
+  /// Breite der linken Spalte im Verhältnis zur rechten
+  final int flex;
+  final bool absorb;
+  const SetupPage(
+      {super.key,
+      required this.main,
+      required this.side,
+      this.note,
+      this.flex = 5,
+      this.absorb = false});
+
+  Widget _col(List<Widget> v) => SingleChildScrollView(
+      padding: const EdgeInsets.all(10),
+      child: AbsorbPointer(
+          absorbing: absorb,
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch, children: v)));
+
+  @override
+  Widget build(BuildContext context) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (note != null)
+          Container(
+              margin: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+              decoration: const ShapeDecoration(
+                  color: ScColors.warnBg, shape: StadiumBorder()),
+              child: Text(note!, style: const TextStyle(color: ScColors.warn))),
+        Expanded(
+          child: LayoutBuilder(
+              builder: (_, box) => box.maxWidth >= 1000
+                  ? Align(
+                      alignment: Alignment.topCenter,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1500),
+                        child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(flex: flex, child: _col(main)),
+                              Expanded(flex: 4, child: _col(side)),
+                            ]),
+                      ))
+                  : _col([...main, ...side])),
+        ),
+      ]);
 }
 
 /// Textfeld, das dem Server folgt, solange es nicht bearbeitet wird, und beim Verlassen
@@ -149,6 +244,10 @@ class StageDrop extends StatelessWidget {
           child: DropdownButton<String>(
               isExpanded: true,
               isDense: true,
+              style: const TextStyle(
+                  fontFamily: ScText.font,
+                  fontSize: 15,
+                  color: ScColors.textPrimary),
               value: value,
               items: items,
               onChanged: onChanged),

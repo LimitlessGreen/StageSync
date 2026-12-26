@@ -1,0 +1,10 @@
+/* Schrift und Farben aller Seiten, dieselben wie in der App (app/lib/showcontrol/ui/design_system/sc_colors.dart) */
+@font-face{font-family:Geist;font-weight:400;src:url(fonts/geist-Regular.woff2) format("woff2")}
+@font-face{font-family:Geist;font-weight:500;src:url(fonts/geist-Medium.woff2) format("woff2")}
+@font-face{font-family:Geist;font-weight:600 800;src:url(fonts/geist-SemiBold.woff2) format("woff2")}
+:root{
+  --bg:#1a1a1b; --stage:#0b0b0c; --bar:#141415; --panel:#262627; --panel2:#1f1f20; --raise:#303032; --seg:#59595c; --line:#303032; --line2:#3a3a3c; --hover:#3a3a3c; --selbg:#3a3a3c;
+  --txt:#f1f1ef; --soft:#c9c9c7; --dim:#a3a3a1; --faint:#8a8a88; --ink:#141415;
+  --acc:#f2cf45; --acc-bg:#332c12; --sel:#5cb0ff; --next:#5cb0ff; --next-bg:#14283c; --red:#ff6a61; --red-bg:#2c1716; --grn:#3ddc84; --grn-txt:#7befae; --grn-bg:#12301f; --pos:#3ddc84; --num:#8cc8ff; --trig:#f2cf45;
+  --font:Geist,system-ui,-apple-system,"Segoe UI",sans-serif;
+}

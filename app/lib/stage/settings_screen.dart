@@ -116,29 +116,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final locked = !l.canEdit;
         final map = (s['midiMap'] as Map?) ?? const {};
         return Scaffold(
-          appBar: AppBar(
-            backgroundColor: ScColors.surface,
-            title: const Text('Show-Einstellungen'),
-          ),
-          body: AbsorbPointer(
-            absorbing: locked,
-            child: Opacity(
-              opacity: locked ? 0.5 : 1,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                children: [
-                  if (locked)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                          !l.connected
-                              ? 'Keine Verbindung zum Server.'
-                              : l.standby
-                                  ? 'Backup im Mitlauf: Einstellungen kommen vom Hauptrechner.'
-                                  : 'Show-Modus: zum Ändern oben auf das Schloss tippen.',
-                          style: const TextStyle(color: ScColors.warn)),
-                    ),
-                  const StageHead('Fahren'),
+          appBar: AppBar(title: const Text('Show-Einstellungen')),
+          body: Opacity(
+            opacity: locked ? 0.6 : 1,
+            child: SetupPage(
+              note: !locked
+                  ? null
+                  : !l.connected
+                      ? 'Keine Verbindung zum Server.'
+                      : l.standby
+                          ? 'Backup im Mitlauf: Einstellungen kommen vom Hauptrechner.'
+                          : 'Show-Modus: zum Ändern oben auf das Schloss tippen.',
+              absorb: locked,
+              main: [
+                SetupCard('Fahren', [
                   StageRow(
                       'Doppel-GO (s)',
                       StageField(
@@ -163,81 +154,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const StageNote(
                       'Doppel-GO: ein zweites GO in dieser Zeit zählt nicht (prellender Taster, doppelt gedrückt); 0 = aus. '
                       'Alles aus: so lange blenden „Stopp“ und „Alles aus“ aus.'),
-                  StageHead('Ziele',
-                      action: TextButton.icon(
-                          key: const Key('addPatch'),
-                          onPressed: _addPatch,
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('Ziel'))),
-                  if (_patches.isEmpty)
-                    const StageNote(
-                        'Noch kein Ziel. Ein Ziel ist ein Gerät im Netz: das Lichtpult (grandMA3), '
-                        'das Tonpult oder ein anderes Programm.'),
-                  for (var i = 0; i < _patches.length; i++)
-                    _PatchCard(
-                      key: ValueKey('patch:${_patches[i]['id']}'),
-                      p: _patches[i],
-                      onSet: (k, v) => _setPatch(i, k, v),
-                      onDelete: () => _delPatch(i),
-                      onTest: (cmd) => l.testPatch('${_patches[i]['id']}', cmd),
-                    ),
-                  if (_probe.isNotEmpty && _patches.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(_probe,
-                          key: const Key('probe'),
-                          style: TextStyle(
-                              fontSize: 12,
-                              color: _probeErr
-                                  ? ScColors.error
-                                  : ScColors.textSecondary)),
-                    ),
-                  const StageNote(
-                      'grandMA3: Menü → In & Out → OSC: Zeile anlegen, „Receive“ und „Receive Command“ an, '
-                      'Port wie hier (z. B. 8000). Präfix leer = /cmd, „gma3“ = /gma3/cmd. '
-                      'OSC kommt ohne Rückmeldung an: ob die Probe wirkt, zeigt nur das Pult.'),
-                  StageHead('MIDI',
-                      action: IconButton(
-                          tooltip: 'Anschlüsse neu suchen',
-                          onPressed: _loadPorts,
-                          icon: const Icon(Icons.refresh, size: 18))),
-                  _PortRow('Ausgang', 'midiOut', _ports?['out'],
-                      '${s['midiOut'] ?? ''}', l),
-                  _PortRow('Eingang', 'midiIn', _ports?['in'],
-                      '${s['midiIn'] ?? ''}', l),
-                  for (final (k, name) in const [
-                    ('go', 'GO'),
-                    ('stop', 'Stopp'),
-                    ('panic', 'Alles aus'),
-                    ('next', 'Zeiger vor'),
-                    ('prev', 'Zeiger zurück')
-                  ])
-                    StageRow(
-                        name,
-                        StageField(
-                            key: Key('map:$k'),
-                            value: '${map[k] ?? ''}',
-                            hint: 'z. B. note 1 60',
-                            onCommit: (v) => l.setSettings({
-                                  'midiMap': {...map, k: v}
-                                }))),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: const Text('MIDI Show Control annehmen'),
-                    subtitle: const Text('GO, STOP, ALL_OFF'),
-                    value: s['mscIn'] == true,
-                    onChanged: (v) => l.setSettings({'mscIn': v}),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: const Text('MIDI-Timecode lesen'),
-                    subtitle: const Text('für Cues mit Timecode-Marke'),
-                    value: s['mtcIn'] == true,
-                    onChanged: (v) => l.setSettings({'mtcIn': v}),
-                  ),
-                  const StageHead('Fernsteuerung per OSC'),
+                ]),
+                SetupCard(
+                    'Ziele',
+                    action: TextButton.icon(
+                        key: const Key('addPatch'),
+                        onPressed: _addPatch,
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('Ziel')),
+                    [
+                      if (_patches.isEmpty)
+                        const StageNote(
+                            'Noch kein Ziel. Ein Ziel ist ein Gerät im Netz: das Lichtpult (grandMA3), '
+                            'das Tonpult oder ein anderes Programm.'),
+                      for (var i = 0; i < _patches.length; i++)
+                        _PatchCard(
+                          key: ValueKey('patch:${_patches[i]['id']}'),
+                          p: _patches[i],
+                          onSet: (k, v) => _setPatch(i, k, v),
+                          onDelete: () => _delPatch(i),
+                          onTest: (cmd) =>
+                              l.testPatch('${_patches[i]['id']}', cmd),
+                        ),
+                      if (_probe.isNotEmpty && _patches.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(_probe,
+                              key: const Key('probe'),
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: _probeErr
+                                      ? ScColors.error
+                                      : ScColors.textSecondary)),
+                        ),
+                      const StageNote(
+                          'grandMA3: Menü → In & Out → OSC: Zeile anlegen, „Receive“ und „Receive Command“ an, '
+                          'Port wie hier (z. B. 8000). Präfix leer = /cmd, „gma3“ = /gma3/cmd. '
+                          'OSC kommt ohne Rückmeldung an: ob die Probe wirkt, zeigt nur das Pult.'),
+                    ]),
+                SetupCard('Fernsteuerung per OSC', [
                   StageRow(
                       'Port (0 = aus)',
                       StageField(
@@ -248,8 +203,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               l.setSettings({'oscIn': int.tryParse(v) ?? 0}))),
                   const StageNote(
                       '/go  /stop  /pause  /panic  /next  /prev  /cue/NR/start  /cue/NR/stop  /playhead/NR'),
-                ],
-              ),
+                ]),
+              ],
+              side: [
+                SetupCard(
+                    'MIDI',
+                    action: IconButton(
+                        tooltip: 'Anschlüsse neu suchen',
+                        onPressed: _loadPorts,
+                        icon: const Icon(Icons.refresh, size: 18)),
+                    [
+                      _PortRow('Ausgang', 'midiOut', _ports?['out'],
+                          '${s['midiOut'] ?? ''}', l),
+                      _PortRow('Eingang', 'midiIn', _ports?['in'],
+                          '${s['midiIn'] ?? ''}', l),
+                      for (final (k, name) in const [
+                        ('go', 'GO'),
+                        ('stop', 'Stopp'),
+                        ('panic', 'Alles aus'),
+                        ('next', 'Zeiger vor'),
+                        ('prev', 'Zeiger zurück')
+                      ])
+                        StageRow(
+                            name,
+                            StageField(
+                                key: Key('map:$k'),
+                                value: '${map[k] ?? ''}',
+                                hint: 'z. B. note 1 60',
+                                onCommit: (v) => l.setSettings({
+                                      'midiMap': {...map, k: v}
+                                    }))),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text('MIDI Show Control annehmen'),
+                        subtitle: const Text('GO, STOP, ALL_OFF'),
+                        value: s['mscIn'] == true,
+                        onChanged: (v) => l.setSettings({'mscIn': v}),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text('MIDI-Timecode lesen'),
+                        subtitle: const Text('für Cues mit Timecode-Marke'),
+                        value: s['mtcIn'] == true,
+                        onChanged: (v) => l.setSettings({'mtcIn': v}),
+                      ),
+                    ]),
+              ],
             ),
           ),
         );
@@ -326,9 +327,8 @@ class _PatchCardState extends State<_PatchCard> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.fromLTRB(12, 6, 6, 10),
       decoration: BoxDecoration(
-        color: ScColors.surface,
-        border: Border.all(color: ScColors.divider),
-        borderRadius: BorderRadius.circular(10),
+        color: ScColors.card,
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Column(children: [
         Row(children: [

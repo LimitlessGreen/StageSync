@@ -34,7 +34,7 @@ function render() {
   // Lineal
   const rs = $('svg', ruler); rs.innerHTML = '';
   const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find(s => s / len * w > 44) || 600;
-  for (let t = 0; t <= len + 1e-6; t += step) { const x = t / len * w; sv('line', {x1: x, y1: 14, x2: x, y2: 24, stroke: '#3a414d'}, rs); sv('text', {x: x + 3, y: 12, fill: '#8a93a2', 'font-size': 10}, rs, fmtT(t)); }
+  for (let t = 0; t <= len + 1e-6; t += step) { const x = t / len * w; sv('line', {x1: x, y1: 14, x2: x, y2: 24, stroke: '#444446'}, rs); sv('text', {x: x + 3, y: 12, fill: '#a3a3a1', 'font-size': 10}, rs, fmtT(t)); }
   // Spuren
   lanes.innerHTML = '';
   const list = G.nodes.filter(n => n.type === 'curve' || PERIOD[n.type]).sort((a, b) => (targetLabel(a) || 'zz').localeCompare(targetLabel(b) || 'zz'));
@@ -54,9 +54,9 @@ function drawCurve(s, n, len, w, H) {
   let dpath = '';
   const N = Math.max(40, Math.round(w / 3));
   for (let i = 0; i <= N; i++) { const t = i / N * len; dpath += (i ? 'L' : 'M') + (t / len * w).toFixed(1) + ' ' + vy(curveEval(keys, Math.min(t, len - 1e-4), len, wrap), r, H).toFixed(1); }
-  sv('path', {d: dpath, fill: 'none', stroke: '#8fa3c8', 'stroke-width': 1.6, 'pointer-events': 'none'}, s);
+  sv('path', {d: dpath, fill: 'none', stroke: '#8cc8ff', 'stroke-width': 1.6, 'pointer-events': 'none'}, s);
   keys.forEach((k, i) => {
-    const c = sv('circle', {cx: k[0] / len * w, cy: vy(k[1], r, H), r: 5, fill: k[2] === 'hold' ? '#0c0e11' : k[2] === 'lin' ? '#8fa3c8' : '#e4e7ec', stroke: '#8fa3c8', 'stroke-width': 2, style: 'cursor:move'}, s);
+    const c = sv('circle', {cx: k[0] / len * w, cy: vy(k[1], r, H), r: 5, fill: k[2] === 'hold' ? '#101011' : k[2] === 'lin' ? '#8cc8ff' : '#f1f1ef', stroke: '#8cc8ff', 'stroke-width': 2, style: 'cursor:move'}, s);
     sv('title', {}, c, `${fmtT(+k[0].toFixed(1))} · ${r.fmt(k[1])} · ${INTERP[k[2]] || 'gerade'}\nKlick: Übergang wechseln · Rechtsklick: löschen`);
     c.onpointerdown = e => { if (e.button !== 0) return; e.stopPropagation(); select({kind: 'node', id: n.id});
       const b = s.getBoundingClientRect(); drag = {n, k, r, H, w, len, left: b.left, top: b.top, sx: e.clientX, sy: e.clientY}; setBusy(true); body.setPointerCapture(e.pointerId); };
@@ -65,7 +65,7 @@ function drawCurve(s, n, len, w, H) {
   s.ondblclick = e => { const b = s.getBoundingClientRect(); keys.push([+clamp((e.clientX - b.left) / w * len, 0, len).toFixed(2), +yv(e.clientY - b.top, r, H).toFixed(3), 'smooth']); select({kind: 'node', id: n.id}); commit(); };
 }
 function drawPeriod(s, n, len, w, H) {
-  const key = PERIOD[n.type], per = Math.max(0.05, +n.p[key] || 1), bw = per / len * w, col = NODES[n.type].cat === 'Bewegung' ? '#5cc46a' : '#e0a63a';
+  const key = PERIOD[n.type], per = Math.max(0.05, +n.p[key] || 1), bw = per / len * w, col = NODES[n.type].cat === 'Bewegung' ? '#3ddc84' : '#f2cf45';
   const count = Math.min(400, Math.ceil(len / per));
   if (bw >= 3) for (let i = 0; i < count; i++) sv('rect', {x: i * bw + 1, y: 6, width: Math.max(1, Math.min(bw, w - i * bw) - 2), height: H - 12, rx: 3, fill: col, 'fill-opacity': i ? 0.12 : 0.3, stroke: col, 'stroke-opacity': 0.5}, s);
   else sv('rect', {x: 0, y: 6, width: w, height: H - 12, fill: col, 'fill-opacity': 0.15}, s);

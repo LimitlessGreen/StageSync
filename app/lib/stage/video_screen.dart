@@ -98,7 +98,7 @@ class _VideoScreenState extends State<VideoScreen> {
     });
   }
 
-  Widget _playersCard(bool can) => _Card('Bildrechner', [
+  Widget _playersCard(bool can) => SetupCard('Bildrechner', [
         SwitchListTile(
             key: const Key('local'),
             contentPadding: EdgeInsets.zero,
@@ -180,7 +180,7 @@ class _VideoScreenState extends State<VideoScreen> {
     (1920, 1080), (1280, 720), (3840, 2160), (1920, 1200), (1024, 768) //
   ];
 
-  Widget _stagesCard(bool can) => _Card('Leinwände', [
+  Widget _stagesCard(bool can) => SetupCard('Leinwände', [
         const StageNote(
             'Auf einer Leinwand liegen die Bilder der Cues. Mehrere Beamer können sich eine teilen.'),
         for (final s in l.stages)
@@ -279,7 +279,7 @@ class _VideoScreenState extends State<VideoScreen> {
     final host = '${o['host'] ?? ''}';
     final screens = _screens(host);
     void set(Map<String, Object?> v) => changeOutput(l, id, v);
-    return _Card(
+    return SetupCard(
       '${o['name'] ?? ''}'.isEmpty ? 'Ausgang' : '${o['name']}',
       key: Key('out:$id'),
       action: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -345,10 +345,12 @@ class _VideoScreenState extends State<VideoScreen> {
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             AspectRatio(
                 aspectRatio: 16 / 9,
-                child: o['on'] == false
-                    ? const ColoredBox(color: Colors.black)
-                    : OutputPreview(l, id)),
-            const SizedBox(height: 6),
+                child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: o['on'] == false
+                        ? const ColoredBox(color: Colors.black)
+                        : OutputPreview(l, id))),
+            const SizedBox(height: 8),
             Wrap(spacing: 8, children: [
               FilledButton.icon(
                   key: Key('out:$id:warp'),
@@ -410,77 +412,20 @@ class _VideoScreenState extends State<VideoScreen> {
                   onChanged: l.connected && !l.standby ? _setTest : null),
               const SizedBox(width: 12),
             ]),
-            body: LayoutBuilder(builder: (_, box) {
-              final note = can
-                  ? null
-                  : Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Text(
-                          l.locked
-                              ? 'Show-Modus: Ändern ist gesperrt.'
-                              : l.standby
-                                  ? 'Backup im Mitlauf: Ändern am Hauptrechner.'
-                                  : 'Keine Verbindung zum Server.',
-                          style: const TextStyle(color: ScColors.warn)));
-              Widget col(List<Widget> v) => SingleChildScrollView(
-                  padding: const EdgeInsets.all(12),
-                  child: AbsorbPointer(
-                      absorbing: !can,
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: v)));
-              return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (note != null) note,
-                    Expanded(
-                      child: box.maxWidth >= 1000
-                          ? Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                  Expanded(flex: 5, child: col(outs)),
-                                  Expanded(flex: 3, child: col(setup)),
-                                ])
-                          : col([...outs, ...setup]),
-                    ),
-                  ]);
-            }),
+            body: SetupPage(
+                note: can
+                    ? null
+                    : l.locked
+                        ? 'Show-Modus: Ändern ist gesperrt.'
+                        : l.standby
+                            ? 'Backup im Mitlauf: Ändern am Hauptrechner.'
+                            : 'Keine Verbindung zum Server.',
+                absorb: !can,
+                flex: 6,
+                main: outs,
+                side: setup),
           );
         },
-      );
-}
-
-class _Card extends StatelessWidget {
-  final String title;
-  final Widget? action;
-  final List<Widget> children;
-  const _Card(this.title, this.children, {super.key, this.action});
-  @override
-  Widget build(BuildContext context) => Card(
-        margin: const EdgeInsets.only(bottom: 12),
-        elevation: 0,
-        color: ScColors.surface,
-        shape: RoundedRectangleBorder(
-            side: const BorderSide(color: ScColors.divider),
-            borderRadius: BorderRadius.circular(8)),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            SizedBox(
-              height: 40,
-              child: Row(children: [
-                Expanded(
-                    child: Text(title,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w600))),
-                if (action != null) Flexible(child: action!),
-              ]),
-            ),
-            ...children,
-          ]),
-        ),
       );
 }
 

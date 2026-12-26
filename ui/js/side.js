@@ -76,7 +76,7 @@ function members(id) {
 }
 function groupRow(n) {
   const name = n.p?.name || 'Gruppe ' + n.id, m = members(n.id);
-  const row = h(`<div class="orow grp" data-g="${esc(n.id)}" title="Doppelklick: umbenennen"><i class="dot" style="background:#7a8699;border-radius:2px"></i>
+  const row = h(`<div class="orow grp" data-g="${esc(n.id)}" title="Doppelklick: umbenennen"><i class="dot" style="background:#8a8a88;border-radius:2px"></i>
     <div class="nm"><b>${esc(name)}</b><small>${m.length ? esc(m.join(', ')) : 'leer'}</small></div>
     <input type="range" min="-60" max="24" step="0.5">
     <div class="acts"><button class="sm m" title="Gruppe stumm">M</button></div></div>`);

@@ -51,7 +51,7 @@ class _SoundcheckScreenState extends State<SoundcheckScreen> {
         'http://$a:${l.httpPort}/soundcheck?k=${l.check['key']}',
     ];
     final link = links.isEmpty ? '' : links[_net.clamp(0, links.length - 1)];
-    return _Box([
+    return SetupCard(null, [
       SwitchListTile(
         key: const Key('checkOpen'),
         contentPadding: EdgeInsets.zero,
@@ -79,7 +79,9 @@ class _SoundcheckScreenState extends State<SoundcheckScreen> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Container(
-                color: Colors.white,
+                decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12)),
                 padding: const EdgeInsets.all(8),
                 child: QrImageView(
                   key: const Key('checkQr'),
@@ -150,11 +152,11 @@ class _SoundcheckScreenState extends State<SoundcheckScreen> {
           final help = r['step'] == 'help';
           return Container(
             key: const Key('checkRun'),
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
             decoration: BoxDecoration(
               color: help ? ScColors.warnBg : ScColors.activeBg,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(14),
             ),
             child: Row(
               children: [
@@ -179,12 +181,7 @@ class _SoundcheckScreenState extends State<SoundcheckScreen> {
   Widget _deskCard(bool can) {
     final d = (l.check['desk'] as Map?) ?? const {};
     final up = (l.check['wing'] as Map?)?['up'] == true;
-    return _Box([
-      const Text(
-        'Pult',
-        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-      ),
-      const SizedBox(height: 6),
+    return SetupCard('Pult', [
       StageRow(
         'Vorverstärker',
         StageSelect(
@@ -247,61 +244,41 @@ class _SoundcheckScreenState extends State<SoundcheckScreen> {
           final can = l.canEdit;
           final ps = l.checkPeople;
           return Scaffold(
-            appBar: AppBar(
-              backgroundColor: ScColors.surface,
-              title: const Text('Soundcheck'),
-            ),
-            body: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-              children: [
-                if (!can)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Text(
-                      !l.connected
-                          ? 'Keine Verbindung zum Server.'
-                          : l.standby
-                              ? 'Backup im Mitlauf: Bedienung am Hauptrechner.'
-                              : 'Show-Modus: zum Ändern oben auf das Schloss tippen.',
-                      style: const TextStyle(color: ScColors.warn),
-                    ),
-                  ),
-                _access(context, can),
+            appBar: AppBar(title: const Text('Soundcheck')),
+            body: SetupPage(
+              note: can
+                  ? null
+                  : !l.connected
+                      ? 'Keine Verbindung zum Server.'
+                      : l.standby
+                          ? 'Backup im Mitlauf: Bedienung am Hauptrechner.'
+                          : 'Show-Modus: zum Ändern oben auf das Schloss tippen.',
+              flex: 6,
+              main: [
                 _running(can),
-                _Box([
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'Darsteller',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      TextButton.icon(
-                        key: const Key('checkAdd'),
-                        onPressed: can ? _add : null,
-                        icon: const Icon(Icons.add, size: 18),
-                        label: const Text('Hinzufügen'),
-                      ),
-                    ],
+                _access(context, can),
+                SetupCard(
+                  'Darsteller',
+                  action: TextButton.icon(
+                    key: const Key('checkAdd'),
+                    onPressed: can ? _add : null,
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Hinzufügen'),
                   ),
-                  if (ps.isEmpty)
-                    const StageNote(
-                      'Noch niemand. Trag ein, wer welchen Mikroport trägt.',
-                    ),
-                  for (final p in ps)
-                    PersonRow(l, p, wing: _wing, key: Key('person:${p['id']}')),
-                ]),
+                  [
+                    if (ps.isEmpty)
+                      const StageNote(
+                        'Noch niemand. Trag ein, wer welchen Mikroport trägt.',
+                      ),
+                    for (final p in ps)
+                      PersonRow(l, p,
+                          wing: _wing, key: Key('person:${p['id']}')),
+                  ],
+                ),
+              ],
+              side: [
                 AbsorbPointer(absorbing: !can, child: _deskCard(can)),
-                _Box([
-                  const Text(
-                    'Text zum Vorlesen',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 6),
+                SetupCard('Text zum Vorlesen', [
                   StageField(
                     key: const Key('checkText'),
                     value: '${l.check['text'] ?? ''}',
@@ -316,28 +293,6 @@ class _SoundcheckScreenState extends State<SoundcheckScreen> {
             ),
           );
         },
-      );
-}
-
-class _Box extends StatelessWidget {
-  final List<Widget> children;
-  const _Box(this.children);
-  @override
-  Widget build(BuildContext context) => Card(
-        margin: const EdgeInsets.only(bottom: 12),
-        elevation: 0,
-        color: ScColors.surface,
-        shape: RoundedRectangleBorder(
-          side: const BorderSide(color: ScColors.divider),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
-          ),
-        ),
       );
 }
 
@@ -398,7 +353,7 @@ class PersonRow extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: ScColors.line)),
+        border: Border(top: BorderSide(color: ScColors.divider)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
