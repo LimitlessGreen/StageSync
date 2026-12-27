@@ -57,5 +57,8 @@ installiert werden.
 
 - macOS und iOS sind nicht bei Apple unterschrieben: macOS warnt beim Öffnen, die IPA lässt sich so nicht installieren.
 - Windows warnt beim Installer vor einem unbekannten Herausgeber.
+- Die Windows-Firewall merkt sich Freigaben je Programmdatei, und jede Version liegt in einem eigenen Ordner. Nach einem
+  Update fragt sie deshalb erneut. Unter Windows also nie kurz vor der Vorstellung aktualisieren: erst bestätigen, dann
+  prüfen, ob sich Handys, Backup und Bildrechner verbinden.
 - Ein Wechsel zurück tauscht nur das Programm. Shows und Szenen bleiben, wie sie sind; der Stand von vorher liegt in
   `sicherungen/`.

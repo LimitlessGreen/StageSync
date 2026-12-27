@@ -104,7 +104,9 @@ impl Home {
             quiet(&mut c);
             let o = c.arg("--version").stdin(Stdio::null()).output().map_err(|e| format!("Version {} läuft auf diesem Rechner nicht: {e}", r.version))?;
             if !String::from_utf8_lossy(&o.stdout).trim().ends_with(&format!(" {}", r.version)) {
-                return Err(format!("Version {} läuft auf diesem Rechner nicht: {}", r.version, String::from_utf8_lossy(&o.stderr).trim()));
+                let why = String::from_utf8_lossy(if o.stderr.is_empty() { &o.stdout } else { &o.stderr }).trim().to_string();
+                let why = if why.is_empty() { o.status.to_string() } else { why };
+                return Err(format!("Version {} läuft auf diesem Rechner nicht: {why}", r.version));
             }
         }
         let dst = self.path(r.version);

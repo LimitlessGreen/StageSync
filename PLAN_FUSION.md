@@ -734,5 +734,6 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
   - Version kommt überall aus dem Tag. Pakete enthalten keine Show mehr, eine neue Installation beginnt leer.
   - Fehler behoben: Ein Bildrechner, der zum Backup gewechselt war, kam nie zum Show-Rechner zurück (`video/src/link.rs`).
   - Geprüft: Show-Rechner, Backup und Bildrechner auf einem Rechner (stumm): Update, kaputte Version, gefälschte Liste,
-    Rückweg; App-Seite im echten Paket durchgeklickt.
+    Rückweg; App-Seite im echten Paket durchgeklickt. Windows 11 in einer VM: Installer, Server mit scsynth, Update bei
+    laufendem Server, Rückweg, App-Start, Deinstallation (Daten bleiben).
   - Nicht geprüft: echte getrennte Rechner, echtes Handy, macOS.
