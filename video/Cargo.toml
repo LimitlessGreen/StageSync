@@ -1,10 +1,11 @@
 [package]
 name = "stagevideo"
-version = "0.0.1"
+version = "0.0.0" # die echte Nummer kommt aus dem Tag (update/build.rs)
 edition = "2021"
 
 [dependencies]
 stagecore = { path = "../core" }
+stageupdate = { path = "../update" }
 serde_json = "1"
 tungstenite = "0.24"
 mdns-sd = "0.21"

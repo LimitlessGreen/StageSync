@@ -7,6 +7,8 @@
 //!   /mirror/media [Dateien-JSON]         Audio-Dateien der Shows; fehlende holt sich der Backup über HTTP
 //!   /mirror/play  [Stand-JSON]           laufende Audio-Dateien beim Anmelden
 //!   /mirror/hb    [Playhead]             Herzschlag alle 0,5 s
+//!   /mirror/hold  [Sekunden]             Hauptrechner startet für ein Update neu: so lange nicht übernehmen
+//!   /mirror/update                       Backup soll sich selbst aktualisieren
 //! Verstummt der Hauptrechner länger als `SHOW_TAKEOVER` (2,5 s) und lässt sich nicht neu erreichen, übernimmt der Backup.
 
 use crate::media::MediaFiles;
@@ -18,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tungstenite::Message;
 
 pub enum MEv {
@@ -108,6 +110,9 @@ pub fn spawn(primary: String, pin: String, http_port: u16, takeover: f64, standb
         let addr = primary_addr(&primary);
         let wait = Duration::from_secs_f64(takeover);
         let mut seen = false;
+        let (name, upd) = (crate::find::host_name(), crate::update::able().is_ok());
+        // angekündigter Neustart des Hauptrechners (Update): so lange nicht übernehmen
+        let mut hold: Option<Instant> = None;
         while standby.load(Ordering::Relaxed) {
             if let Some(s) = connect(&addr, wait) {
                 s.set_read_timeout(Some(wait)).ok();
@@ -116,7 +121,7 @@ pub fn spawn(primary: String, pin: String, http_port: u16, takeover: f64, standb
                     if !pin.is_empty() {
                         ws.send(Message::Text(json!({"pin": pin}).to_string())).ok();
                     }
-                    ws.send(Message::Text(json!({"addr": "/mirror/hello", "args": [http_port]}).to_string())).ok();
+                    ws.send(Message::Text(json!({"addr": "/mirror/hello", "args": [http_port, name, stageupdate::VERSION, upd as i32]}).to_string())).ok();
                     while standby.load(Ordering::Relaxed) {
                         let Ok(m) = ws.read() else { break };
                         let Message::Text(t) = m else { continue };
@@ -129,6 +134,13 @@ pub fn spawn(primary: String, pin: String, http_port: u16, takeover: f64, standb
                         }
                         if !a.starts_with("/mirror/") {
                             continue; // gewöhnliche Pult-Meldungen des Hauptrechners
+                        }
+                        if a == "/mirror/hold" {
+                            hold = Some(Instant::now() + Duration::from_secs(v["args"][0].as_u64().unwrap_or(0).min(180)));
+                            continue;
+                        }
+                        if a == "/mirror/doc" {
+                            hold = None; // wieder da
                         }
                         if a == "/mirror/doc" && !seen {
                             seen = true;
@@ -144,6 +156,10 @@ pub fn spawn(primary: String, pin: String, http_port: u16, takeover: f64, standb
             if seen {
                 // Verbindung verloren: ein kurzer Versuch, dann übernehmen
                 if connect(&addr, wait).is_none() {
+                    if hold.is_some_and(|t| Instant::now() < t) {
+                        thread::sleep(Duration::from_millis(500));
+                        continue;
+                    }
                     tx.send(MEv::Lost).ok();
                     return;
                 }

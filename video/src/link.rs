@@ -28,6 +28,10 @@ pub struct Shared {
     pub online: bool,
     /// Host:Port für HTTP
     pub http: String,
+    /// Host:Port des Servers, der zuletzt die Show führte
+    main: String,
+    /// er ist wieder da, während wir am Backup hängen
+    main_back: bool,
     /// was gemeldet werden soll
     pub hello: Value,
     pub status: Value,
@@ -163,7 +167,9 @@ fn session(link: &Link, addr: &str, pin: &str, t0: Instant, alone: bool) -> Resu
     let (mut next_ping, mut next_status) = (0.0, 0.0);
     // Zustand erst übernehmen, wenn die Uhr stimmt
     let mut wait: Option<Value> = None;
+    let mut standby = false;
     let mut heard = t0.elapsed().as_secs_f64();
+    let mut next_look = 0.0;
     let host = addr.rsplit_once(':').map(|a| a.0).unwrap_or(addr).to_string();
     loop {
         let now = t0.elapsed().as_secs_f64();
@@ -188,6 +194,18 @@ fn session(link: &Link, addr: &str, pin: &str, t0: Instant, alone: bool) -> Resu
         if now >= next_ping {
             next_ping = now + if clock.count < 8 { 0.01 } else { 0.7 };
             ws.send(say("/video/ping", json!([now]))).map_err(|e| e.to_string())?;
+        }
+        // Am Backup im Mitlauf: zurück, sobald der Hauptrechner wieder da ist (nach Neustart oder Update)
+        if standby && !alone && now >= next_look {
+            next_look = now + 3.0;
+            let link = link.clone();
+            thread::spawn(move || {
+                let back = main_alive(&link);
+                link.lock().unwrap().main_back = back;
+            });
+        }
+        if standby && std::mem::take(&mut link.lock().unwrap().main_back) {
+            return Err(String::new());
         }
         let m = match ws.read() {
             Ok(Message::Text(t)) => serde_json::from_str::<Value>(&t).unwrap_or(Value::Null),
@@ -226,15 +244,30 @@ fn session(link: &Link, addr: &str, pin: &str, t0: Instant, alone: bool) -> Resu
                 let on = m["args"][0] == true;
                 link.lock().unwrap().test = on.then(|| m["args"][1].as_str().unwrap_or("").to_string());
             }
+            "/video/update" => {
+                // Paket vom Server holen, der es auftrug; er weiß auch ohne Internet etwas Neueres
+                let http = format!("{host}:{}", m["args"][0].as_u64().unwrap_or(8080));
+                let link = link.clone();
+                thread::spawn(move || {
+                    if let Err(e) = update(&http) {
+                        eprintln!("[bild] Update: {e}");
+                        link.lock().unwrap().logs.push(format!("Update: {e}"));
+                    }
+                });
+            }
             "/video/state" => wait = Some(arg(0)),
             _ => {}
         }
         if clock.count >= 5 {
             if let Some(v) = wait.take() {
-                if v["standby"] == true && !alone && !link.lock().unwrap().online && main_alive(link, addr) {
+                standby = v["standby"] == true;
+                if standby && !alone && !link.lock().unwrap().online && main_alive(link) {
                     return Err(String::new()); // im Mitlauf: der Hauptrechner bestimmt
                 }
                 let mut l = link.lock().unwrap();
+                if !standby {
+                    l.main = l.http.clone();
+                }
                 if !l.online {
                     eprintln!("[bild] verbunden mit {addr}");
                 }
@@ -249,14 +282,29 @@ fn session(link: &Link, addr: &str, pin: &str, t0: Instant, alone: bool) -> Resu
     }
 }
 
-/// Antwortet noch ein anderer Server, der nicht im Mitlauf ist?
-fn main_alive(link: &Link, not: &str) -> bool {
-    let last = link.lock().unwrap().http.clone();
-    if last.is_empty() || last.split(':').next() == not.split(':').next() && last.contains(not) {
-        return false;
-    }
+/// Neuere Version installieren und in ihr neu starten. Zurück kommt nur, was schiefging.
+fn update(http: &str) -> Result<(), String> {
+    use stageupdate::{Home, Source, Version};
+    static ONE: Mutex<()> = Mutex::new(());
+    let Ok(_one) = ONE.try_lock() else { return Ok(()) };
+    let home = Home::find().ok_or("Diese Fassung stammt nicht aus einem Paket")?;
+    let find = |s: Source| s.newer(Version::own());
+    let new = match find(Source::Peer(http.into())) {
+        Ok(Some(r)) => Some(r),
+        _ => find(Source::Web)?,
+    };
+    let r = new.ok_or("Es gibt keine neuere Version")?;
+    eprintln!("[bild] lade Version {}", r.version);
+    home.install(&r, &|_| {})?;
+    home.activate(r.version, "bild")?;
+    std::process::exit(stageupdate::RESTART);
+}
+
+/// Antwortet der Server noch, der zuletzt die Show führte?
+fn main_alive(link: &Link) -> bool {
+    let last = link.lock().unwrap().main.clone();
     let mut s = String::new();
-    http(&last, "GET /cfg", &[]).ok().and_then(|(mut r, _)| r.read_to_string(&mut s).ok()).is_some()
+    !last.is_empty() && http(&last, "GET /cfg", &[]).ok().and_then(|(mut r, _)| r.read_to_string(&mut s).ok()).is_some()
         && serde_json::from_str::<Value>(&s).is_ok_and(|v| v["standby"] == false)
 }
 

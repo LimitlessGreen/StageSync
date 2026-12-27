@@ -52,7 +52,9 @@ pub struct Net {
 }
 
 pub struct NetCfg {
+    /// Programmordner (nur lesen) und Spielort (Layout, Klänge)
     pub root: PathBuf,
+    pub venue: PathBuf,
     pub host: String,
     pub http_port: u16,
     pub ws_port: u16,
@@ -326,7 +328,7 @@ fn body(req: &mut Request, max: usize) -> Result<Vec<u8>, String> {
 
 fn http_post(req: &mut Request, path: &str, q: &HashMap<String, String>, cfg: &NetCfg, tx: &Sender<In>) -> Result<Value, (u16, String)> {
     let bad = |e: String| (400, e);
-    let root = &cfg.root;
+    let (prog, root) = (&cfg.root, &cfg.venue);
     let n_spk = || read_layout(root)["speakers"].as_array().map(|a| a.len()).unwrap_or(0);
     match path {
         "/layout" => {
@@ -364,8 +366,8 @@ fn http_post(req: &mut Request, path: &str, q: &HashMap<String, String>, cfg: &N
             std::fs::write(&dst, data).map_err(|e| bad(e.to_string()))?;
             let stem = Path::new(&fname).file_stem().and_then(|s| s.to_str()).unwrap_or("klang").to_string();
             let name = q.get("name").filter(|n| !n.is_empty()).cloned().unwrap_or(stem);
-            let mut c = Command::new(python(root));
-            c.arg(root.join("tools/soundlib.py")).arg("add").arg(&dst).args(["--name", &name])
+            let mut c = Command::new(python(prog));
+            c.env("SC80_LIB", root.join("samples/lib")).arg(prog.join("tools/soundlib.py")).arg("add").arg(&dst).args(["--name", &name])
                 .args(["--mode", q.get("mode").map(String::as_str).unwrap_or("loop")]);
             if q.get("slice").map(String::as_str) == Some("1") {
                 c.arg("--slice");
@@ -373,7 +375,7 @@ fn http_post(req: &mut Request, path: &str, q: &HashMap<String, String>, cfg: &N
             for k in ["license", "author", "source"] {
                 c.args([&format!("--{k}"), q.get(k).map(String::as_str).unwrap_or("")]);
             }
-            let out = c.current_dir(root).output().map_err(|e| bad(e.to_string()))?;
+            let out = c.current_dir(prog).output().map_err(|e| bad(e.to_string()))?;
             let text = String::from_utf8_lossy(&out.stdout).to_string();
             let sid = text.lines().rev().find_map(|l| l.strip_prefix("lib:")).and_then(|l| l.split_whitespace().next());
             let Some(sid) = sid.filter(|_| out.status.success()) else {
@@ -414,8 +416,8 @@ fn http_post(req: &mut Request, path: &str, q: &HashMap<String, String>, cfg: &N
             if id.is_empty() || id.contains(['/', '\\', '.']) {
                 return Err((404, "unbekannt".into()));
             }
-            let out = Command::new(python(root)).arg(root.join("tools/soundlib.py")).args(["remove", &id])
-                .current_dir(root).output().map_err(|e| bad(e.to_string()))?;
+            let out = Command::new(python(prog)).env("SC80_LIB", root.join("samples/lib")).arg(prog.join("tools/soundlib.py")).args(["remove", &id])
+                .current_dir(prog).output().map_err(|e| bad(e.to_string()))?;
             if !out.status.success() {
                 return Err((404, "unbekannt".into()));
             }
@@ -431,7 +433,7 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
     let (path, q) = url.split_once('?').unwrap_or((&url, ""));
     let path = pct_decode(&path.replace('+', "%2B"));
     let q = query(q);
-    let root = &cfg.root;
+    let root = &cfg.venue;
     let arg = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
     if let Some(what) = path.strip_prefix("/soundcheck/") {
         let v = match (req.method(), what) {
@@ -460,6 +462,7 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
         "/cfg" => {
             let mut v = status.lock().unwrap().clone();
             v["ws"] = json!(cfg.ws_port);
+            v["version"] = json!(stageupdate::VERSION);
             v["pin"] = json!(!cfg.pin.is_empty());
             // für „Handy verbinden“: unter diesen Adressen ist der Server im Netz erreichbar (leer = nur lokal)
             v["name"] = json!(crate::find::host_name());
@@ -495,6 +498,16 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
             let d = cfg.previews.get(q.get("id").map(String::as_str).unwrap_or(""));
             return if d.is_empty() { reply_json(req, 404, json!({"error": "noch kein Bild"})) } else { reply(req, 200, d, "image/jpeg") };
         }
+        // geladenes Update für Backup- und Bildrechner; unterschrieben, deshalb ohne PIN
+        "/update/file" => {
+            let f = stageupdate::Home::find().and_then(|h| h.package_file(arg("name"))).and_then(|p| std::fs::File::open(p).ok());
+            return match f {
+                Some(f) => {
+                    req.respond(Response::from_file(f)).ok();
+                }
+                None => reply_json(req, 404, json!({"error": "kein Paket"})),
+            };
+        }
         // das Original, für Backup- und Bildrechner
         "/media/file" => {
             if !cfg.pin.is_empty() && q.get("pin") != Some(&cfg.pin) {
@@ -513,7 +526,7 @@ fn http_request(mut req: Request, cfg: &NetCfg, tx: &Sender<In>, status: &Mutex<
     // Dateien: Klangbibliothek unter /lib/, sonst das Pult aus ui/
     let (base, rel) = match path.strip_prefix("/lib/") {
         Some(r) => (root.join("samples/lib"), r.to_string()),
-        None => (root.join("ui"), path.trim_start_matches('/').to_string()),
+        None => (cfg.root.join("ui"), path.trim_start_matches('/').to_string()),
     };
     let rel = match rel.as_str() {
         "" => "index.html".to_string(),

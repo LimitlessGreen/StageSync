@@ -1,0 +1,21 @@
+[package]
+name = "stageupdate"
+version = "0.0.0" # die echte Nummer kommt aus dem Tag, siehe build.rs
+edition = "2021"
+
+[[bin]]
+name = "stagectl"
+path = "src/main.rs"
+
+# Windows: startet die App ohne Konsolenfenster (im Paket StageSync.exe)
+[[bin]]
+name = "stagesync-app"
+path = "src/bin/app.rs"
+
+[dependencies]
+minisign-verify = "0.2.5"
+sha2 = "0.10.9"
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

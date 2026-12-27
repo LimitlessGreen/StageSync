@@ -162,6 +162,7 @@ impl Video {
             return Some(("err", "Bildausgabe: Programm „stagevideo“ fehlt neben dem Server".into()));
         };
         let mut c = Command::new(p);
+        c.env_remove(stageupdate::STARTER); // gehört zum Server und wechselt mit ihm die Version
         c.args(["--server", &format!("127.0.0.1:{ws_port}"), "--name", &crate::find::host_name()]).arg("--media").arg(data.join("media"));
         if !pin.is_empty() {
             c.env("PULT_PIN", pin);

@@ -62,7 +62,7 @@ fn options() -> Result<Opt, String> {
             std::process::exit(0);
         }
         if a == "--version" || a == "-V" {
-            println!("stagevideo {}", env!("CARGO_PKG_VERSION"));
+            println!("stagevideo {}", stageupdate::VERSION);
             std::process::exit(0);
         }
         let v = it.next().ok_or_else(|| format!("{a} braucht einen Wert"))?;
@@ -138,6 +138,8 @@ struct App {
     fonts: Arc<Mutex<Vec<String>>>,
     cams: Arc<Mutex<Vec<(String, String)>>>,
     shots: std::sync::mpsc::SyncSender<(String, u32, u32, Vec<u8>)>,
+    /// kann sich selbst aktualisieren
+    upd: bool,
 }
 
 fn screen_name(i: usize, m: &MonitorHandle) -> String {
@@ -164,7 +166,7 @@ impl App {
         let gpu = self.player.as_ref().map(|p| p.gpu.name()).unwrap_or_default();
         let cams: Vec<Value> = self.cams.lock().unwrap().iter().map(|c| json!({"id": c.0, "name": c.1})).collect();
         let h = json!({"name": self.opt.name, "screens": screens, "cams": cams, "gpu": gpu, "os": std::env::consts::OS,
-                       "fonts": *self.fonts.lock().unwrap(), "version": env!("CARGO_PKG_VERSION")});
+                       "fonts": *self.fonts.lock().unwrap(), "version": stageupdate::VERSION, "upd": self.upd});
         self.link.lock().unwrap().hello = h;
     }
 
@@ -431,9 +433,19 @@ fn main() {
     eprintln!("[bild] „{}“ zeichnet mit {}", opt.name, gpu.name());
     link::spawn(link.clone(), opt.servers.clone(), opt.pin.clone(), t0);
     let player = Player::new(gpu, link.clone(), files, opt.name.clone());
+    let home = stageupdate::Home::find();
+    if home.is_some() {
+        // läuft es so lange, taugt eine neue Version etwas
+        thread::spawn(|| {
+            thread::sleep(Duration::from_secs(8));
+            if let Some(h) = stageupdate::Home::find() {
+                h.confirm("bild");
+            }
+        });
+    }
     let now = Instant::now();
     let mut app = App { link, t0, drawn: now, player: Some(player), targets: vec![], outs_rev: 0, errs: HashMap::new(), next_scan: now, next_shot: now, count: 0, counted: now,
-                        fps: 0.0, fonts, cams, shots, opt };
+                        fps: 0.0, fonts, cams, shots, opt, upd: stageupdate::started_by_ctl() && home.is_some_and(|h| h.writable()) };
     match event_loop {
         None => headless(app, app_size()),
         Some(e) => {

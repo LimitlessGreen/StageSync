@@ -880,7 +880,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.56.0",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -1175,6 +1175,12 @@ dependencies = [
  "web-sys",
  "windows 0.56.0",
 ]
+
+[[package]]
+name = "minisign-verify"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e"
 
 [[package]]
 name = "miniz_oxide"
@@ -2113,6 +2119,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha2"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "digest",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2280,7 +2297,7 @@ dependencies = [
 
 [[package]]
 name = "stageserver"
-version = "0.0.1"
+version = "0.0.0"
 dependencies = [
  "chrono",
  "if-addrs",
@@ -2289,13 +2306,24 @@ dependencies = [
  "midir",
  "serde_json",
  "stagecore",
+ "stageupdate",
  "tiny_http",
  "tungstenite",
 ]
 
 [[package]]
+name = "stageupdate"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "minisign-verify",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "stagevideo"
-version = "0.0.1"
+version = "0.0.0"
 dependencies = [
  "bytemuck",
  "cosmic-text",
@@ -2305,6 +2333,7 @@ dependencies = [
  "pollster",
  "serde_json",
  "stagecore",
+ "stageupdate",
  "tungstenite",
  "wgpu",
  "winit",

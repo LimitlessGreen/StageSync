@@ -32,6 +32,8 @@ mod record;
 mod showio;
 mod soundcheck;
 mod ui;
+mod update;
+mod venue;
 mod video;
 mod wing;
 mod wire;
@@ -98,6 +100,8 @@ fn needs_unlock(addr: &str) -> bool {
 struct Opt {
     root: PathBuf,
     data: PathBuf,
+    /// Layout, Szenen, Klänge (siehe `venue.rs`); ohne Angabe der Programmordner
+    venue: PathBuf,
     audio: String,
     restore: bool,
     cmd_port: u16,
@@ -131,6 +135,7 @@ Optionen:
                       (laufender JACK-Server bzw. Standardgerät, z. B. Windows) (Umgebung SC80_AUDIO)
   --root <ordner>     Programmordner mit config/, scenes/, engine/ (Standard: aktueller Ordner)
   --data <ordner>     Ordner für Zustand, Shows, Mitschnitte (Standard: <root>/kerndata)
+  --venue <ordner>    Ordner des Spielorts: Layout, Szenen, Klänge (Standard: wie --root)
   --cmd-port <n>      OSC-Befehlsport (57150)
   --synth-port <n>    Port für scsynth (57140)
   -h, --help          diese Hilfe
@@ -175,6 +180,7 @@ fn parse_args(args: &[String], envv: &dyn Fn(&str) -> Option<String>) -> Result<
             "--audio" => "audio",
             "--root" => "root",
             "--data" => "data",
+            "--venue" => "venue",
             "--cmd-port" => "cmd",
             "--synth-port" => "synth",
             _ => return Err(format!("unbekannte Option „{a}“ (stageserver --help zeigt alle)")),
@@ -198,6 +204,7 @@ fn parse_args(args: &[String], envv: &dyn Fn(&str) -> Option<String>) -> Result<
     }
     let root = PathBuf::from(o.get("root").cloned().unwrap_or_else(|| ".".into()));
     Ok(Cli::Run(Opt {
+        venue: o.get("venue").map(PathBuf::from).unwrap_or_else(|| root.clone()),
         data: o.get("data").map(PathBuf::from).unwrap_or_else(|| root.join("kerndata")),
         audio,
         restore: restore || envv("SC80_RESTORE").is_some_and(|v| v == "1"),
@@ -225,7 +232,7 @@ fn options() -> Opt {
             std::process::exit(0);
         }
         Ok(Cli::Version) => {
-            println!("stageserver {}", env!("CARGO_PKG_VERSION"));
+            println!("stageserver {}", stageupdate::VERSION);
             std::process::exit(0);
         }
         Err(e) => {
@@ -418,6 +425,7 @@ struct Host {
     ntp0: f64,
     cmd: UdpSocket,
     defs: String,
+    defs_dir: PathBuf,
     plugin_file: PathBuf,
     has_vst: bool,
     /// SC80_DEBUG=1: Antworten der Engine mitschreiben
@@ -469,11 +477,19 @@ struct Host {
     check: soundcheck::Soundcheck,
     web: Arc<soundcheck::Web>,
     t_live: f64,
+    update: update::Updater,
+    /// Hauptrechner: Name und Version der Backup-Rechner
+    backups: HashMap<u64, Value>,
+    /// mit der eingestellten Version neu starten
+    restart: bool,
 }
 
 enum Next {
     Run,
+    /// Ton-Engine neu starten
     Restart,
+    /// Server in der eingestellten Version neu starten
+    Update,
     Quit,
 }
 
@@ -493,10 +509,10 @@ impl Host {
 
     /// Klang-Ebene mit allem, was aus Dateien kommt
     fn new_stage(opt: &Opt, defs: &str, plugin_file: &Path, now: f64) -> Result<(Stage, bool), String> {
-        let layout = Layout::parse(&read(&opt.root.join("config/layout.json"))?)?;
+        let layout = Layout::parse(&read(&opt.venue.join("config/layout.json"))?)?;
         let mut st = Stage::new(layout, Config { spk_bus: 0, mon_bus: 22, first_private: OUTS + INS }, seed());
-        st.set_library(&read(&opt.root.join("samples/lib/index.json"))?)?;
-        if let Ok(x) = read(&opt.root.join("samples/extra.json")) {
+        st.set_library(&read(&opt.venue.join("samples/lib/index.json"))?)?;
+        if let Ok(x) = read(&opt.venue.join("samples/extra.json")) {
             st.set_extra_samples(&x)?;
         }
         st.set_defs_info(defs)?;
@@ -507,7 +523,7 @@ impl Host {
             st.set_plugins(&x);
         }
         // eigene Hall-Presets: erst die des alten Pults, dann die hier gespeicherten
-        for f in [opt.root.join("config/rooms.json"), opt.data.join("rooms.json")] {
+        for f in [opt.venue.join("config/rooms.json"), opt.data.join("rooms.json")] {
             if let Ok(x) = read(&f) {
                 st.set_rooms(&x).ok();
             }
@@ -515,7 +531,7 @@ impl Host {
         st.set_rec_dir(Some(&abs(&opt.data.join("rec"))));
         st.set_state_fx_dir(Some(&abs(&opt.data.join("state/fx"))));
         st.set_wall_clock(Self::day_secs(), now);
-        if let Ok(dir) = fs::read_dir(opt.root.join("scenes/kern")) {
+        if let Ok(dir) = fs::read_dir(opt.venue.join("scenes/kern")) {
             for f in dir.flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "json")) {
                 if let (Some(name), Ok(json)) = (f.file_stem().and_then(|s| s.to_str()), read(&f)) {
                     st.set_scene(name, &json);
@@ -529,7 +545,17 @@ impl Host {
         for d in ["state/fx", "seq", "shows", "rec"] {
             fs::create_dir_all(opt.data.join(d)).map_err(|e| e.to_string())?;
         }
-        let defs_dir = opt.root.join("engine/defs/out");
+        let (mut notes, version) = (Vec::new(), stageupdate::VERSION);
+        if opt.venue != opt.root {
+            match venue::keep_copy(&opt.data, &opt.venue, version, &Local::now().format("%Y-%m-%d_%H-%M-%S").to_string()) {
+                Ok(None) => {}
+                Ok(Some(n)) => notes.push(("info", format!("Neue Version {version}: Stand von vorher liegt in sicherungen/{n}"))),
+                Err(e) => notes.push(("err", e)),
+            }
+            venue::fill(&opt.root, &opt.venue)?;
+        }
+        let (defs_dir, note) = venue::defs(&opt.root, &opt.venue);
+        notes.extend(note);
         let defs = read(&defs_dir.join("defs.json"))
             .map_err(|e| format!("{e} – erst die Klangdefinitionen bauen (engine/defs/build.scd)"))?;
         let plugin_file = PathBuf::from(abs(&opt.data.join("state"))).join("plugins.ini");
@@ -546,7 +572,7 @@ impl Host {
         let start = Instant::now();
         let previews = Arc::new(video::Previews::default());
         let web = Arc::new(soundcheck::Web::default());
-        let net = Net::start(NetCfg { check: web.clone(), media: media.files(), start, previews: previews.clone(), root: opt.root.clone(), host: opt.host.clone(), http_port: opt.http_port,
+        let net = Net::start(NetCfg { check: web.clone(), media: media.files(), start, previews: previews.clone(), root: opt.root.clone(), venue: opt.venue.clone(), host: opt.host.clone(), http_port: opt.http_port,
                                       ws_port: opt.ws_port, pin: opt.pin.clone() })?;
         if opt.host != "127.0.0.1" && env::var("SC80_MDNS").map(|v| v != "0").unwrap_or(true) {
             match find::announce(opt.http_port, opt.ws_port, !opt.pin.is_empty(), opt.backup) {
@@ -557,7 +583,7 @@ impl Host {
         }
         // SC80_WIRE=0: nichts verkabeln (stumm testen, Verkabelung von Hand)
         if opt.audio == "pw" && env::var("SC80_WIRE").map(|v| v != "0").unwrap_or(true) {
-            let root = opt.root.clone();
+            let root = opt.venue.clone();
             thread::spawn(move || loop {
                 let n = net::read_layout(&root)["speakers"].as_array().map(|a| a.len()).unwrap_or(0);
                 if let Err(e) = wire::apply(&root, n) {
@@ -571,9 +597,9 @@ impl Host {
         let engine = Engine::boot(&opt)?;
         let ntp0 = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64() + 2208988800.0 - start.elapsed().as_secs_f64();
         let (stage, has_vst) = Self::new_stage(&opt, &defs, &plugin_file, 0.0)?;
-        let mut desk = Desk::new(Layout::parse(&read(&opt.root.join("config/layout.json"))?)?,
+        let mut desk = Desk::new(Layout::parse(&read(&opt.venue.join("config/layout.json"))?)?,
                                  Config { spk_bus: 0, mon_bus: 22, first_private: OUTS + INS }, seed());
-        desk.set_library(&read(&opt.root.join("samples/lib/index.json"))?)?;
+        desk.set_library(&read(&opt.venue.join("samples/lib/index.json"))?)?;
         desk.stage = stage;
         if let Ok(dir) = fs::read_dir(opt.data.join("seq")) {
             for f in dir.flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "json")) {
@@ -583,12 +609,12 @@ impl Host {
                 }
             }
         }
-        if let Ok(x) = read(&opt.root.join("config/midi.json")) {
+        if let Ok(x) = read(&opt.venue.join("config/midi.json")) {
             desk.set_midi_map(&x).ok();
         }
         desk.set_autosave(true);
         let io = ShowIo::new(if opt.host == "127.0.0.1" { "127.0.0.1" } else { "0.0.0.0" });
-        let tracking = env::var("SC80_TRACKING").map(PathBuf::from).unwrap_or_else(|_| opt.root.join("config/tracking.json"));
+        let tracking = env::var("SC80_TRACKING").map(PathBuf::from).unwrap_or_else(|_| opt.venue.join("config/tracking.json"));
         if let Ok(cfg) = read(&tracking).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string())) {
             if cfg["enabled"].as_bool().unwrap_or(false) {
                 match psn::start(&cfg, io.sender()) {
@@ -605,9 +631,10 @@ impl Host {
             let host = host.rsplit_once(':').map(|h| h.0).unwrap_or(&host).to_string();
             format!("http://{host}:{}", env::var("SHOW_PRIMARY_HTTP").ok().and_then(|p| p.parse().ok()).unwrap_or(opt.http_port))
         };
+        let data = opt.data.clone();
         let video = video::Video::new(&opt.data);
         let check = soundcheck::Soundcheck::new(&opt.data);
-        let mut h = Host { check, web, t_live: 0.0, video, previews, t_video: 0.0, opt, desk, engine, start, ntp0, cmd, defs, plugin_file, has_vst,
+        let mut h = Host { check, web, t_live: 0.0, video, previews, t_video: 0.0, opt, desk, engine, start, ntp0, cmd, defs, defs_dir, plugin_file, has_vst, update: update::Updater::new(&data), backups: HashMap::new(), restart: false,
                               debug: env::var("SC80_DEBUG").is_ok(), net, sent: Vec::new(), cpu: 0.0,
                               t_state: 0.0, t_slow: 0.0, t_show: 0.0, io, io_cfg: String::new(), t_scan: 0.0,
                               mirrors: HashMap::new(), t_hb: 0.0, standby, mirror_tx, mirror_rx, primary_url,
@@ -615,7 +642,14 @@ impl Host {
                               write_err: String::new(), media, media_rev: 0, loading: Vec::new(), t_loading: 0.0,
                               fetching: Arc::new(Mutex::new(())), join: None, t_clock: -1, t_play: 0.0 };
         h.desk.runner.go_lock = GO_LOCK;
-        h.show_log("info", &format!("Server gestartet (Version {})", env!("CARGO_PKG_VERSION")));
+        h.show_log("info", &format!("Server gestartet (Version {})", stageupdate::VERSION));
+        for (level, text) in notes {
+            h.show_log(level, &text);
+        }
+        let fallback = h.update.fallback();
+        if !fallback.is_empty() {
+            h.show_log("err", &fallback);
+        }
         let full = h.opt.restore;
         let session = h.opt.data.join("state/session.json");
         let (age, was) = (record::session_age(&session), Session::read(&session));
@@ -657,6 +691,9 @@ impl Host {
         let nr = self.desk.runner.cue(&s.playhead).and_then(|c| c["number"].as_str()).unwrap_or("").to_string();
         self.desk.runner.playhead = s.playhead;
         let at = if nr.is_empty() { "am Ende der Liste".into() } else { format!("wieder auf Cue {nr}") };
+        if !broken {
+            return; // geplanter Neustart, etwa nach einem Update
+        }
         self.show_log("warn", &format!("Server wurde unterbrochen – Zeiger steht {at}{}",
                                        if restore { "" } else { "; laufende Klänge wurden nicht fortgesetzt" }));
     }
@@ -708,7 +745,7 @@ impl Host {
     fn send_loads(&mut self) {
         for l in self.desk.take_loads() {
             // absolute Pfade (Audio-Dateien) ersetzen den Ordner der Klangbibliothek
-            let p = abs(&self.opt.root.join("samples/lib").join(&l.file));
+            let p = abs(&self.opt.venue.join("samples/lib").join(&l.file));
             self.engine.send(&osc::msg("/b_allocReadChannel",
                                        &[Arg::I(l.buf), Arg::S(&p), Arg::I(0), Arg::I(0), Arg::I(l.channel)]));
             let id = self.engine.mark();
@@ -727,7 +764,7 @@ impl Host {
 
     /// Klangdefinitionen laden, Engine-Struktur aufbauen, Sicherung einspielen
     fn start_engine(&mut self, restore_full: bool) -> Result<(), String> {
-        self.engine.send(&osc::msg("/d_loadDir", &[Arg::S(&abs(&self.opt.root.join("engine/defs/out")))]));
+        self.engine.send(&osc::msg("/d_loadDir", &[Arg::S(&abs(&self.defs_dir))]));
         if !self.engine.sync(Duration::from_secs(20)) {
             return Err("Klangdefinitionen ließen sich nicht laden".into());
         }
@@ -866,6 +903,75 @@ impl Host {
         r
     }
 
+    /// Frei für ein Update: kein Show-Modus, und nichts läuft
+    fn free(&self) -> bool {
+        !self.desk.runner.locked && self.desk.runner.active_ids().is_empty()
+    }
+
+    fn update_msg(&mut self, what: &str, args: &[Val], now: f64) {
+        if what != "auto" && !self.free() {
+            let why = if self.desk.runner.locked { "Show-Modus" } else { "Es laufen noch Cues" };
+            return self.show_log("warn", &format!("{why}: Updates sind gesperrt"));
+        }
+        match what {
+            "auto" => self.update.set_auto(args.first() != Some(&Val::I(0))),
+            "check" => self.update.check(false),
+            "install" => self.update.install(vec![stageupdate::Source::Web]),
+            "back" => match self.update.back() {
+                Ok(v) => self.leave(&format!("Zurück zu Version {v}")),
+                Err(e) => self.show_log("err", &e),
+            },
+            // [Name]: Backup- oder Bildrechner
+            "machine" => {
+                let Some(Val::S(name)) = args.first() else { return };
+                let all = self.video.players.iter().map(|p| (p, "/video/update")).chain(self.backups.iter().map(|p| (p, "/mirror/update")));
+                let hit: Vec<(u64, &str, String)> = all.filter(|((_, m), _)| m["name"] == name.as_str() && m["upd"] == true)
+                    .map(|((id, m), addr)| (*id, addr, m["version"].as_str().unwrap_or("").to_string())).collect();
+                for (id, addr, version) in hit {
+                    self.net.send_to(id, msg(addr, vec![json!(self.opt.http_port)]));
+                    self.update.ask(name, &version, now);
+                }
+            }
+            _ => {}
+        }
+        self.t_slow = 0.0;
+    }
+
+    /// Server gleich in einer anderen Version neu starten; der Backup soll deshalb nicht übernehmen
+    fn leave(&mut self, text: &str) {
+        self.show_log("info", &format!("{text} – der Server startet neu"));
+        self.to_mirrors("/mirror/hold", vec![json!(90)]);
+        thread::sleep(Duration::from_millis(300)); // Meldungen noch hinausschicken
+        self.restart = true;
+    }
+
+    fn run_update(&mut self, now: f64) {
+        let free = self.free();
+        self.update.tick(now, free);
+        if !self.update.due() {
+            return;
+        }
+        if !free {
+            self.update.forget_go();
+            return self.show_log("warn", "Update ist geladen, wartet aber: Show-Modus ist an oder Cues laufen");
+        }
+        match self.update.switch() {
+            Ok(v) => self.leave(&format!("Update auf Version {v}")),
+            Err(e) => self.show_log("err", &e),
+        }
+    }
+
+    /// Backup- und Bildrechner mit ihrer Version
+    fn machines(&self) -> Vec<Value> {
+        let me = find::host_name();
+        let mut v: Vec<Value> = self.backups.values().cloned().collect();
+        // die eigene Bildausgabe gehört zum Server
+        v.extend(self.video.players.values().filter(|p| p["name"] != me.as_str() || p["version"] != stageupdate::VERSION)
+            .map(|p| json!({"name": p["name"], "role": "bild", "version": p["version"], "upd": p["upd"] == true})));
+        v.sort_by_key(|m| m["name"].as_str().unwrap_or("").to_string());
+        v
+    }
+
     /// Soundcheck einen Takt weiter, und was er will, ausführen
     fn run_check(&mut self, now: f64) {
         let standby = self.standby.load(Ordering::Relaxed);
@@ -991,6 +1097,11 @@ impl Host {
                         }
                     }
                     "/mirror/check" => self.check.mirror(&text(&a, 0)),
+                    // vom Hauptrechner aufgetragen: Paket dort holen, sonst aus dem Internet
+                    "/mirror/update" => {
+                        let peer = self.primary_url.trim_start_matches("http://").to_string();
+                        self.update.install(vec![stageupdate::Source::Peer(peer), stageupdate::Source::Web]);
+                    }
                     "/mirror/pics" => {
                         let v: Value = serde_json::from_str(&text(&a, 0)).unwrap_or(Value::Null);
                         self.desk.with_runner(now, |r| r.resume_pics(&v, 0.0, now));
@@ -1061,6 +1172,9 @@ impl Host {
                 let url = format!("http://{ip}:{port}");
                 self.show_log("info", &format!("Backup-Rechner verbunden: {url}"));
                 self.mirrors.insert(id, url);
+                let text = |i: usize| if let Some(Val::S(s)) = args.get(i) { s.clone() } else { String::new() };
+                self.backups.insert(id, json!({"name": text(1), "ip": ip, "role": "backup", "version": text(2), "upd": args.get(3) == Some(&Val::I(1))}));
+                self.t_check = 0.0;
                 self.to_players("/video/rig", vec![json!(self.video_rig().to_string())]);
                 let state = self.desk.stage.autosave_data(now).to_string();
                 self.net.send_to(id, msg("/mirror/doc", vec![json!(self.desk.runner.doc_json())]));
@@ -1135,6 +1249,7 @@ impl Host {
                 self.check.command(&a[12..], &args);
                 return;
             }
+            a if a.starts_with("/update/") => return self.update_msg(&a[8..], &args, now),
             "/show/versions" => {
                 let v = record::versions(&self.opt.data, &self.show_name());
                 self.net.send_to(id, msg("/show/versions", vec![json!(v.to_string())]));
@@ -1213,12 +1328,12 @@ impl Host {
     /// Prüfung der Cue-Liste, dazu was nur der Wirt weiß: fehlende Klangdateien, MIDI-Geräte
     fn publish_check(&mut self) {
         let mut all = self.desk.check();
-        let lib: Value = read(&self.opt.root.join("samples/lib/index.json")).ok()
+        let lib: Value = read(&self.opt.venue.join("samples/lib/index.json")).ok()
             .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
         for c in self.desk.runner.doc["cues"].as_array().into_iter().flatten() {
             let Some(sid) = c["src"].as_str().and_then(|s| s.strip_prefix("lib:")) else { continue };
             let files = lib["sounds"][sid]["files"].as_array().cloned().unwrap_or_default();
-            if files.iter().filter_map(Value::as_str).any(|f| !self.opt.root.join("samples/lib").join(f).is_file()) {
+            if files.iter().filter_map(Value::as_str).any(|f| !self.opt.venue.join("samples/lib").join(f).is_file()) {
                 all.push(json!({"id": c["id"], "level": "err", "text": format!("Klangdatei von „{sid}“ fehlt auf dem Server")}));
             }
         }
@@ -1232,6 +1347,11 @@ impl Host {
         }
         all.extend(self.video.check(&self.desk.runner.doc["cues"]));
         all.extend(self.check.check(self.now()));
+        for m in self.machines().iter().filter(|m| m["version"] != stageupdate::VERSION) {
+            let kind = if m["role"] == "backup" { "Backup-Rechner" } else { "Bildrechner" };
+            let has = m["version"].as_str().filter(|v| !v.is_empty()).unwrap_or("unbekannt");
+            all.push(json!({"id": "", "level": "warn", "text": format!("{kind} „{}“ hat Version {has}, der Server {}", m["name"].as_str().unwrap_or("?"), stageupdate::VERSION)}));
+        }
         if !self.defs.contains("\"recMic\"") {
             all.push(json!({"id": "", "level": "warn", "text": "Klangdefinitionen sind veraltet: Soundcheck geht erst nach engine/defs/build.scd"}));
         }
@@ -1239,12 +1359,12 @@ impl Host {
     }
 
     fn publish_setup(&mut self) {
-        let layout = net::read_layout(&self.opt.root);
-        let library: Value = read(&self.opt.root.join("samples/lib/index.json")).ok()
+        let layout = net::read_layout(&self.opt.venue);
+        let library: Value = read(&self.opt.venue.join("samples/lib/index.json")).ok()
             .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
         let fx = self.desk.stage.fx_state();
         let all = ui::setup(&ui::SetupIn {
-            layout: &layout, library: &library, scenes: Self::names(&self.opt.root.join("scenes/kern")),
+            layout: &layout, library: &library, scenes: Self::names(&self.opt.venue.join("scenes/kern")),
             seqs: self.desk.seqs.names(), rooms: self.desk.stage.room_names(), inputs: INS, fx: self.has_vst,
             plugins: &fx["plugins"],
         });
@@ -1272,6 +1392,8 @@ impl Host {
         if now - self.t_slow >= 1.0 {
             self.t_slow = now;
             self.publish_setup();
+            let u = self.update.json(self.machines(), now).to_string();
+            self.publish("/update/state", msg("/update/state", vec![json!(u)]));
             self.engine.send(&osc::msg("/status", &[]));
         }
         if now >= self.t_loading {
@@ -1473,7 +1595,7 @@ impl Host {
                     self.show_log("warn", &format!("Szenen-Name {name} geht nicht"));
                     return Some(Next::Run);
                 }
-                let dir = self.opt.root.join("scenes/kern");
+                let dir = self.opt.venue.join("scenes/kern");
                 let fx = dir.join(format!("{name}.fx"));
                 fs::create_dir_all(&fx).ok();
                 self.desk.stage.set_fx_paths(Some(&abs(&fx)), Some(&self.plugin_file.to_string_lossy()));
@@ -1538,12 +1660,13 @@ impl Host {
                     if self.video.test.as_ref().is_some_and(|t| t.0 == id) {
                         self.set_test(None);
                     }
+                    self.backups.remove(&id);
                     if self.mirrors.remove(&id).is_some() {
                         self.show_log("warn", "Backup-Rechner getrennt");
                     }
                 }
                 In::LayoutReload => {
-                    let r = read(&self.opt.root.join("config/layout.json")).and_then(|t| Layout::parse(&t))
+                    let r = read(&self.opt.venue.join("config/layout.json")).and_then(|t| Layout::parse(&t))
                         .and_then(|l| self.desk.stage.set_layout(l, now));
                     if let Err(e) = r {
                         self.show_log("warn", &format!("Layout: {e}"));
@@ -1553,18 +1676,17 @@ impl Host {
                 In::LayoutRebuild => {
                     // andere Lautsprecher: Klangdefinitionen neu bauen (sclang), dann Engine neu starten
                     self.show_log("info", "Layout mit anderen Lautsprechern: baue Klangdefinitionen neu");
-                    let out = Command::new("sclang").arg(self.opt.root.join("engine/defs/build.scd"))
-                        .env("QT_QPA_PLATFORM", "offscreen").current_dir(&self.opt.root).stdin(Stdio::null()).output();
-                    match (out, read(&self.opt.root.join("engine/defs/out/defs.json"))) {
-                        (Ok(o), Ok(d)) if o.status.success() => {
-                            self.defs = d;
+                    let built = venue::build_defs(&self.opt.root, &self.opt.venue).and_then(|d| Ok((read(&d.join("defs.json"))?, d)));
+                    match built {
+                        Ok((defs, dir)) => {
+                            (self.defs, self.defs_dir) = (defs, dir);
                             next = Next::Restart;
                         }
-                        _ => self.show_log("err", "Klangdefinitionen ließen sich nicht bauen – Engine läuft mit dem alten Layout weiter"),
+                        Err(e) => self.show_log("err", &format!("{e} – Engine läuft mit dem alten Layout weiter")),
                     }
                 }
                 In::LibRescan => {
-                    if let Err(e) = read(&self.opt.root.join("samples/lib/index.json")).and_then(|t| self.desk.set_library(&t)) {
+                    if let Err(e) = read(&self.opt.venue.join("samples/lib/index.json")).and_then(|t| self.desk.set_library(&t)) {
                         self.show_log("warn", &format!("Klangbibliothek: {e}"));
                     }
                     self.t_slow = 0.0;
@@ -1701,6 +1823,10 @@ impl Host {
             self.configure_io();
         }
         self.publish_state(now);
+        self.run_update(now);
+        if self.restart {
+            return Next::Update;
+        }
         if !self.engine.alive() {
             self.show_log("err", "Ton-Engine ist ausgefallen – startet mit dem letzten Zustand neu");
             next = Next::Restart;
@@ -1725,7 +1851,7 @@ fn main() {
     };
     log("info", &format!("bereit – Pult: http://{}:{} · Befehle als OSC an 127.0.0.1:{}",
                          if h.opt.host == "127.0.0.1" { "localhost" } else { h.opt.host.as_str() }, h.opt.http_port, h.opt.cmd_port));
-    let mut fails = 0;
+    let (mut fails, mut code) = (0, 0);
     'lauf: loop {
         let t0 = Instant::now();
         if QUIT.load(Ordering::Relaxed) {
@@ -1734,6 +1860,10 @@ fn main() {
         match h.tick() {
             Next::Run => {}
             Next::Quit => break,
+            Next::Update => {
+                code = stageupdate::RESTART;
+                break;
+            }
             Next::Restart if QUIT.load(Ordering::Relaxed) => break, // Strg+C trifft auch scsynth
             Next::Restart => {
                 // nicht endlos neu starten, wenn scsynth gar nicht mehr hochkommt
@@ -1759,6 +1889,7 @@ fn main() {
     h.save_session(true);
     h.video.stop();
     h.engine.stop();
+    std::process::exit(code);
 }
 
 #[cfg(test)]

@@ -16,14 +16,14 @@ Alles wird nach 48 kHz / 24 bit gewandelt (ffmpeg liest praktisch jedes Format),
 unter 25 Hz entfernt, Stille an den Rändern abgeschnitten. Quasi-Mono-Stereo wird zu Mono.
 Ergebnis: samples/lib/<id>/NN.wav + Eintrag in samples/lib/index.json (inkl. Lizenzangaben).
 """
-import argparse, json, pathlib, re, shutil, subprocess, sys, time, unicodedata
+import argparse, json, os, pathlib, re, shutil, subprocess, sys, time, unicodedata
 
 import numpy as np
 import soundfile as sf
 from scipy.signal import butter, sosfiltfilt
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LIB = ROOT / "samples" / "lib"
+LIB = pathlib.Path(os.environ.get("SC80_LIB") or ROOT / "samples" / "lib")
 INDEX = LIB / "index.json"
 SR = 48000
 MODES = ("loop", "textur", "scatter", "oneshot")
