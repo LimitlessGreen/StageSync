@@ -175,6 +175,7 @@ jobs:
           }
 
       - name: Upload Windows installer
+        if: ${{ !cancelled() }} # auch zum Nachsehen, wenn die Probe scheitert
         uses: actions/upload-artifact@v7
         with:
           name: windows-installer

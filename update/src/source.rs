@@ -57,6 +57,7 @@ impl Source {
         let e = String::from_utf8_lossy(err);
         let who = match self {
             Source::Peer(h) => format!("{h} gibt kein Paket aus"),
+            _ if e.contains("error: 404") => "Auf GitHub gibt es dafür keine Dateien".into(),
             _ => "GitHub ist nicht erreichbar".into(),
         };
         format!("{who} ({})", e.lines().last().unwrap_or("").trim())

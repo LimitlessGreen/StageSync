@@ -25,20 +25,20 @@ Section "StageSync"
   ; Die neue Version kommt neben die alten; laufende Programme stört das nicht.
   RMDir /r "$INSTDIR\versionen\${VERSION}"
   SetOutPath "$INSTDIR\versionen"
-  File /r "${SRC}/versionen/*.*"
+  File /r "${SRC}\versionen\*.*"
   SetOutPath "$INSTDIR"
   SetOverwrite try
-  File "${SRC}/stagectl.exe"
-  File "${SRC}/StageSync.exe"
+  File "${SRC}\stagectl.exe"
+  File "${SRC}\StageSync.exe"
   SetOverwrite on
-  File "${SRC}/start-show.cmd"
-  File "${SRC}/start-bild.cmd"
-  File "${SRC}/stagesync.ico"
+  File "${SRC}\start-show.cmd"
+  File "${SRC}\start-bild.cmd"
+  File "${SRC}\stagesync.ico"
   Delete "$INSTDIR\probe"
   IfFileExists "$INSTDIR\aktuell" 0 +3
     Delete "$INSTDIR\vorher"
     Rename "$INSTDIR\aktuell" "$INSTDIR\vorher"
-  File "${SRC}/aktuell"
+  File "${SRC}\aktuell"
 
   File "${REDIST}"
   ExecShellWait "" '"$INSTDIR\vc_redist.x64.exe"' "/install /quiet /norestart"
