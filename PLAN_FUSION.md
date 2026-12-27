@@ -726,3 +726,13 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
     grandMA3 und MIDI-Geräte, Backup auf eigenem Rechner, Windows/macOS.
   - Offen: Solange die Ton-Engine neu startet, steht auch die Cue-Liste (MA3, MIDI) still. Das VST-Modul hängt am
     Bildschirm: Stirbt die Desktop-Sitzung, fällt die Engine aus (kommt dann von selbst wieder).
+- 2026-12-27: **Versionen und Updates** (Bedienung, Ordner, Veröffentlichen: `UPDATES.md`):
+  - Neuer Starter `stagectl` (`update/`): Versionen liegen nebeneinander, Updates sind unterschrieben (minisign), der
+    Rückweg geht mit einem Klick und von selbst, wenn die neue Version nicht startet. Gesperrt im Show-Modus.
+  - Beim installierten Paket liegen Layout, Szenen und eigene Klänge jetzt unter `<Daten>/ort` statt im Programmordner
+    (`server/src/venue.rs`); vorher hätte ein Update sie überschrieben. Aus dem Repo gestartet bleibt alles wie bisher.
+  - Version kommt überall aus dem Tag. Pakete enthalten keine Show mehr, eine neue Installation beginnt leer.
+  - Fehler behoben: Ein Bildrechner, der zum Backup gewechselt war, kam nie zum Show-Rechner zurück (`video/src/link.rs`).
+  - Geprüft: Show-Rechner, Backup und Bildrechner auf einem Rechner (stumm): Update, kaputte Version, gefälschte Liste,
+    Rückweg; App-Seite im echten Paket durchgeklickt.
+  - Nicht geprüft: echte getrennte Rechner, echtes Handy, macOS.

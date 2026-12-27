@@ -123,7 +123,7 @@ jobs:
           Copy-Item -Recurse "engine\defs\out" "$dst\engine\defs\out"
           Copy-Item "engine\defs\build.scd" "$dst\engine\defs\"
           if (Test-Path "engine\bigben_model.scd") { Copy-Item "engine\bigben_model.scd" "$dst\engine\" }
-          Copy-Item -Recurse config,shows,ui $dst
+          Copy-Item -Recurse config,ui $dst
           Copy-Item -Recurse "scenes\kern" "$dst\scenes\kern"
           Copy-Item "samples\extra.json" "$dst\samples\"
           Copy-Item "samples\lib\index.json" "$dst\samples\lib\"

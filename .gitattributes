@@ -1,2 +1,5 @@
 *.cmd text eol=crlf
 *.sh text eol=lf
+# unterschrieben, muss Byte für Byte gleich bleiben
+update/testdata/* -text
+*.pub text eol=lf

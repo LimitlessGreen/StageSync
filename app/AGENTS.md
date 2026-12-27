@@ -39,6 +39,7 @@ Gesamtplan und Stand: `../PLAN_FUSION.md`. Der alte Go-Server liegt nur noch in 
 | `mixer.dart`, `meters.dart` | Kanalzüge, „Griffbereit“ (angeheftete Regler, je Show auf diesem Gerät), Ausgangspegel |
 | `stage_map.dart`, `scene_panel.dart`, `prop_cards.dart`, `motion.dart` | Bühne, Szene/Raum/Effekte, Big Ben/Lok, Bewegungen |
 | `graph_editor.dart`, `timeline.dart` | Steuergraph und Timeline |
+| `update.dart`, `update_screen.dart`, `update_io.dart` (`update_stub.dart` im Browser) | Versionen aller Rechner, Updates suchen, installieren, zurück (`../UPDATES.md`) |
 | `status_bar.dart`, `alerts.dart`, `stage_menu.dart`, `settings_screen.dart` | Kopfzeile, Show-Modus, Prüfung/Protokoll, Shows und frühere Stände, Einstellungen |
 
 ## Regeln für die Bedienung

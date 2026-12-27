@@ -11,14 +11,13 @@
 # Ergebnis: dist/StageSync-<version>-linux-<arch>.tar.gz mit einem Ordner stagesync/:
 #   stagectl, start-show.sh, start-app.sh, start-bild.sh, aktuell, LIESMICH.txt
 #   versionen/<version>/  bin/{stageserver,stagevideo}, app/ (Flutter-Bundle), engine/defs/{out,build.scd},
-#                         engine/bigben_model.scd, config/, scenes/kern/, shows/, ui/, samples/, tools/soundlib.py,
+#                         engine/bigben_model.scd, config/, scenes/kern/, ui/, samples/, tools/soundlib.py,
 #                         start-app.sh, check-deps.sh
 # Dasselbe Paket dient zum Installieren und zum Aktualisieren (update/src/home.rs).
 # Die Version kommt aus STAGESYNC_VERSION, sonst aus dem letzten Tag.
 # Nicht im Paket (Systempakete): scsynth (supercollider-server), VSTPlugin-Erweiterung, pw-jack/pw-link.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ROOT=$PWD
 SAMPLES=0 APP=1 OUT=dist
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -46,7 +45,7 @@ strip "$STAGE"/bin/* "$TOP/stagectl"
 [ -f engine/defs/out/defs.json ] || { echo "engine/defs/out fehlt – erst engine/defs/build.scd laufen lassen"; exit 1; }
 cp -r engine/defs/out engine/defs/build.scd "$STAGE/engine/defs/"
 [ -f engine/bigben_model.scd ] && cp engine/bigben_model.scd "$STAGE/engine/"
-cp -r config shows ui "$STAGE/"
+cp -r config ui "$STAGE/"
 cp -r scenes/kern "$STAGE/scenes/"
 cp samples/extra.json "$STAGE/samples/" 2>/dev/null || true
 cp samples/lib/index.json "$STAGE/samples/lib/"
