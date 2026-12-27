@@ -6,6 +6,7 @@ import '../showcontrol/ui/design_system/sc_colors.dart';
 import 'settings_screen.dart';
 import 'soundcheck_screen.dart';
 import 'stage_link.dart';
+import 'update_screen.dart';
 import 'video_screen.dart';
 
 enum _Item {
@@ -14,6 +15,7 @@ enum _Item {
   check(Icons.record_voice_over, 'Soundcheck …'),
   settings(Icons.settings, 'Einstellungen …'),
   phone(Icons.qr_code_2, 'Handy verbinden …'),
+  update(Icons.system_update_alt, 'Version und Updates …'),
   disconnect(Icons.link_off, 'Trennen');
 
   final IconData icon;
@@ -39,6 +41,8 @@ enum _Item {
         page(SettingsScreen(l));
       case phone:
         dialog(PhoneLink(l));
+      case update:
+        page(UpdateScreen(l));
       case disconnect:
         l.disconnect();
     }
@@ -54,11 +58,20 @@ class StageMenu extends StatelessWidget {
   Widget build(BuildContext context) => PopupMenuButton<_Item>(
         key: const Key('menu'),
         tooltip: 'Menü',
+        // im Show-Modus lenkt nichts ab
+        icon: Badge(
+            isLabelVisible: l.updateHint && !l.locked,
+            backgroundColor: ScColors.next,
+            smallSize: 8,
+            child: const Icon(Icons.more_vert)),
         onSelected: (i) => i.open(context, l),
         itemBuilder: (_) => [
           for (final i in _Item.values)
             PopupMenuItem(
-                value: i, enabled: i.can(l), child: _Entry(i.icon, i.text)),
+                value: i,
+                enabled: i.can(l),
+                child: _Entry(i.icon, i.text,
+                    mark: i == _Item.update && l.updateHint)),
         ],
       );
 }
@@ -95,6 +108,8 @@ Future<void> showMore(
                 enabled: i.can(l),
                 leading: Icon(i.icon, size: 22),
                 title: Text(i.text),
+                trailing:
+                    i == _Item.update && l.updateHint ? const _Mark() : null,
                 onTap: () => Navigator.pop(d, () => i.open(context, l))),
         ]),
       ),
@@ -106,14 +121,24 @@ Future<void> showMore(
 class _Entry extends StatelessWidget {
   final IconData icon;
   final String text;
-  const _Entry(this.icon, this.text);
+  final bool mark;
+  const _Entry(this.icon, this.text, {this.mark = false});
   @override
   Widget build(BuildContext context) =>
       Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(icon, size: 20, color: ScColors.textSecondary),
         const SizedBox(width: 12),
         Flexible(child: Text(text, overflow: TextOverflow.ellipsis)),
+        if (mark) ...[const SizedBox(width: 8), const _Mark()],
       ]);
+}
+
+/// blauer Punkt: hier gibt es etwas Neues
+class _Mark extends StatelessWidget {
+  const _Mark();
+  @override
+  Widget build(BuildContext context) => const Badge(
+      key: Key('updateMark'), smallSize: 8, backgroundColor: ScColors.next);
 }
 
 /// Shows auf dem Server: öffnen, neu anlegen, als Kopie sichern, löschen.

@@ -35,13 +35,15 @@ class StageHead extends StatelessWidget {
 
 class StageNote extends StatelessWidget {
   final String text;
-  const StageNote(this.text, {super.key});
+  final bool err;
+  const StageNote(this.text, {super.key, this.err = false});
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Text(text,
-            style:
-                const TextStyle(color: ScColors.textSecondary, fontSize: 12)),
+            style: TextStyle(
+                color: err ? ScColors.error : ScColors.textSecondary,
+                fontSize: 12)),
       );
 }
 

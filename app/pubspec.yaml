@@ -21,6 +21,8 @@ dependencies:
   mobile_scanner: ^7.2.0
   qr_flutter: ^4.1.0
   wakelock_plus: ^1.5.2
+  # neue App-Fassung im Browser laden (Handy, macOS)
+  url_launcher: ^6.3.2
 
   material_ui: any
   file_selector: ^1.1.0
