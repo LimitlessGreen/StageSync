@@ -7,6 +7,7 @@ fn main() {
     let setting = |name: &str, default: &dyn Fn() -> String| {
         println!("cargo:rerun-if-env-changed={name}");
         let v = env::var(name).ok().filter(|v| !v.is_empty()).unwrap_or_else(default);
+        let v = if name == "STAGESYNC_VERSION" { v.trim_start_matches('v').to_string() } else { v };
         println!("cargo:rustc-env={name}={v}");
     };
     for f in ["key.pub", "../.git/HEAD", "../.git/logs/HEAD", "../.git/packed-refs"] {
@@ -17,7 +18,7 @@ fn main() {
     setting("STAGESYNC_VERSION", &|| {
         let o = Command::new("git").args(["describe", "--tags", "--match", "v[0-9]*"]).output();
         let t = o.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-        t.map(|t| t.trim_start_matches('v').to_string()).unwrap_or_else(|| "0.0.0".into())
+        t.unwrap_or_else(|| "0.0.0".into())
     });
     setting("STAGESYNC_UPDATE_URL", &|| "https://github.com/LimitlessGreen/StageSync/releases".into());
     setting("STAGESYNC_UPDATE_KEY", &|| {

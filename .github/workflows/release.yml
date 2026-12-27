@@ -1,5 +1,7 @@
 name: Release
 
+# Ein Tag „v1.2.3“ baut alles und legt einen Entwurf an. Unterschreiben und veröffentlichen: tools/publish_release.sh.
+# Von Hand gestartet (mit gedachtem Tag) ist es eine Probe: nur die Artefakte, kein Entwurf.
 # Required secrets for macOS signing (optional — unsigned build if not set):
 #   APPLE_CERTIFICATE          Base64-encoded Developer ID Application .p12
 #   APPLE_CERTIFICATE_PASSWORD Password for the .p12 export
@@ -26,6 +28,8 @@ env:
   FLUTTER_VERSION: '3.50.0'
   RUST_TOOLCHAIN: stable
   SC_WIN_VERSION: '3.14.1'
+  # steckt in allen Programmen; das „v“ fällt beim Bauen weg
+  STAGESYNC_VERSION: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   # ── Klangdefinitionen (sclang, plattformunabhängig) ─────────────────────────
@@ -65,6 +69,16 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Get version
+        id: version
+        shell: bash
+        working-directory: .
+        run: |
+          . tools/version.sh
+          [[ $VER =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$VER ist keine Version"; exit 1; }
+          echo "VER=$VER" >> "$GITHUB_OUTPUT"
+          echo "FLUTTER=--build-name $VER --build-number $BUILD --dart-define=STAGESYNC_VERSION=$VER" >> "$GITHUB_OUTPUT"
+
       - uses: actions/download-artifact@v8
         with:
           name: synthdefs
@@ -82,29 +96,24 @@ jobs:
         working-directory: app
         run: |
           flutter pub get
-          flutter build windows --release
+          flutter build windows --release ${{ steps.version.outputs.FLUTTER }}
 
-      - name: Build stageserver, stagevideo
-        run: cargo build --release -p stageserver -p stagevideo
-
-      - name: Get version
-        id: version
-        shell: pwsh
+      - name: Build stageserver, stagevideo, stagectl
         run: |
-          $tag = if ("${{ github.ref_name }}" -ne "") { "${{ github.ref_name }}" } else { "${{ inputs.tag }}" }
-          $ver = $tag -replace '^v', ''
-          echo "TAG=$tag" >> $env:GITHUB_OUTPUT
-          echo "VER=$ver" >> $env:GITHUB_OUTPUT
+          cargo build --release -p stageserver -p stagevideo -p stageupdate
+          cargo test --release -p stageupdate
 
-      # Layout wie das Linux-Paket: App im Wurzelordner, Server unter bin\, scsynth unter scsynth\
+      # Aufbau wie das Linux-Paket (tools/package_linux.sh), dazu ffmpeg und scsynth
       - name: Assemble install folder
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $dst = "pkg"
-          New-Item -ItemType Directory -Force "$dst\bin","$dst\engine\defs","$dst\scenes","$dst\samples\lib","$dst\tools" | Out-Null
-          Copy-Item -Recurse "app\build\windows\x64\runner\Release\*" $dst
+          $ver = "${{ steps.version.outputs.VER }}"
+          $top = "pkg\stagesync"
+          $dst = "$top\versionen\$ver"
+          New-Item -ItemType Directory -Force "$dst\bin","$dst\engine\defs","$dst\scenes","$dst\samples\lib","$dst\tools","$dst\app" | Out-Null
+          Copy-Item -Recurse "app\build\windows\x64\runner\Release\*" "$dst\app"
           Copy-Item "target\release\stageserver.exe","target\release\stagevideo.exe" "$dst\bin\"
           # ffmpeg (LGPL) neben die Programme: liest Audio-, Film- und Bilddateien
           gh release download latest -R BtbN/FFmpeg-Builds -p "ffmpeg-master-latest-win64-lgpl.zip" -O ffmpeg.zip
@@ -126,18 +135,17 @@ jobs:
           Copy-Item "sc\SuperCollider\scsynth.exe" "$dst\scsynth\"
           Get-ChildItem "sc\SuperCollider\*.dll" | Where-Object { $_.Name -notmatch '^(Qt6|D3D|dx|opengl32sw)' } | Copy-Item -Destination "$dst\scsynth\"
           Get-ChildItem "sc\SuperCollider\plugins\*.scx" | Where-Object { $_.Name -notmatch '_supernova' } | Copy-Item -Destination "$dst\scsynth\plugins\"
-          @"
-          @echo off
-          rem Startet den Show-Server. Daten liegen in %LOCALAPPDATA%\StageSync\data.  Browser-Pult: http://localhost:8080
-          cd /d "%~dp0"
-          bin\stageserver.exe --root . --data "%LOCALAPPDATA%\StageSync\data" %*
-          "@ | Out-File -FilePath "$dst\start-show.cmd" -Encoding ascii
-          @"
-          @echo off
-          rem Bildausgabe auf einem weiteren Rechner; findet den Server im Netz. Angaben: bin\stagevideo.exe --help
-          cd /d "%~dp0"
-          bin\stagevideo.exe %*
-          "@ | Out-File -FilePath "$dst\start-bild.cmd" -Encoding ascii
+          Set-Content "$dst\scsynth\VERSION.txt" "${{ env.SC_WIN_VERSION }}"
+          Copy-Item "packaging\windows\LIZENZEN.txt" $dst
+          Copy-Item "target\release\stagectl.exe","packaging\windows\start-show.cmd","packaging\windows\start-bild.cmd" $top
+          Copy-Item "target\release\stagesync-app.exe" "$top\StageSync.exe"
+          Copy-Item "app\windows\runner\resources\app_icon.ico" "$top\stagesync.ico"
+          Set-Content "$top\aktuell" $ver
+
+      # Paket für das Aktualisieren
+      - name: Pack update
+        shell: pwsh
+        run: tar -czf "StageSync-${{ steps.version.outputs.VER }}-windows-x64.tar.gz" -C pkg stagesync
 
       - name: Install NSIS
         shell: pwsh
@@ -145,71 +153,34 @@ jobs:
 
       - name: Download VC++ Redistributable
         shell: pwsh
-        run: Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile "pkg\vc_redist.x64.exe"
+        run: Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile "vc_redist.x64.exe"
 
-      # Benutzer-Installation nach %LOCALAPPDATA%: der Server schreibt in config\ und samples\ (Layout, Bibliothek)
-      - name: Write NSIS script
+      - name: Build installer
         shell: pwsh
         run: |
-          $ver = "${{ steps.version.outputs.VER }}"
-          $src = (Resolve-Path "pkg").Path.Replace('\','/')
-          $nsi = @"
-          !define APP_VERSION "${ver}"
-          Unicode true
-          Name              "StageSync `${APP_VERSION}"
-          OutFile           "StageSync-${ver}-windows-x64-setup.exe"
-          InstallDir        "`$LOCALAPPDATA\StageSync\app"
-          RequestExecutionLevel user
-          SetCompressor     /SOLID lzma
+          $setup = "$pwd\StageSync-${{ steps.version.outputs.VER }}-windows-x64-setup.exe"
+          & "C:\Program Files (x86)\NSIS\makensis.exe" "-DVERSION=${{ steps.version.outputs.VER }}" "-DSRC=$pwd\pkg\stagesync" "-DREDIST=$pwd\vc_redist.x64.exe" "-DOUT=$setup" packaging\windows\installer.nsi
+          if ($LASTEXITCODE) { exit 1 }
 
-          !include "MUI2.nsh"
-          !insertmacro MUI_PAGE_WELCOME
-          !insertmacro MUI_PAGE_DIRECTORY
-          !insertmacro MUI_PAGE_INSTFILES
-          !insertmacro MUI_PAGE_FINISH
-          !insertmacro MUI_UNPAGE_CONFIRM
-          !insertmacro MUI_UNPAGE_INSTFILES
-          !insertmacro MUI_LANGUAGE "German"
-          !insertmacro MUI_LANGUAGE "English"
-
-          Section "StageSync" SecMain
-            SetOutPath "`$INSTDIR"
-            ; Layout und Bibliothek des Nutzers nicht überschreiben
-            SetOverwrite ifnewer
-            File /r /x "vc_redist.x64.exe" "${src}/*.*"
-            SetOverwrite on
-            File "${src}/vc_redist.x64.exe"
-            ExecShellWait "" '"`$INSTDIR\vc_redist.x64.exe"' "/install /quiet /norestart"
-            Delete "`$INSTDIR\vc_redist.x64.exe"
-            WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync" "DisplayName" "StageSync"
-            WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync" "UninstallString" "`$INSTDIR\uninstall.exe"
-            WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync" "DisplayVersion" "`${APP_VERSION}"
-            WriteUninstaller "`$INSTDIR\uninstall.exe"
-            CreateDirectory "`$SMPROGRAMS\StageSync"
-            CreateShortcut "`$SMPROGRAMS\StageSync\StageSync.lnk" "`$INSTDIR\app.exe"
-            CreateShortcut "`$SMPROGRAMS\StageSync\StageSync Server.lnk" "`$INSTDIR\start-show.cmd"
-            CreateShortcut "`$SMPROGRAMS\StageSync\StageSync Bildausgabe.lnk" "`$INSTDIR\start-bild.cmd"
-            CreateShortcut "`$DESKTOP\StageSync.lnk" "`$INSTDIR\app.exe"
-          SectionEnd
-
-          Section "Uninstall"
-            RMDir /r "`$INSTDIR"
-            RMDir /r "`$SMPROGRAMS\StageSync"
-            Delete "`$DESKTOP\StageSync.lnk"
-            DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\StageSync"
-          SectionEnd
-          "@
-          $nsi | Out-File -FilePath installer.nsi -Encoding UTF8
-
-      - name: Run NSIS
+      - name: Try installer
         shell: pwsh
-        run: '& "C:\Program Files (x86)\NSIS\makensis.exe" installer.nsi'
+        run: |
+          Start-Process -Wait "StageSync-${{ steps.version.outputs.VER }}-windows-x64-setup.exe" /S
+          $app = "$env:LOCALAPPDATA\StageSync\app"
+          & "$app\stagectl.exe" status
+          if ($LASTEXITCODE) { exit 1 }
+          foreach ($p in "stageserver","stagevideo") {
+            $v = & "$app\versionen\${{ steps.version.outputs.VER }}\bin\$p.exe" --version
+            if ($v -ne "$p ${{ steps.version.outputs.VER }}") { Write-Error "$p meldet: $v"; exit 1 }
+          }
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@v7
         with:
           name: windows-installer
-          path: StageSync-${{ steps.version.outputs.VER }}-windows-x64-setup.exe
+          path: |
+            StageSync-${{ steps.version.outputs.VER }}-windows-x64-setup.exe
+            StageSync-${{ steps.version.outputs.VER }}-windows-x64.tar.gz
           retention-days: 30
           compression-level: 0
 
@@ -225,6 +196,16 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v6
+
+      - name: Get version
+        id: version
+        shell: bash
+        working-directory: .
+        run: |
+          . tools/version.sh
+          [[ $VER =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$VER ist keine Version"; exit 1; }
+          echo "VER=$VER" >> "$GITHUB_OUTPUT"
+          echo "FLUTTER=--build-name $VER --build-number $BUILD --dart-define=STAGESYNC_VERSION=$VER" >> "$GITHUB_OUTPUT"
 
       - uses: subosito/flutter-action@v2
         with:
@@ -255,16 +236,7 @@ jobs:
             -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
       - name: Build Flutter macOS
-        run: flutter build macos --release
-
-      - name: Get version
-        id: version
-        run: |
-          TAG="${{ github.ref_name }}"
-          [ -z "$TAG" ] && TAG="${{ inputs.tag }}"
-          VER="${TAG#v}"
-          echo "TAG=$TAG" >> "$GITHUB_OUTPUT"
-          echo "VER=$VER" >> "$GITHUB_OUTPUT"
+        run: flutter build macos --release ${{ steps.version.outputs.FLUTTER }}
 
       - name: Sign app bundle
         if: env.APPLE_SIGN == 'true'
@@ -346,11 +318,19 @@ jobs:
   linux:
     name: Linux x86_64
     needs: defs
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04 # die älteste Systembibliothek, auf der das Paket laufen soll
     steps:
       - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
+
+      - name: Get version
+        id: version
+        shell: bash
+        working-directory: .
+        run: |
+          . tools/version.sh
+          [[ $VER =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$VER ist keine Version"; exit 1; }
+          echo "VER=$VER" >> "$GITHUB_OUTPUT"
+          echo "FLUTTER=--build-name $VER --build-number $BUILD --dart-define=STAGESYNC_VERSION=$VER" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v8
         with:
@@ -370,18 +350,10 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libasound2-dev
 
-      - name: Get version
-        id: version
-        run: |
-          TAG="${{ github.ref_name }}"
-          [ -z "$TAG" ] && TAG="${{ inputs.tag }}"
-          echo "VER=${TAG#v}" >> "$GITHUB_OUTPUT"
-
       - name: Build package
         run: |
           (cd app && flutter pub get)
           tools/package_linux.sh --out dist
-          mv dist/stagesync-*-linux-x86_64.tar.gz "dist/StageSync-${{ steps.version.outputs.VER }}-linux-x86_64.tar.gz"
 
       - name: Upload package
         uses: actions/upload-artifact@v7
@@ -401,6 +373,16 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Get version
+        id: version
+        shell: bash
+        working-directory: .
+        run: |
+          . tools/version.sh
+          [[ $VER =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$VER ist keine Version"; exit 1; }
+          echo "VER=$VER" >> "$GITHUB_OUTPUT"
+          echo "FLUTTER=--build-name $VER --build-number $BUILD --dart-define=STAGESYNC_VERSION=$VER" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -417,15 +399,9 @@ jobs:
       - name: Flutter pub get
         run: flutter pub get
 
-      - name: Get version
-        id: version
-        run: |
-          TAG="${{ github.ref_name }}"
-          [ -z "$TAG" ] && TAG="${{ inputs.tag }}"
-          echo "VER=${TAG#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Build APK (release, unsigned)
-        run: flutter build apk --release
+      # Der Schlüssel liegt nicht auf GitHub: tools/publish_release.sh unterschreibt die APK vor dem Veröffentlichen neu
+      - name: Build APK (release, Debug-Schlüssel)
+        run: flutter build apk --release ${{ steps.version.outputs.FLUTTER }}
 
       - name: Rename APK
         run: |
@@ -450,6 +426,16 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Get version
+        id: version
+        shell: bash
+        working-directory: .
+        run: |
+          . tools/version.sh
+          [[ $VER =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$VER ist keine Version"; exit 1; }
+          echo "VER=$VER" >> "$GITHUB_OUTPUT"
+          echo "FLUTTER=--build-name $VER --build-number $BUILD --dart-define=STAGESYNC_VERSION=$VER" >> "$GITHUB_OUTPUT"
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -459,15 +445,8 @@ jobs:
       - name: Flutter pub get
         run: flutter pub get
 
-      - name: Get version
-        id: version
-        run: |
-          TAG="${{ github.ref_name }}"
-          [ -z "$TAG" ] && TAG="${{ inputs.tag }}"
-          echo "VER=${TAG#v}" >> "$GITHUB_OUTPUT"
-
       - name: Build iOS (no codesign)
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release ${{ steps.version.outputs.FLUTTER }} --no-codesign
 
       - name: Package IPA
         run: |
@@ -486,7 +465,8 @@ jobs:
 
   # ── GitHub Release ────────────────────────────────────────────────────────────
   release:
-    name: Publish Release
+    name: Draft Release
+    if: github.ref_type == 'tag'
     needs: [windows, macos, linux, android, ios]
     runs-on: ubuntu-latest
     permissions:
@@ -496,29 +476,32 @@ jobs:
 
       - name: Get version
         id: version
+        shell: bash
+        working-directory: .
         run: |
-          TAG="${{ github.ref_name }}"
-          [ -z "$TAG" ] && TAG="${{ inputs.tag }}"
-          VER="${TAG#v}"
-          echo "TAG=$TAG" >> "$GITHUB_OUTPUT"
+          . tools/version.sh
+          [[ $VER =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$VER ist keine Version"; exit 1; }
           echo "VER=$VER" >> "$GITHUB_OUTPUT"
+          echo "FLUTTER=--build-name $VER --build-number $BUILD --dart-define=STAGESYNC_VERSION=$VER" >> "$GITHUB_OUTPUT"
 
       - name: Download all artifacts
         uses: actions/download-artifact@v8
         with:
           path: dist/
+          pattern: '*-*'
+          merge-multiple: true
+
+      - name: Checksums
+        run: cd dist && sha256sum StageSync-* > SHA256SUMS && cat SHA256SUMS
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.version.outputs.TAG }}
+          tag_name: ${{ github.ref_name }}
           name: StageSync ${{ steps.version.outputs.VER }}
           draft: true
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
-            dist/windows-installer/StageSync-${{ steps.version.outputs.VER }}-windows-x64-setup.exe
-            dist/macos-dmg/StageSync-${{ steps.version.outputs.VER }}-macos.dmg
-            dist/macos-bildausgabe/StageSync-${{ steps.version.outputs.VER }}-macos-bildausgabe.tar.gz
-            dist/linux-x86_64-packages/StageSync-${{ steps.version.outputs.VER }}-linux-x86_64.tar.gz
-            dist/android-apk/StageSync-${{ steps.version.outputs.VER }}-android.apk
-            dist/ios-ipa/StageSync-${{ steps.version.outputs.VER }}-ios.ipa
+            dist/StageSync-*
+            dist/SHA256SUMS

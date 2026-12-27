@@ -1,0 +1,10 @@
+StageSync startet diese mitgelieferten Programme als eigene Prozesse:
+
+SuperCollider (scsynth), GNU General Public License 3 oder neuer
+  Quelltext: https://github.com/supercollider/supercollider/releases (Version siehe scsynth\VERSION.txt)
+  Lizenz:    https://www.gnu.org/licenses/gpl-3.0.html
+
+FFmpeg (ffmpeg, ffprobe), GNU Lesser General Public License, siehe bin\ffmpeg-LICENSE.txt
+  Quelltext: https://github.com/BtbN/FFmpeg-Builds und https://ffmpeg.org
+
+VSTPlugin-Klangdefinitionen brauchen die Erweiterung VSTPlugin; sie ist nicht enthalten.
