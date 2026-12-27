@@ -5,8 +5,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:theatre_companion_app/stage/discovery_io.dart';
-import 'package:theatre_companion_app/stage/stage_link.dart';
+import 'package:stagesync/stage/discovery_io.dart';
+import 'package:stagesync/stage/stage_link.dart';
 
 Future<void> until(bool Function() ok, String what, {int ms = 5000}) async {
   final end = DateTime.now().add(Duration(milliseconds: ms));

@@ -3,9 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:theatre_companion_app/stage/connect_screen.dart';
-import 'package:theatre_companion_app/stage/discovery.dart';
-import 'package:theatre_companion_app/stage/stage_link.dart';
+import 'package:stagesync/stage/connect_screen.dart';
+import 'package:stagesync/stage/discovery.dart';
+import 'package:stagesync/stage/stage_link.dart';
 
 class FakeLink extends StageLink {
   final calls = <String>[];

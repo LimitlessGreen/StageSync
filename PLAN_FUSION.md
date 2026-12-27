@@ -736,4 +736,6 @@ legacy/     Go-Server und altes Pult zum Nachschlagen, bis abgelöst
   - Geprüft: Show-Rechner, Backup und Bildrechner auf einem Rechner (stumm): Update, kaputte Version, gefälschte Liste,
     Rückweg; App-Seite im echten Paket durchgeklickt. Windows 11 in einer VM: Installer, Server mit scsynth, Update bei
     laufendem Server, Rückweg, App-Start, Deinstallation (Daten bleiben).
+  - Die App heißt überall StageSync statt „theatre_companion_app“ (Dart-Paket, Programme, Linux-Kennung `de.stagesync.app`);
+    `tools/start_app.sh` übernimmt alte Einstellungen einmal.
   - Nicht geprüft: echte getrennte Rechner, echtes Handy, macOS.

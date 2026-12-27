@@ -6,9 +6,14 @@
 # Aufruf aus dem Paket: ./start-app.sh   ·   im Repo: tools/start_app.sh (nimmt app/build/…/release, sonst debug)
 here="$(cd "$(dirname "$0")" && pwd)"
 for b in "$here/app" "$here/../app/build/linux/x64/release/bundle" "$here/../app/build/linux/x64/debug/bundle"; do
-  [ -x "$b/theatre_companion_app" ] && { bin="$b/theatre_companion_app"; break; }
+  [ -x "$b/stagesync" ] && { bin="$b/stagesync"; break; }
 done
 [ -n "${bin:-}" ] || { echo "App nicht gefunden (erst: cd app && flutter build linux --release)"; exit 1; }
+# Einstellungen aus der Zeit, als die App noch theatre_companion_app hieß, einmal übernehmen
+share=${XDG_DATA_HOME:-$HOME/.local/share}
+if [ -d "$share/com.example.theatre_companion_app" ] && [ ! -e "$share/de.stagesync.app" ]; then
+  cp -r "$share/com.example.theatre_companion_app" "$share/de.stagesync.app"
+fi
 gl=${STAGESYNC_GL:-}
 if [ -z "$gl" ]; then
   [ -e /proc/driver/nvidia/version ] && gl=software || gl=system

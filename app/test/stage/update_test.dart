@@ -2,9 +2,9 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:theatre_companion_app/showcontrol/ui/design_system/sc_theme.dart';
-import 'package:theatre_companion_app/stage/update.dart';
-import 'package:theatre_companion_app/stage/update_screen.dart';
+import 'package:stagesync/showcontrol/ui/design_system/sc_theme.dart';
+import 'package:stagesync/stage/update.dart';
+import 'package:stagesync/stage/update_screen.dart';
 
 import 'stage_shell_test.dart' show FakeLink, fed, loadFont, pump;
 

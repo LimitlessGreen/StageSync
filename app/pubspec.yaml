@@ -1,4 +1,4 @@
-name: theatre_companion_app
+name: stagesync
 description: "StageSync – Bedienplatz und Handy-App am Rust-Server (stageserver)."
 publish_to: 'none'
 

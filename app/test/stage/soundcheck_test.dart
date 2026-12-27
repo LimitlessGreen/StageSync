@@ -3,8 +3,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:theatre_companion_app/stage/soundcheck.dart';
-import 'package:theatre_companion_app/stage/soundcheck_screen.dart';
+import 'package:stagesync/stage/soundcheck.dart';
+import 'package:stagesync/stage/soundcheck_screen.dart';
 
 import 'stage_shell_test.dart' show FakeLink, fed, settle;
 

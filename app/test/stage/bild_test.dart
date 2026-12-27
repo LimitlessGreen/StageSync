@@ -5,10 +5,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:theatre_companion_app/stage/stage_link.dart';
-import 'package:theatre_companion_app/stage/video.dart';
-import 'package:theatre_companion_app/stage/video_screen.dart';
-import 'package:theatre_companion_app/stage/warp_editor.dart';
+import 'package:stagesync/stage/stage_link.dart';
+import 'package:stagesync/stage/video.dart';
+import 'package:stagesync/stage/video_screen.dart';
+import 'package:stagesync/stage/warp_editor.dart';
 
 import 'qlab_test.dart' show MediaFake, cue, cuesPane, key, lastOp, row;
 import 'stage_shell_test.dart' show settle;

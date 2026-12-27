@@ -7,12 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:theatre_companion_app/showcontrol/ui/design_system/sc_theme.dart';
-import 'package:theatre_companion_app/stage/mixer.dart';
-import 'package:theatre_companion_app/stage/pills.dart';
-import 'package:theatre_companion_app/stage/stage_link.dart';
-import 'package:theatre_companion_app/stage/stage_map.dart';
-import 'package:theatre_companion_app/stage/stage_shell.dart';
+import 'package:stagesync/showcontrol/ui/design_system/sc_theme.dart';
+import 'package:stagesync/stage/mixer.dart';
+import 'package:stagesync/stage/pills.dart';
+import 'package:stagesync/stage/stage_link.dart';
+import 'package:stagesync/stage/stage_map.dart';
+import 'package:stagesync/stage/stage_shell.dart';
 
 class FakeLink extends StageLink {
   final sent = <String>[];

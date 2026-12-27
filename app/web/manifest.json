@@ -1,7 +1,7 @@
 {
-    "name": "StageSync – Theater Companion",
+    "name": "StageSync",
     "short_name": "StageSync",
-    "description": "Dezentrales Theater-Inventar- und Kommunikationssystem mit BLE-Mesh und WebSocket-Synchronisation.",
+    "description": "Bedienplatz und Handy-App für die Show-Steuerung StageSync.",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#1A1032",

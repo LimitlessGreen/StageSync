@@ -5,7 +5,7 @@ legacy/stagesync-server/data/
 *.test
 *.out
 
-# ── Flutter / Dart (theatre_companion_app) ───────────────────────────
+# ── Flutter / Dart ───────────────────────────
 **/doc/api/
 **/ios/Flutter/.last_build_id
 .dart_tool/

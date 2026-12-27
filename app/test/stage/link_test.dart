@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:theatre_companion_app/stage/stage_link.dart';
+import 'package:stagesync/stage/stage_link.dart';
 
 void main() {
   late HttpServer srv;

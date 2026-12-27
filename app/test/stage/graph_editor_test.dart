@@ -7,12 +7,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:theatre_companion_app/stage/catalog.dart';
-import 'package:theatre_companion_app/stage/graph_editor.dart';
-import 'package:theatre_companion_app/stage/graph_fields.dart';
-import 'package:theatre_companion_app/stage/motion.dart';
-import 'package:theatre_companion_app/stage/pills.dart';
-import 'package:theatre_companion_app/stage/stage_link.dart';
+import 'package:stagesync/stage/catalog.dart';
+import 'package:stagesync/stage/graph_editor.dart';
+import 'package:stagesync/stage/graph_fields.dart';
+import 'package:stagesync/stage/motion.dart';
+import 'package:stagesync/stage/pills.dart';
+import 'package:stagesync/stage/stage_link.dart';
 
 import 'stage_shell_test.dart' show FakeLink, fed, pump, settle;
 

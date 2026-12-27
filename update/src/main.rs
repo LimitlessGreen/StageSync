@@ -165,7 +165,7 @@ pub fn app(h: &Home, args: &[String]) -> Result<u8, String> {
     loop {
         let v = h.current().ok_or("Die eingestellte Version fehlt. Bitte StageSync neu installieren.")?;
         let dir = h.path(v);
-        let mut c = Command::new(if cfg!(windows) { dir.join("app").join("theatre_companion_app.exe") } else { dir.join("start-app.sh") });
+        let mut c = Command::new(if cfg!(windows) { dir.join("app").join("stagesync.exe") } else { dir.join("start-app.sh") });
         let mut child = c.args(args).spawn().map_err(|e| format!("Bedienplatz startet nicht: {e}"))?;
         let t0 = Instant::now();
         while t0.elapsed() < Duration::from_secs(10) {

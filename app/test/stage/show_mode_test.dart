@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:theatre_companion_app/stage/stage_link.dart';
+import 'package:stagesync/stage/stage_link.dart';
 
 import 'stage_shell_test.dart' show FakeLink, fed, pump, settle;
 
