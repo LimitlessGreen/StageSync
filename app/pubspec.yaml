@@ -10,21 +10,21 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  cupertino_icons: ^1.0.8
-  flutter_riverpod: ^2.6.1
+  cupertino_icons: ^2.0.0
+  flutter_riverpod: ^3.5.0
   web_socket_channel: ^3.0.1
-  http: ^1.2.0
-  shared_preferences: ^2.3.2
+  http: ^1.7.0
+  shared_preferences: ^2.5.6
   meta: ^1.16.0
   # Server im Netz finden (mDNS) und per QR verbinden
   multicast_dns: ^0.3.3
-  mobile_scanner: ^7.2.0
+  mobile_scanner: ^7.5.1
   qr_flutter: ^4.1.0
-  wakelock_plus: ^1.5.2
+  wakelock_plus: ^1.8.0
   # neue App-Fassung im Browser laden (Handy, macOS)
   url_launcher: ^6.3.2
 
-  material_ui: any
+  material_ui: 1.14.0
   file_selector: ^1.1.0
   desktop_drop: ^0.8.0
 dev_dependencies:
