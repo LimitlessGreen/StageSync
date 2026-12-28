@@ -37,7 +37,7 @@ jobs:
     name: SynthDefs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install SuperCollider + VSTPlugin
         run: |
@@ -67,7 +67,7 @@ jobs:
     needs: defs
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Get version
         id: version
@@ -196,7 +196,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Get version
         id: version
@@ -321,7 +321,7 @@ jobs:
     needs: defs
     runs-on: ubuntu-22.04 # die älteste Systembibliothek, auf der das Paket laufen soll
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Get version
         id: version
@@ -372,7 +372,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Get version
         id: version
@@ -384,7 +384,7 @@ jobs:
           echo "VER=$VER" >> "$GITHUB_OUTPUT"
           echo "FLUTTER=--build-name $VER --build-number $BUILD --dart-define=STAGESYNC_VERSION=$VER" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -425,7 +425,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Get version
         id: version
@@ -473,7 +473,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Get version
         id: version
